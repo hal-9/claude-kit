@@ -1174,7 +1174,7 @@ export function changedRanges(root, base) {
 // a claim without a citation is shown as the agent's reading, never as fact.
 const BASIS = ['proven', 'claim', 'risk']
 const NEAR = 3
-export function walkthroughProblem(w, ranges, { exists, planned } = {}) {
+export function walkthroughProblem(w, ranges, { exists, planned, catalog: entries } = {}) {
   const str = v => typeof v === 'string' && v.trim().length > 0
   if (!w || typeof w !== 'object' || Array.isArray(w)) return 'the walkthrough must be one JSON object'
   const { summary, hypotheses, chapters, tests = [], gaps = [] } = w
@@ -1226,7 +1226,7 @@ export function walkthroughProblem(w, ranges, { exists, planned } = {}) {
   const missing = Object.keys(ranges).filter(f => !explained.has(f))
   if (missing.length) return `not in the walkthrough: ${missing.join(', ')}. Every changed file is in a chapter (or, for a test file, under tests)`
   if (w.map === undefined) return null
-  const problem = mapProblem(w.map, { ranges, exists, planned, tests: tests.map(t => t.file) })
+  const problem = mapProblem(w.map, { ranges, exists, planned, catalog: entries, tests: tests.map(t => t.file) })
   return problem ? `map: ${problem}` : null
 }
 
@@ -1238,6 +1238,68 @@ export function walkthroughProblem(w, ranges, { exists, planned } = {}) {
 // call names its line) and against the plan (what differs carries its reason).
 // A pattern is named only from the catalog, with why it fits here and what it costs here.
 export const PATTERNS = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'patterns.json'), 'utf8'))
+// The catalog holds two kinds of entry. A pattern is a shape someone chose, so it has a
+// cost and a case where it is wrong. A practice is a rule the code follows or breaks, so
+// it says what goes wrong when it is broken. Each entry belongs to one area, and to a
+// stack when it only makes sense there; the index an agent reads is cut down by both.
+export const AREAS = ['structure', 'data', 'async', 'api', 'frontend', 'a11y', 'security', 'performance', 'testing', 'observability']
+export const STACKS = ['rails', 'react', 'hotwire']
+export function catalogProblem(list) {
+  if (!Array.isArray(list)) return 'the catalog is a JSON list of entries'
+  const seen = new Set()
+  for (const [i, p] of list.entries()) {
+    const at = `entry ${typeof p?.id === 'string' ? p.id : i + 1}`
+    if (!/^[a-z0-9][a-z0-9-]{0,47}$/.test(p?.id ?? '') || seen.has(p.id)) return `${at}: id is a lowercase slug, used once`
+    seen.add(p.id)
+    if (!['pattern', 'practice'].includes(p.kind)) return `${at}: kind is pattern (a shape someone chose) or practice (a rule to follow)`
+    if (!AREAS.includes(p.area)) return `${at}: area is one of ${AREAS.join(', ')}`
+    if (p.stack !== undefined && !STACKS.includes(p.stack)) return `${at}: stack is one of ${STACKS.join(', ')}, or left out when it applies anywhere`
+    if (!short(p.name, 60) || !short(p.is, 240) || !short(p.fits, 200)) return `${at} needs a name, "is" (what it is, at most 240 characters) and "fits" (when it applies, at most 200)`
+    if (p.kind === 'pattern' && (!short(p.not, 200) || !short(p.cost, 200))) return `${at}: a pattern says when it is wrong ("not") and what it costs ("cost")`
+    if (p.kind === 'practice' && !short(p.breaks, 200)) return `${at}: a practice says what goes wrong when it is broken ("breaks")`
+    if (p.source !== undefined && !(short(p.source?.title, 80) && urlOf(p.source.url))) return `${at}: source is a title and a web link`
+  }
+  return null
+}
+// The built-in catalog plus the repository's own (.devloops/patterns.json): how things are
+// done here. A house entry with a built-in id replaces it.
+export function catalog(root) {
+  if (!root) return PATTERNS
+  let own
+  try { own = JSON.parse(readFileSync(join(root, '.devloops', 'patterns.json'), 'utf8')) } catch (error) {
+    if (error.code === 'ENOENT') return PATTERNS
+    fail(`.devloops/patterns.json cannot be read (${error.message}); fix or remove it`)
+  }
+  const problem = catalogProblem(own)
+  problem && fail(`.devloops/patterns.json: ${problem}`)
+  const ids = new Set(own.map(p => p.id))
+  return [...PATTERNS.filter(p => !ids.has(p.id)), ...own.map(p => ({ ...p, house: true }))]
+}
+export function detectStack(root) {
+  const text = file => { try { return readFileSync(join(root, file), 'utf8') } catch { return '' } }
+  const gems = text('Gemfile'), pkg = text('package.json')
+  return [/\brails\b/.test(gems) && 'rails', /"react"/.test(pkg) && 'react', (/turbo-rails|stimulus-rails/.test(gems) || /@hotwired\//.test(pkg)) && 'hotwire'].filter(Boolean)
+}
+// ponytail: areas are guessed from paths and extensions; `loop.mjs patterns --areas …` says it outright when the guess is off.
+export function areasOf(files) {
+  const out = new Set(['structure', 'security', 'observability'])
+  for (const f of files) {
+    if (/(^|\/)(db|migrations?|models?|queries|repositories)\/|\.sql$/.test(f)) { out.add('data'); out.add('performance') }
+    if (/(^|\/)(jobs?|workers?|mailers?|listeners?|subscribers?|consumers?)\//.test(f)) out.add('async')
+    if (/(^|\/)(controllers?|api|graphql|serializers?|routes?|middleware)(\/|\.)/.test(f)) out.add('api')
+    if (/\.(jsx?|tsx?|vue|svelte|css|scss|sass|html|erb|haml|slim)$|(^|\/)(views?|components?|frontend|javascript)\//.test(f)) { out.add('frontend'); out.add('a11y'); out.add('performance') }
+    if (/(^|\/)(spec|tests?|__tests__)\/|[._](spec|test)\./.test(f)) out.add('testing')
+  }
+  return [...out]
+}
+// What the advisor reads: one line per entry that can apply to this stack and these areas.
+export function patternIndex(list, { stack = STACKS, areas = AREAS } = {}) {
+  const shown = list.filter(p => (!p.stack || stack.includes(p.stack)) && areas.includes(p.area))
+  const lines = kind => shown.filter(p => p.kind === kind).map(p => `  ${p.id}${p.house ? ' (house)' : ''}: ${kind === 'pattern' ? 'fits' : 'applies'} when ${p.fits}`)
+  return [`Patterns (a shape someone chose; name one only with what it costs here) · ${lines('pattern').length}`, ...lines('pattern'),
+    `Practices (a rule the code follows or breaks) · ${lines('practice').length}`, ...lines('practice'),
+    `Shown for: ${stack.join(', ') || 'no known stack'} · ${areas.join(', ')}. Nothing fits? Leave it out and report it under "gaps".`].join('\n')
+}
 const NODE_STATES = ['new', 'changed', 'existing']
 const MAP_MAX = 12
 const MAP_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/
@@ -1260,9 +1322,10 @@ export function mapDrift(planned, built) {
 }
 
 // `ranges` (the changed lines per file) makes it the map as built; without it, the plan.
-export function mapProblem(map, { ranges = null, exists = () => true, planned = null, tests = [] } = {}) {
+export function mapProblem(map, { ranges = null, exists = () => true, planned = null, tests = [], catalog: entries = PATTERNS } = {}) {
   if (!map || typeof map !== 'object' || Array.isArray(map)) return 'the map must be one JSON object'
-  const { lead, layers, nodes, edges = [], flows = [], decisions = [], drift = [] } = map
+  const { lead, layers, nodes, edges = [], flows = [], decisions = [], drift = [], gaps = [] } = map
+  const known = (id, kind) => entries.some(p => p.id === id && p.kind === kind)
   if (!short(lead, 280)) return 'lead: one or two sentences on how the feature is built (at most 280 characters)'
   if (!Array.isArray(layers) || layers.length < 2 || layers.length > 5 || !layers.every(l => short(l, 24)))
     return 'layers: two to five column names, left to right the way a request travels (Client, Entry points, Domain, Data & outside)'
@@ -1286,9 +1349,16 @@ export function mapProblem(map, { ranges = null, exists = () => true, planned = 
       if (!exists(n.precedent.file)) return `${at}: the precedent ${n.precedent.file} is not a file in this checkout`
     }
     if (n.pattern !== undefined) {
-      if (!PATTERNS.some(p => p.id === n.pattern?.id)) return `${at}: the pattern "${n.pattern?.id}" is not in the catalog (loop.mjs patterns lists it); leave the pattern out when none fits`
+      if (!known(n.pattern?.id, 'pattern')) return `${at}: the pattern "${n.pattern?.id}" is not in the catalog (loop.mjs patterns lists it); leave the pattern out when none fits, and report what is missing under "gaps"`
       if (!short(n.pattern.why, 200)) return `${at}: the pattern needs "why": why it fits here`
       if (!short(n.pattern.cost, 200)) return `${at}: the pattern needs "cost": what it costs here. A pattern with no cost you can name is a label, not a decision`
+    }
+    const practices = n.practices ?? []
+    if (!Array.isArray(practices) || practices.length > 4) return `${at}: practices is a list of at most 4, the ones that matter most for this component`
+    for (const p of practices) {
+      if (!known(p?.id, 'practice')) return `${at}: the practice "${p?.id}" is not in the catalog (loop.mjs patterns lists it)`
+      if (!['follows', 'breaks'].includes(p.state)) return `${at}, practice ${p.id}: state is follows or breaks`
+      if (!short(p.how, 200)) return `${at}, practice ${p.id} needs "how": where the code ${p.state} it, in one sentence`
     }
     if (!ranges) continue
     const changed = files.filter(f => f in ranges)
@@ -1327,6 +1397,8 @@ export function mapProblem(map, { ranges = null, exists = () => true, planned = 
   const dp = decisionsProblem(decisions)
   if (dp) return dp
   if (!Array.isArray(drift) || !drift.every(d => short(d?.what, 80) && short(d?.why, 240))) return 'drift: each entry names what differs from the plan and why ({"what":…,"why":…})'
+  // What the catalog has no entry for is said, never forced into the nearest label.
+  if (!Array.isArray(gaps) || gaps.length > 6 || !gaps.every(g => ids.has(g?.node) && short(g.name, 60) && short(g.why, 200))) return 'gaps: at most 6, each names a node, what you would call the pattern or practice, and why it matters here ({"node":…,"name":…,"why":…})'
   if (ranges) {
     const missing = Object.keys(ranges).filter(f => !owner.has(f) && !tests.includes(f))
     if (missing.length) return `not on the map: ${missing.join(', ')}. Every changed file belongs to one component (a test file is under the walkthrough's tests instead)`
@@ -1357,7 +1429,7 @@ function decisionsProblem(decisions, max = 8) {
 // The page the human approves: what they get, how it is built, what is hard to undo,
 // what is left out. Short on purpose (the caps below are the design): the whole
 // description stays on the PR, one link away.
-export function signoffProblem(s, { exists = () => true } = {}) {
+export function signoffProblem(s, { exists = () => true, catalog: entries } = {}) {
   if (!s || typeof s !== 'object' || Array.isArray(s)) return 'the sign-off must be one JSON object'
   const { goals, lane, branch, base, map, decisions = [], out = [], assumptions = [], screens = [], setup = [] } = s
   if (!Array.isArray(goals) || !goals.length || goals.length > 7) return 'goals: one line per Test Step, at most 7'
@@ -1371,7 +1443,7 @@ export function signoffProblem(s, { exists = () => true } = {}) {
   if (lane.flag !== false && !short(lane.flag, 80)) return 'lane needs "flag": the feature flag this ships behind, or false'
   if (!short(branch, 200) || !short(base, 200)) return 'branch and base: the story branch this run will push to, and the branch it starts from'
   if (map === undefined && lane.lane !== 'light') return `the ${lane.lane} lane needs the map: how the feature will be built (stages/map.md)`
-  if (map !== undefined) { const problem = mapProblem(map, { exists }); if (problem) return `map: ${problem}` }
+  if (map !== undefined) { const problem = mapProblem(map, { exists, catalog: entries }); if (problem) return `map: ${problem}` }
   const dp = decisionsProblem(decisions, 6)
   if (dp) return dp
   for (const [name, list] of [['out', out], ['assumptions', assumptions]])
@@ -1875,7 +1947,18 @@ function main(argv) {
     return console.log(`${pattern} handled: check landed ${h.at.slice(0, 10)} (${h.by})`)
   }
   // The catalog as an index: one line per pattern. The board holds the rest (what it is, when it does not fit).
-  if (verb === 'patterns') return console.log(PATTERNS.map(p => `${p.id}: fits when ${p.fits}`).join('\n'))
+  // Cut down to what can apply: the repository's stack, and the areas named or read from the story's diff.
+  if (verb === 'patterns') {
+    let at = null
+    try { at = findRoot() ?? repoRoot() } catch {}
+    const list = catalog(at)
+    if (args.includes('--all')) return console.log(patternIndex(list))
+    const i = args.indexOf('--areas')
+    let areas = i < 0 ? null : String(args[i + 1] ?? '').split(',').filter(Boolean)
+    areas?.every(a => AREAS.includes(a)) === false && fail(`--areas takes a comma-separated list of: ${AREAS.join(', ')}`)
+    if (!areas && at) { try { const files = Object.keys(changedRanges(at, findRoot() ? load(at).base : undefined)); if (files.length) areas = areasOf(files) } catch {} }
+    return console.log(patternIndex(list, { stack: at ? detectStack(at) : STACKS, areas: areas ?? AREAS }))
+  }
   const root = findRoot() ?? fail('no active story-loop run here (loop.mjs init SC-12345)')
   if (verb === 'recover') return recover(root)
   const run = load(root)
@@ -2068,13 +2151,14 @@ function command(root, run, verb, args) {
     // Reviewing the structure is the point of the standard and heavy lanes; a light change may go without.
     w.map === undefined && ['standard', 'heavy'].includes(run.lane?.lane) &&
       fail(`the ${run.lane.lane} lane needs the map of how this was built (stages/map.md): loop.mjs walkthrough ${file} --map <map.json>`)
-    const problem = walkthroughProblem(w, changedRanges(root, run.base), { exists: inCheckout(root), planned: readSignoff(root, run)?.map ?? null })
+    const problem = walkthroughProblem(w, changedRanges(root, run.base), { exists: inCheckout(root), planned: readSignoff(root, run)?.map ?? null, catalog: catalog(root) })
     problem && fail(problem)
     const stamp = { tree: headTree(root), commit: headCommit(root), merge_base: subjectOf(root, run).merge_base, at: new Date().toISOString() }
     const kept = join(runDir(root, run), 'walkthrough.json')
     mkdirSync(dirname(kept), { recursive: true })
     writeFileSync(kept, JSON.stringify({ ...w, ...stamp }, null, 2) + '\n')
-    update(root, r => ({ ...r, walkthrough: stamp }))
+    // What the catalog lacked goes to the ledger with the run: a gap seen twice is an entry worth writing.
+    update(root, r => ({ ...r, walkthrough: stamp, catalog_gaps: (w.map?.gaps ?? []).map(g => g.name) }))
     emit(root, { kind: 'note', text: `walkthrough written for ${stamp.commit?.slice(0, 7)}` })
     return console.log(`walkthrough recorded for ${stamp.commit?.slice(0, 7)}; the board shows it under Understand this change`)
   }
@@ -2086,7 +2170,7 @@ function command(root, run, verb, args) {
     let s
     try { s = JSON.parse(readFileSync(resolve(file), 'utf8')) } catch (error) { fail(`cannot read the sign-off at ${file} (${error.message})`) }
     run.stages.contract.status === 'passed' && fail('the contract is signed; what was signed does not change afterwards')
-    const problem = signoffProblem(s, { exists: inCheckout(root) })
+    const problem = signoffProblem(s, { exists: inCheckout(root), catalog: catalog(root) })
     problem && fail(problem)
     const kept = join(runDir(root, run), 'signoff.json')
     mkdirSync(dirname(kept), { recursive: true })

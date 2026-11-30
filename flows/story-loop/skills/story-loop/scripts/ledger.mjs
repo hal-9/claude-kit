@@ -93,7 +93,7 @@ export function ledgerEntry(root, run, { ended = false, now = new Date().toISOSt
     mutants: outcomes.length ? count(outcomes, o => o) : null,
     quality: run.evidence?.quality ? { flags: count(Object.values(run.evidence.quality.flags ?? {}), f => f.kind), size: run.evidence.quality.size } : null,
     checks: Array.isArray(run.checks) ? run.checks.length : null, reviewer: run.reviewer ?? null,
-    lessons: run.lessons ?? [], usage: usage(run, events),
+    lessons: run.lessons ?? [], catalog_gaps: run.catalog_gaps ?? [], usage: usage(run, events),
   }
 }
 
@@ -164,6 +164,8 @@ export function summary(entries, handled = {}) {
   if (!entries.length) return 'the ledger is empty: no run has ended or reached the retro stage in this checkout yet'
   const lines = [`${entries.length} run${entries.length === 1 ? '' : 's'} · factory versions: ${[...new Set(entries.map(e => e.factory ?? 'unknown'))].join(', ')}`]
   lines.push('', 'Lessons by how many runs hit them (two or more: build the check now, it keeps recurring):', lessons(entries, handled))
+  const gaps = Object.entries(count(entries.flatMap(e => [...new Set((e.catalog_gaps ?? []).map(g => g.toLowerCase()))]), g => g)).sort((a, b) => b[1] - a[1])
+  if (gaps.length) lines.push('', 'Missing from the pattern catalog (two or more runs: write the entry in .devloops/patterns.json):', ...gaps.map(([g, n]) => `  ${String(n).padStart(2)}×  ${g}`))
   const backs = count(entries.flatMap(e => e.backs ?? []), b => `${b.from} → ${b.to}${b.human ? ' (human)' : ''}`)
   lines.push('', 'Sent back:', ...(Object.keys(backs).length ? Object.entries(backs).sort((a, b) => b[1] - a[1]).map(([k, n]) => `  ${String(n).padStart(2)}×  ${k}`) : ['  never']))
   const tiers = {}

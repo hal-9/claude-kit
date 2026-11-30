@@ -143,7 +143,11 @@ It opens in your browser when a story starts.
     you can step through. A component says what it does, why it sits there,
     where the codebase already does it that way, and which pattern it is,
     with what that costs here; anything that was not in the signed plan is
-    marked. **Open its code** leads one level down: a summary, one chapter
+    marked. Patterns and practices come from a catalog of about 170 entries
+    (structure, data, async, API, frontend, accessibility, security,
+    performance, testing, observability), each with its source; a practice
+    the code breaks is marked on its component. Add your own house entries in
+    `.devloops/patterns.json`. **Open its code** leads one level down: a summary, one chapter
     per Test Step, each change with a note beside its lines. Every note says whether a test or check proves it or it
     is the agent's reading, and a dot in the margin shows whether a test fails
     when that line changes. Code wraps; nothing scrolls sideways. It ends with

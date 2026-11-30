@@ -12,7 +12,7 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { GRAPH, paths, newRun, move, save, emit, readInbox, addNote, deliver, readResults, resultsFile, readSignoff, PATTERNS, evidenceDir, runDir, staleStages, gateProblems, headCommit, headTree, verifyReport, diffBase, imageProblem, runKey } from '../scripts/loop.mjs'
+import { GRAPH, paths, newRun, move, save, emit, readInbox, addNote, deliver, readResults, resultsFile, readSignoff, PATTERNS, catalog, evidenceDir, runDir, staleStages, gateProblems, headCommit, headTree, verifyReport, diffBase, imageProblem, runKey } from '../scripts/loop.mjs'
 import { record, diagDir, readEvents as readDiag } from '../scripts/diag.mjs'
 import { usage, readLedger, readHandled } from '../scripts/ledger.mjs'
 import { recording, stateAt, EXPLAIN, VERBS } from './replay.mjs'
@@ -225,7 +225,8 @@ function walkthrough(run) {
 }
 
 // The catalog entries a map names: the board teaches them, no model reads them.
-const patternsOf = map => Object.fromEntries((map?.nodes ?? []).flatMap(n => { const p = PATTERNS.find(x => x.id === n.pattern?.id); return p ? [[p.id, p]] : [] }))
+const entries = () => { try { return SCRIPTED && !REPLAY ? PATTERNS : catalog(SRC ?? ROOT) } catch { return PATTERNS } }
+const patternsOf = map => { const all = entries(); return Object.fromEntries((map?.nodes ?? []).flatMap(n => [n.pattern?.id, ...(n.practices ?? []).map(p => p.id)]).flatMap(id => { const p = all.find(x => x.id === id); return p ? [[p.id, p]] : [] })) }
 // The page the human approves, the version before it (the page marks what changed),
 // and the question it answers while the contract still waits on them.
 function signoff(run) {
@@ -599,7 +600,9 @@ const demoMap = built => ({
       pattern: { id: 'http-caching', why: 'The overview is opened many times a day and changes rarely.', cost: 'Genres are not in the fingerprint, so a renamed genre shows late.' } },
     { id: 'query', name: 'OverviewQuery', kind: 'Query object', layer: 2, state: 'new', files: [DEMO_FILES.query], what: 'Loads every shelf of the reader with its count of active flows, in one SQL query.', why: 'The page needs two tables at once; pages like that have their query in app/queries.',
       pattern: { id: 'query-object', why: 'Shelves and flows are joined and counted; a scope on Shelf would hide that.', cost: 'The view relies on flows_count, a column only this query adds.' },
-      precedent: { file: 'app/queries/catalog/search_query.rb', text: 'Same shape: initialize with the reader, one call method, returns a relation.' } },
+      precedent: { file: 'app/queries/catalog/search_query.rb', text: 'Same shape: initialize with the reader, one call method, returns a relation.' },
+      practices: [{ id: 'eager-loading', state: 'follows', how: 'The flow count comes from the same query as the shelves; nothing is counted per shelf.' },
+        ...(built ? [{ id: 'bounded-lists', state: 'breaks', how: 'The query returns every shelf of the reader with no limit. Accepted: a reader has a few dozen at most.' }] : [])] },
     { id: 'view', name: 'index.html.haml', kind: 'View', layer: 2, state: 'changed', files: [DEMO_FILES.view], what: 'Renders one tile per shelf, the empty state and the sidebar.', why: 'The overview already rendered here; only its markup changes.' },
     { id: 'helper', name: 'SidebarHelper', kind: 'Helper', layer: 2, state: built ? 'changed' : 'existing', files: built ? [DEMO_FILES.helper] : [], what: built ? 'Loads a shelf’s genres once per request instead of once per link.' : 'Builds the genre links of the sidebar.', why: 'Every sidebar partial goes through this helper.',
       ...(built ? { pattern: { id: 'memoization', why: 'Several partials ask for the same shelf’s genres within one request.', cost: 'The list is fixed at first use for the rest of the request.' } } : {}) },
@@ -629,6 +632,7 @@ const demoMap = built => ({
   ...(built ? {
     decisions: [{ title: 'Answer 304 when nothing changed', chose: 'HTTP caching with an ETag over the shelves and the selected shelf.', over: 'Rendering the page on every request.', why: 'The page is opened often and changes rarely; the ETag is three lines.', basis: 'risk' }],
     drift: [{ what: 'helper', why: 'The second review found genres loaded once per link (finding c1); the memo was added in the fix round.' }],
+    gaps: [{ node: 'view', name: 'Empty state as its own partial', why: 'The view branches to a partial for the empty case; the catalog has the rule (every view has loading, empty and error) but no name for this shape.' }],
   } : {}),
 })
 const DEMO_SIGNOFF = {

@@ -1336,13 +1336,18 @@ opens with the map of how the change was built; the human reads that before
 any code, and opens a component to see its lines. Read `stages/map.md`, start
 `story-loop:advisor-fable` with job `map`, and save its answer as
 `.start-story/<story>/map.json`. It uses the ids of the map that was signed,
-and says why wherever the build differs from it.
+and says why wherever the build differs from it. A practice it marks `breaks`
+that nobody chose is a finding: record it (`"source":"map"`) and settle it
+like any other before the report.
 
 Then `LOOP walkthrough .start-story/<story>/walkthrough.json --map .start-story/<story>/map.json`.
 It refuses a walkthrough that misses a changed file, puts a note far from any
 changed line, or says `proven` without evidence, and a map that leaves a
-changed file out, names a pattern outside the catalog or differs from the
-signed plan without a reason; fix what it names and run it again.
+changed file out, names a pattern or practice outside the catalog or differs
+from the signed plan without a reason; fix what it names and run it again.
+After the retro, `LOOP ledger` lists what the catalog lacked (`gaps`); tell the
+human about one that shows in two or more runs, with the entry you would add
+to `.devloops/patterns.json`.
 It records the walkthrough for HEAD; after any new commit, write and record
 it again.
 

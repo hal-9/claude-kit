@@ -13,7 +13,16 @@ cost. The map is that review surface. It is written twice with one shape:
 `story-loop:advisor-fable` writes it, job `map`. Give it: the description (and
 for the built map `git diff <base>...HEAD`, the tasks and findings from
 `LOOP json`, and the planned map), and the output of `LOOP patterns`. Workers
-never get the pattern list: it describes what was built, it does not steer it.
+never get the catalog: it describes what was built, it does not steer it.
+
+`LOOP patterns` prints the catalog as an index, cut down to what can apply:
+the repository's stack (Rails, React, Hotwire), and the areas the story
+touches. With a diff it reads the areas from the changed files; at the
+contract there is none, so name them: `LOOP patterns --areas data,async`
+(`structure`, `data`, `async`, `api`, `frontend`, `a11y`, `security`,
+`performance`, `testing`, `observability`). A repository adds its own entries
+in `.devloops/patterns.json`; they show as `(house)` and win over a built-in
+entry of the same id.
 
 ```json
 {
@@ -25,7 +34,9 @@ never get the pattern list: it describes what was built, it does not steer it.
      "what": "what it does for this feature, one sentence",
      "why": "why it sits here and not elsewhere",
      "precedent": {"file": "app/services/invoice_summary.rb", "text": "what is the same"},
-     "pattern": {"id": "service-object", "why": "why it fits here", "cost": "what it costs here"}}
+     "pattern": {"id": "service-object", "why": "why it fits here", "cost": "what it costs here"},
+     "practices": [{"id": "eager-loading", "state": "follows", "how": "where the code follows it, one sentence"},
+                   {"id": "bounded-lists", "state": "breaks", "how": "where it breaks it, and whether on purpose"}]}
   ],
   "edges": [
     {"id": "send", "from": "digest", "to": "mailer", "label": "deliver_later", "state": "new", "at": "app/services/weekly_digest.rb:21"}
@@ -34,7 +45,8 @@ never get the pattern list: it describes what was built, it does not steer it.
     {"step": 2, "title": "Monday 07:00", "path": [{"edge": "send", "text": "what travels on this hop, and why"}]}
   ],
   "decisions": [{"title": "…", "chose": "…", "over": "…", "why": "…", "basis": "proven|claim|risk", "evidence": "…"}],
-  "drift": [{"what": "digest", "why": "why this differs from the signed plan"}]
+  "drift": [{"what": "digest", "why": "why this differs from the signed plan"}],
+  "gaps": [{"node": "digest", "name": "what you would call it", "why": "why it matters here"}]
 }
 ```
 
@@ -56,6 +68,16 @@ never get the pattern list: it describes what was built, it does not steer it.
 - **`pattern`** only from `LOOP patterns`, only when it truly applies, and
   always with what it costs **here**. No pattern is a fine answer; most
   components have none. A pattern whose cost you cannot name is a label.
+- **`practices`** are the rules from the same index that matter most for this
+  component, at most four: `follows` with where, or `breaks` with where and
+  whether it was on purpose. Do not list every rule the code happens to
+  follow; name the ones a reviewer would ask about. Say `breaks` when it does:
+  the board marks the component, and a break nobody chose is a finding (on the
+  built map: add it with `LOOP put findings`, source `map`).
+- **`gaps`**: when a component has a recognisable shape or follows a rule the
+  index has no entry for, do not force the nearest label. Name it under
+  `gaps`. The ledger counts gaps across runs; one seen twice is an entry worth
+  writing in `.devloops/patterns.json`.
 - **Edges** carry the call as the code makes it (`PATCH /settings`,
   `deliver_later`), at most 24 characters. As built, a `new` or `changed` edge
   names the line where the call happens (`"at": "<file>:<line>"`).

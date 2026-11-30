@@ -5,7 +5,8 @@ import { writeFileSync, readFileSync, mkdirSync, existsSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { mapProblem, mapDrift, signoffProblem, lastSetup, PATTERNS, load, save, runDir, changedRanges } from '../skills/story-loop/scripts/loop.mjs'
+import { mapProblem, mapDrift, signoffProblem, lastSetup, PATTERNS, AREAS, catalog, catalogProblem, patternIndex, areasOf, detectStack, load, save, runDir, changedRanges } from '../skills/story-loop/scripts/loop.mjs'
+import { summary } from '../skills/story-loop/scripts/ledger.mjs'
 import { repo, withRun, LANE } from './helpers.mjs'
 
 const LOOP = fileURLToPath(new URL('../skills/story-loop/scripts/loop.mjs', import.meta.url))
@@ -53,8 +54,7 @@ test('a planned map needs components, where they sit and why, and patterns only 
   const lost = map(); lost.flows[0].path[0].edge = 'nope'
   assert.match(mapProblem(lost), /"nope" is not an edge id/)
   assert.match(mapProblem(map(), { exists: () => false }), /precedent a.txt is not a file/)
-  assert.ok(PATTERNS.every(p => p.id && p.name && p.is && p.fits && p.not && p.cost), 'every catalog entry teaches all four things')
-  assert.equal(new Set(PATTERNS.map(p => p.id)).size, PATTERNS.length)
+  assert.equal(catalogProblem(PATTERNS), null, 'every entry of the built-in catalog is complete')
 })
 
 test('a map as built holds every changed file once and names the line of every new call', () => {
@@ -142,8 +142,8 @@ test('the walkthrough of a standard story needs the map, checked against the dif
 test('the index is one line per pattern, and the last run here answers the setup questions', () => {
   const { dir } = repo()
   const out = cli(dir, 'patterns')
-  assert.equal(out.stdout.trim().split('\n').length, PATTERNS.length)
-  assert.match(out.stdout, /^service-object: fits when /m)
+  assert.match(out.stdout, /^  service-object: fits when /m)
+  assert.match(out.stdout, /^  eager-loading: applies when /m)
   withRun(dir)
   assert.equal(lastSetup(dir), null)
   mkdirSync(join(dir, '.start-story', 'sc-0'), { recursive: true })
@@ -174,4 +174,55 @@ test('the board serves the sign-off with the version before it and the catalog e
   assert.equal(cli(dir, 'signoff', file).status, 0)
   const second = await (await get()).json()
   assert.deepEqual([second.signoff.revision, second.prev.revision, second.prev.out.length], [2, 1, 1])
+})
+
+test('the catalog tells a pattern (a choice with a cost) from a practice (a rule), and both from a gap', () => {
+  const m = map(); m.nodes[2].practices = [{ id: 'eager-loading', state: 'follows', how: 'One query for the digest.' }, { id: 'bounded-lists', state: 'breaks', how: 'No limit on the lessons.' }]
+  m.gaps = [{ node: 'digest', name: 'Digest builder', why: 'No entry names a per-recipient builder.' }]
+  assert.equal(mapProblem(m), null)
+  const asPattern = map(); asPattern.nodes[2].pattern.id = 'eager-loading'
+  assert.match(mapProblem(asPattern), /the pattern "eager-loading" is not in the catalog/, 'a practice is not a pattern')
+  const asPractice = map(); asPractice.nodes[2].practices = [{ id: 'service-object', state: 'follows', how: 'x' }]
+  assert.match(mapProblem(asPractice), /the practice "service-object" is not in the catalog/)
+  const vague = map(); vague.nodes[2].practices = [{ id: 'eager-loading', state: 'mostly', how: 'x' }]
+  assert.match(mapProblem(vague), /state is follows or breaks/)
+  const nowhere = map(); nowhere.gaps = [{ node: 'ghost', name: 'x', why: 'y' }]
+  assert.match(mapProblem(nowhere), /gaps: at most 6, each names a node/)
+  assert.match(catalogProblem([{ id: 'x', kind: 'pattern', area: 'data', name: 'X', is: 'A thing.', fits: 'it fits' }]), /a pattern says when it is wrong/)
+  assert.match(catalogProblem([{ id: 'x', kind: 'practice', area: 'data', name: 'X', is: 'A rule.', fits: 'it applies' }]), /what goes wrong when it is broken/)
+  assert.match(catalogProblem([{ id: 'x', kind: 'practice', area: 'everything', name: 'X', is: 'A rule.', fits: 'y', breaks: 'z' }]), /area is one of/)
+})
+
+test('the index is cut down to the repository\'s stack and the areas the story touches', () => {
+  const all = patternIndex(PATTERNS).split('\n').length
+  const rails = patternIndex(PATTERNS, { stack: ['rails'], areas: areasOf(['app/models/user.rb', 'db/migrate/1_x.rb']) })
+  assert.ok(rails.split('\n').length < all * 0.6, 'a data story reads well under the whole catalog')
+  assert.match(rails, /safe-migration/)
+  assert.doesNotMatch(rails, /custom-hook|turbo-frame|focus-management/)
+  assert.match(patternIndex(PATTERNS, { stack: ['react'], areas: areasOf(['app/javascript/x.jsx']) }), /custom-hook[\s\S]*focus-management/)
+  assert.doesNotMatch(patternIndex(PATTERNS, { stack: [], areas: AREAS }), /concern-mixin|turbo-frame|stable-keys/, 'entries of a stack the repository does not have are left out')
+  const { dir } = repo()
+  writeFileSync(join(dir, 'Gemfile'), "gem 'rails'\ngem 'turbo-rails'\n"); writeFileSync(join(dir, 'package.json'), '{"dependencies":{"react":"19"}}')
+  assert.deepEqual(detectStack(dir), ['rails', 'react', 'hotwire'])
+  assert.match(cli(dir, 'patterns', '--areas', 'a11y').stdout, /Practices .* · 12\n/)
+  assert.match(cli(dir, 'patterns', '--areas', 'nonsense').stderr, /--areas takes/)
+})
+
+test('a repository adds its own entries, and a gap seen in two runs is named by the ledger', () => {
+  const { dir } = repo()
+  mkdirSync(join(dir, '.devloops'))
+  const house = { id: 'tutor-serializer', kind: 'pattern', area: 'api', name: 'Tutor serializer', is: 'Our base serializer.', fits: 'an endpoint returns tutors', not: 'it returns anything else', cost: 'one more base class' }
+  writeFileSync(join(dir, '.devloops', 'patterns.json'), JSON.stringify([house, { ...PATTERNS.find(p => p.id === 'service-object'), name: 'Interactor' }]))
+  const list = catalog(dir)
+  assert.equal(list.length, PATTERNS.length + 1, 'a house entry with a built-in id replaces it')
+  assert.equal(list.find(p => p.id === 'service-object').name, 'Interactor')
+  assert.match(cli(dir, 'patterns').stdout, /tutor-serializer \(house\): fits when an endpoint returns tutors/)
+  const m = map(); m.nodes[1].pattern = { id: 'tutor-serializer', why: 'It returns tutors.', cost: 'A base class.' }
+  assert.match(mapProblem(m), /not in the catalog/)
+  assert.equal(mapProblem(m, { catalog: list }), null)
+  writeFileSync(join(dir, '.devloops', 'patterns.json'), JSON.stringify([{ ...house, kind: 'idea' }]))
+  assert.match(cli(dir, 'patterns').stderr, /\.devloops\/patterns\.json: entry tutor-serializer: kind is pattern/)
+  const run = n => ({ run: `r${n}`, story: `sc-${n}`, lessons: [], catalog_gaps: n < 3 ? ['Digest builder'] : ['digest builder', 'Other'] })
+  assert.match(summary([run(1), run(3)]), /Missing from the pattern catalog[^\n]*\n +2×  digest builder\n +1×  other/)
+  assert.doesNotMatch(summary([{ run: 'r', story: 's', lessons: [] }]), /Missing from the pattern catalog/)
 })
