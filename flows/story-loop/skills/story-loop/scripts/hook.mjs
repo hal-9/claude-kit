@@ -81,7 +81,10 @@ function claimTitle(root, agentType) {
 
 const MODELS = GRAPH.models
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1)
-const isConductorModel = model => new RegExp(MODELS.conductor, 'i').test(model)
+// A session on an OpenAI model is Codex CLI, which has its own conductor rule.
+const onCodex = model => /^gpt-/i.test(model)
+const isConductorModel = model => new RegExp(onCodex(model) ? MODELS.codex.conductor : MODELS.conductor, 'i').test(model)
+const conductorName = model => onCodex(model) ? MODELS.codex.label : MODELS.conductor
 const modelFile = sessionId => join(tmpdir(), `story-loop-model-${String(sessionId).replace(/[^\w-]/g, '')}`)
 const knownModel = sessionId => { try { return readFileSync(modelFile(sessionId), 'utf8').trim() } catch { return null } }
 
@@ -134,6 +137,22 @@ function toolSummary(root, input) {
     subagent: ti.subagent_type, model: ti.model, description: ti.description, response,
   }
 }
+// Codex CLI sends the same events under its own tool names and shapes; they are read as
+// Claude Code's, so every rule below speaks one vocabulary. The patch text is dropped
+// here: it holds file contents, which the board and diagnostics never keep.
+// ponytail: a patch touching several files shows its first one only.
+export function normalize(input) {
+  const tool = input.tool_name ?? ''
+  const ti = input.tool_input ?? {}
+  if (tool === 'apply_patch') {
+    const file = String(ti.command ?? '').match(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/m)?.[1]
+    return { ...input, tool_name: 'Edit', tool_input: file ? { file_path: file } : {} }
+  }
+  // Codex's brief (`message`) arrives encrypted: guidanceProblem cannot read it, so it is not passed on.
+  if (/spawn_agent$/.test(tool)) return { ...input, tool_name: 'Agent', tool_input: { subagent_type: ti.agent_type, description: ti.task_name } }
+  return input
+}
+
 // One diagnostic record per hook event. Pre and post of a tool call share its
 // tool_use_id; a start with no end is a call that was cancelled or cut off.
 function diagnose(root, input, model) {
@@ -188,7 +207,7 @@ function acquire(root, session, command) {
 function main() {
   // The board's explainer is a separate read-only `claude -p`; it is never the conductor.
   if (process.env.STORY_LOOP_EXPLAINER) return
-  const input = JSON.parse(readFileSync(0, 'utf8') || '{}')
+  const input = normalize(JSON.parse(readFileSync(0, 'utf8') || '{}'))
   const event = input.hook_event_name
   const command = String(input.tool_input?.command ?? '')
 
@@ -206,7 +225,7 @@ function main() {
   if (event === 'PreToolUse' && input.tool_name === 'Bash' && !input.agent_id && /loop\.mjs["']?\s+(init|followup|start)\b/.test(command)) {
     const model = knownModel(input.session_id)
     if (model && !isConductorModel(model))
-      deny(`story-loop: the conductor runs on ${MODELS.conductor}, this session is on ${model}. Ask the human to switch with /model, then continue.`)
+      deny(`story-loop: the conductor runs on ${conductorName(model)}, this session is on ${model}. Ask the human to switch with /model, then continue.`)
   }
 
   if (!root) return

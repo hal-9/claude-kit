@@ -386,3 +386,47 @@ test('a push into another repository is not the run\'s; one into the run\'s chec
   assert.equal(fire(root, bash(`cd $HOME && git${push}`)).status, 2, 'an unreadable target keeps the guard')
   assert.equal(fire(root, bash(`git${push}`)).status, 2)
 })
+
+// ---- Codex CLI: same events, its own tool names (payload shapes captured from codex-cli 0.166) ----
+
+const patch = (root, file) => ({ hook_event_name: 'PreToolUse', tool_name: 'apply_patch',
+  tool_input: { command: `*** Begin Patch\n*** Update File: ${join(root, file)}\n@@\n-a\n+b\n*** End Patch` } })
+const codexSpawn = agent_type => ({ hook_event_name: 'PreToolUse', tool_name: 'collaborationspawn_agent',
+  tool_input: { task_name: 'verify', agent_type, message: 'gAAAA-encrypted' } })
+
+test('Codex: an apply_patch is an edit, shown on the board by its file, and refused for a retired session', () => {
+  const root = runDirWith({ ...owned('s2'), retired: ['s1'] })
+  const late = fire(root, patch(root, 'app/a.rb'))
+  assert.equal(late.status, 2)
+  assert.match(late.stderr, /no longer change its code/)
+  assert.equal(fire(root, { ...patch(root, 'app/a.rb'), session_id: 's2' }).status, 0)
+  const events = readFileSync(join(root, '.start-story', 'events.jsonl'), 'utf8')
+  assert.match(events, /"tool":"Edit","file":"app\/a.rb"/)
+  assert.doesNotMatch(events, /Begin Patch/, 'the patch text never reaches the board')
+})
+
+test('Codex: spawn_agent is checked like the Agent tool, by its agent_type', () => {
+  const root = runDirWith(owned())
+  const refused = fire(root, codexSpawn('default'))
+  assert.equal(refused.status, 2)
+  assert.match(refused.stderr, /names carry their model/)
+  assert.equal(fire(root, codexSpawn('worker-sonnet')).status, 0)
+  assert.match(readFileSync(join(root, '.start-story', 'spawns.jsonl'), 'utf8'), /"agent":"worker-sonnet","title":"verify"/)
+})
+
+test('Codex: a run starts on gpt-6 Sol or Astra; other Codex models are refused', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sl-codex-model-'))
+  const init = bash('node /x/scripts/loop.mjs init SC-1')
+  const on = model => {
+    const session_id = `c${process.pid}-${model}`
+    fire(root, { session_id, hook_event_name: 'SessionStart', model })
+    return fire(root, { session_id, ...init })
+  }
+  for (const model of ['gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.2-astra']) assert.equal(on(model).status, 0, model)
+  for (const model of ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-5.6-sol']) {
+    const refused = on(model)
+    assert.equal(refused.status, 2, model)
+    assert.match(refused.stderr, /conductor runs on gpt-6 Sol or Astra/, model)
+  }
+  assert.match(on('claude-sonnet-5-5').stderr, /conductor runs on opus/, 'Claude Code keeps its own rule')
+})

@@ -35,6 +35,7 @@
   "models": {
     "conductor": "opus",
     "delegates": ["opus", "sonnet", "haiku"],
-    "advisor": "fable"
+    "advisor": "fable",
+    "codex": { "conductor": "^gpt-6(\\.\\d+)?-(sol|astra)$", "label": "gpt-6 Sol or Astra" }
   }
 }
