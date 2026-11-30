@@ -7,7 +7,7 @@ import {
   readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync, rmSync, renameSync, copyFileSync,
   statSync, realpathSync, openSync, readSync, closeSync, cpSync, symlinkSync, readdirSync,
 } from 'node:fs'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -240,6 +240,30 @@ export function stopReason(run, now = Date.now()) {
   return `story-loop ${run.story}: stage "${cur}" is ${run.stages[cur].status}. Carry on with it, or record why it stops: ` +
     `loop.mjs wait ${cur} background "<what runs>" | loop.mjs wait ${cur} ${human} | loop.mjs block ${cur} "<reason>".`
 }
+
+// ---- the board's address ---------------------------------------------------------
+// The human must always know where to look, and that cannot rest on an agent remembering
+// to say so. The board writes its address to .start-story/board.json when it listens;
+// this script reads it back into every status, starts the board itself when none runs
+// (at init, at a follow-up and whenever a stage starts waiting on the human), and the
+// Stop hook shows the address to the human directly when a stage waits on them.
+const boardFile = root => join(root, '.start-story', 'board.json')
+export function boardUrl(root) {
+  try { const b = JSON.parse(readFileSync(boardFile(root), 'utf8')); return alive(b.pid) && typeof b.url === 'string' ? b.url : null } catch { return null }
+}
+// The running board's address, starting one when there is none. It opens the browser
+// itself when no page connects. STORY_LOOP_NO_BOARD (the tests) leaves it alone.
+export function ensureBoard(root, { wait = 15_000 } = {}) {
+  const url = boardUrl(root)
+  if (url || process.env.STORY_LOOP_NO_BOARD) return url
+  rmSync(boardFile(root), { force: true })
+  const server = join(dirname(fileURLToPath(import.meta.url)), '..', 'board', 'server.mjs')
+  spawn(process.execPath, [server, '--root', root, ...(process.env.STORY_LOOP_BOARD_ARGS ?? '').split(' ').filter(Boolean)], { cwd: root, detached: true, stdio: 'ignore' }).unref()
+  for (const end = Date.now() + wait; Date.now() < end; sleep(100)) { const now = boardUrl(root); if (now) return now }
+  return null
+}
+// What the human is told. The agent repeats the last line; the Stop hook shows it whether or not the agent does.
+export const boardLine = (url, needs) => url ? `${needs ? 'Needs you on the board' : 'Follow the run on the board'}: ${url}` : null
 
 // ---- ownership ----------------------------------------------------------------
 // One conductor session owns a run. Its hook calls renew a lease; a lease nobody
@@ -1150,7 +1174,7 @@ export function changedRanges(root, base) {
 // a claim without a citation is shown as the agent's reading, never as fact.
 const BASIS = ['proven', 'claim', 'risk']
 const NEAR = 3
-export function walkthroughProblem(w, ranges) {
+export function walkthroughProblem(w, ranges, { exists, planned } = {}) {
   const str = v => typeof v === 'string' && v.trim().length > 0
   if (!w || typeof w !== 'object' || Array.isArray(w)) return 'the walkthrough must be one JSON object'
   const { summary, hypotheses, chapters, tests = [], gaps = [] } = w
@@ -1200,7 +1224,181 @@ export function walkthroughProblem(w, ranges) {
   for (const t of tests) { if (!(t.file in ranges)) return `tests: ${t.file} is not part of this change`; explained.add(t.file) }
   if (!Array.isArray(gaps) || !gaps.every(g => str(g?.where) && str(g?.text))) return 'gaps: each entry names where and what is not covered'
   const missing = Object.keys(ranges).filter(f => !explained.has(f))
-  return missing.length ? `not in the walkthrough: ${missing.join(', ')}. Every changed file is in a chapter (or, for a test file, under tests)` : null
+  if (missing.length) return `not in the walkthrough: ${missing.join(', ')}. Every changed file is in a chapter (or, for a test file, under tests)`
+  if (w.map === undefined) return null
+  const problem = mapProblem(w.map, { ranges, exists, planned, tests: tests.map(t => t.file) })
+  return problem ? `map: ${problem}` : null
+}
+
+// ---- the map and the sign-off page -----------------------------------------------
+// The map is how the feature is built, at a glance: components in layers, the calls
+// between them, one flow per Test Step. It is written twice with one shape: planned,
+// on the sign-off page the human approves, and as built, in the walkthrough. As built
+// it is checked against the diff (every changed file sits in one component, every new
+// call names its line) and against the plan (what differs carries its reason).
+// A pattern is named only from the catalog, with why it fits here and what it costs here.
+export const PATTERNS = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'patterns.json'), 'utf8'))
+const NODE_STATES = ['new', 'changed', 'existing']
+const MAP_MAX = 12
+const MAP_ID = /^[a-z0-9][a-z0-9_-]{0,31}$/
+const short = (v, max) => typeof v === 'string' && v.trim().length > 0 && v.length <= max
+
+// What the built map has that the plan did not, and what the plan had that was not built.
+export function mapDrift(planned, built) {
+  const out = []
+  const was = new Map((planned?.nodes ?? []).map(n => [n.id, n]))
+  const now = new Map((built?.nodes ?? []).map(n => [n.id, n]))
+  for (const n of now.values()) if (n.state !== 'existing' && (was.get(n.id)?.state ?? 'existing') === 'existing')
+    out.push({ what: n.id, text: `${n.name} is ${n.state}, but the plan ${was.has(n.id) ? 'left it untouched' : 'did not have it'}` })
+  for (const n of was.values()) if (n.state !== 'existing' && (now.get(n.id)?.state ?? 'existing') === 'existing')
+    out.push({ what: n.id, text: `${n.name} was planned as ${n.state}, but ${now.has(n.id) ? 'was not touched' : 'is not on the map'}` })
+  const key = e => `${e.from}>${e.to}`
+  const planned_calls = new Set((planned?.edges ?? []).map(key))
+  for (const e of built?.edges ?? []) if (e.state === 'new' && !planned_calls.has(key(e)))
+    out.push({ what: key(e), text: `the call ${e.from} → ${e.to} (${e.label}) was not planned` })
+  return out
+}
+
+// `ranges` (the changed lines per file) makes it the map as built; without it, the plan.
+export function mapProblem(map, { ranges = null, exists = () => true, planned = null, tests = [] } = {}) {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return 'the map must be one JSON object'
+  const { lead, layers, nodes, edges = [], flows = [], decisions = [], drift = [] } = map
+  if (!short(lead, 280)) return 'lead: one or two sentences on how the feature is built (at most 280 characters)'
+  if (!Array.isArray(layers) || layers.length < 2 || layers.length > 5 || !layers.every(l => short(l, 24)))
+    return 'layers: two to five column names, left to right the way a request travels (Client, Entry points, Domain, Data & outside)'
+  if (!Array.isArray(nodes) || !nodes.length) return 'nodes: the components this feature is made of, the untouched ones it talks to included'
+  if (nodes.length > MAP_MAX) return `nodes: ${nodes.length} components is not an overview; group them into at most ${MAP_MAX}`
+  const ids = new Set(), owner = new Map()
+  for (const [i, n] of nodes.entries()) {
+    const at = `node ${typeof n?.id === 'string' ? n.id : i + 1}`
+    if (!MAP_ID.test(n?.id ?? '')) return `${at}: id is a short lowercase slug (digest-job)`
+    if (ids.has(n.id)) return `${at}: the id is used twice`
+    ids.add(n.id)
+    if (!short(n.name, 40) || !short(n.kind, 32)) return `${at} needs a name as the code calls it and a kind (Controller, Service object, Table)`
+    if (!Number.isInteger(n.layer) || n.layer < 0 || n.layer >= layers.length) return `${at}: layer is the index of its column, 0 to ${layers.length - 1}`
+    if (!NODE_STATES.includes(n.state)) return `${at}: state is one of ${NODE_STATES.join(', ')}`
+    if (!short(n.what, 160)) return `${at} needs "what": what it does for this feature, in one sentence (at most 160 characters)`
+    if (!short(n.why, 200)) return `${at} needs "why": why this sits here and not elsewhere (at most 200 characters)`
+    const files = n.files ?? []
+    if (!Array.isArray(files) || !files.every(f => short(f, 300))) return `${at}: files is a list of paths`
+    if (n.precedent !== undefined) {
+      if (!short(n.precedent?.file, 300) || !short(n.precedent?.text, 200)) return `${at}: precedent names a file that already does it this way and says how ({"file":…,"text":…})`
+      if (!exists(n.precedent.file)) return `${at}: the precedent ${n.precedent.file} is not a file in this checkout`
+    }
+    if (n.pattern !== undefined) {
+      if (!PATTERNS.some(p => p.id === n.pattern?.id)) return `${at}: the pattern "${n.pattern?.id}" is not in the catalog (loop.mjs patterns lists it); leave the pattern out when none fits`
+      if (!short(n.pattern.why, 200)) return `${at}: the pattern needs "why": why it fits here`
+      if (!short(n.pattern.cost, 200)) return `${at}: the pattern needs "cost": what it costs here. A pattern with no cost you can name is a label, not a decision`
+    }
+    if (!ranges) continue
+    const changed = files.filter(f => f in ranges)
+    if (n.state === 'existing' && changed.length) return `${at} is marked existing, but ${changed[0]} changed`
+    if (n.state !== 'existing' && !changed.length) return `${at} is marked ${n.state}, but none of its files changed; name its changed files or mark it existing`
+    const lost = files.find(f => !(f in ranges) && !exists(f))
+    if (lost) return `${at}: ${lost} is not a file in this checkout`
+    for (const f of changed) { if (owner.has(f)) return `${f} is in two components (${owner.get(f)}, ${n.id}); a file belongs to one`; owner.set(f, n.id) }
+  }
+  if (!Array.isArray(edges)) return 'edges must be a list'
+  const calls = new Set()
+  for (const [i, e] of edges.entries()) {
+    const at = `edge ${typeof e?.id === 'string' ? e.id : i + 1}`
+    if (!MAP_ID.test(e?.id ?? '') || calls.has(e.id)) return `${at}: id is a short lowercase slug, used once`
+    calls.add(e.id)
+    if (!ids.has(e.from) || !ids.has(e.to) || e.from === e.to) return `${at}: from and to are two different node ids`
+    if (!short(e.label, 24)) return `${at} needs a label: the request or call as the code makes it (POST /settings, deliver_later), at most 24 characters`
+    if (!NODE_STATES.includes(e.state)) return `${at}: state is one of ${NODE_STATES.join(', ')}`
+    if (!ranges || e.state === 'existing') continue
+    const [, file, line] = String(e.at ?? '').match(/^(.+):(\d+)$/) ?? []
+    if (!file) return `${at} is ${e.state}: name the line where the call is made, "at":"<file>:<line>"`
+    if (!(file in ranges)) return `${at}: ${file} is not part of this change`
+    if (!ranges[file].some(([s, end]) => Number(line) <= end + NEAR && Number(line) >= s - NEAR)) return `${at}: line ${line} is not near any changed line of ${file}`
+  }
+  if (!Array.isArray(flows) || (edges.length > 0 && !flows.length)) return 'flows: one per Test Step, each a path over the edges with a sentence per hop'
+  for (const [i, f] of flows.entries()) {
+    const at = `flow ${i + 1}`
+    if (!short(f?.title, 60)) return `${at} needs a title (at most 60 characters)`
+    if (f.step !== undefined && f.step !== null && !(Number.isInteger(f.step) && f.step > 0)) return `${at}: step is the Test Step number, or null`
+    if (!Array.isArray(f.path) || !f.path.length) return `${at} needs a path`
+    for (const [j, hop] of f.path.entries()) {
+      if (!calls.has(hop?.edge)) return `${at}, hop ${j + 1}: "${hop?.edge}" is not an edge id`
+      if (!short(hop.text, 200)) return `${at}, hop ${j + 1} needs a sentence on what travels and why`
+    }
+  }
+  const dp = decisionsProblem(decisions)
+  if (dp) return dp
+  if (!Array.isArray(drift) || !drift.every(d => short(d?.what, 80) && short(d?.why, 240))) return 'drift: each entry names what differs from the plan and why ({"what":…,"why":…})'
+  if (ranges) {
+    const missing = Object.keys(ranges).filter(f => !owner.has(f) && !tests.includes(f))
+    if (missing.length) return `not on the map: ${missing.join(', ')}. Every changed file belongs to one component (a test file is under the walkthrough's tests instead)`
+  }
+  if (planned) {
+    const open = mapDrift(planned, map).filter(d => !drift.some(x => x.what === d.what))
+    if (open.length) return `not as signed: ${open.map(d => d.text).join('; ')}. Build what was signed, or say why it differs: "drift":[${open.map(d => `{"what":"${d.what}","why":"…"}`).join(',')}]`
+  }
+  return null
+}
+
+// A decision names what was chosen and what it was chosen over: without the alternative
+// there is nothing to judge.
+function decisionsProblem(decisions, max = 8) {
+  if (!Array.isArray(decisions) || decisions.length > max) return `decisions is a list of at most ${max}`
+  for (const [i, d] of decisions.entries()) {
+    const at = `decision ${i + 1}`
+    if (!short(d?.title, 80)) return `${at} needs a title (at most 80 characters)`
+    if (!short(d.chose, 200) || !short(d.over, 200)) return `${at} (${d.title}) names what was chosen and what it was chosen over ("chose", "over"), at most 200 characters each`
+    if (!short(d.why, 240)) return `${at} (${d.title}) needs why, at most 240 characters`
+    if (d.advisor !== undefined && !short(d.advisor, 240)) return `${at} (${d.title}): advisor is where the advisor disagreed, in one or two sentences`
+    if (d.basis !== undefined && !BASIS.includes(d.basis)) return `${at} (${d.title}): basis is one of ${BASIS.join(', ')}`
+    if (d.basis === 'proven' && !short(d.evidence, 300)) return `${at} (${d.title}) says proven: name the evidence`
+  }
+  return null
+}
+
+// The page the human approves: what they get, how it is built, what is hard to undo,
+// what is left out. Short on purpose (the caps below are the design): the whole
+// description stays on the PR, one link away.
+export function signoffProblem(s, { exists = () => true } = {}) {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return 'the sign-off must be one JSON object'
+  const { goals, lane, branch, base, map, decisions = [], out = [], assumptions = [], screens = [], setup = [] } = s
+  if (!Array.isArray(goals) || !goals.length || goals.length > 7) return 'goals: one line per Test Step, at most 7'
+  for (const [i, g] of goals.entries()) {
+    if (!(Number.isInteger(g?.step) && g.step > 0)) return `goal ${i + 1}: step is the Test Step number`
+    if (!short(g.text, 160)) return `goal ${i + 1} needs a text of one line (at most 160 characters)`
+    if (!short(g.proof, 60)) return `goal ${i + 1} needs "proof": what will show it (browser check, request spec), at most 60 characters`
+  }
+  if (!Object.keys(GRAPH.lanes).includes(lane?.lane)) return `lane.lane is one of: ${Object.keys(GRAPH.lanes).join(', ')}`
+  if (!short(lane.why, 200)) return 'lane needs why (at most 200 characters)'
+  if (lane.flag !== false && !short(lane.flag, 80)) return 'lane needs "flag": the feature flag this ships behind, or false'
+  if (!short(branch, 200) || !short(base, 200)) return 'branch and base: the story branch this run will push to, and the branch it starts from'
+  if (map === undefined && lane.lane !== 'light') return `the ${lane.lane} lane needs the map: how the feature will be built (stages/map.md)`
+  if (map !== undefined) { const problem = mapProblem(map, { exists }); if (problem) return `map: ${problem}` }
+  const dp = decisionsProblem(decisions, 6)
+  if (dp) return dp
+  for (const [name, list] of [['out', out], ['assumptions', assumptions]])
+    if (!Array.isArray(list) || list.length > 6 || !list.every(x => short(x, 160))) return `${name}: at most 6 lines of at most 160 characters`
+  if (!Array.isArray(screens) || screens.length > 8 || !screens.every(x => short(x?.title, 60) && urlOf(x.url))) return 'screens: at most 8, each a title and a web link to the design or mock-up'
+  if (!Array.isArray(setup) || setup.length > 10) return 'setup: at most 10 rows'
+  for (const [i, x] of setup.entries()) {
+    if (!short(x?.label, 32) || !short(x.value, 160)) return `setup ${i + 1} needs a label and a value (Browser: Chrome)`
+    if (x.same !== undefined && typeof x.same !== 'boolean') return `setup ${i + 1}: same is true when it is what the last run here used`
+    if (x.ask !== undefined && !short(x.ask, 200)) return `setup ${i + 1}: ask is the question the human must answer`
+  }
+  return null
+}
+
+export const readSignoff = (root, run) => { try { return JSON.parse(readFileSync(join(runDir(root, run), 'signoff.json'), 'utf8')) } catch { return null } }
+// A path the map names must be a file inside this checkout.
+const inCheckout = root => file => { const p = resolve(root, file); return p.startsWith(resolve(root) + sep) && existsSync(p) }
+
+// What the last ended run in this checkout used, so the sign-off asks only what changed.
+export function lastSetup(root) {
+  const dir = paths(root).dir
+  let best = null
+  for (const d of readdirSync(dir, { withFileTypes: true }).filter(d => d.isDirectory()))
+    for (const n of readdirSync(join(dir, d.name))) { const m = /^run-(\d+)\.json$/.exec(n); if (m && (!best || Number(m[1]) > best.at)) best = { at: Number(m[1]), file: join(dir, d.name, n) } }
+  if (!best) return null
+  const r = JSON.parse(readFileSync(best.file, 'utf8'))
+  return { story: r.story, browser: r.browser ?? null, reviewer: r.reviewer ?? null, evidence_sharing: r.evidence_sharing ?? null, environment: r.environment ? { url: r.environment.url, kind: r.environment.kind } : null }
 }
 
 // How much planning and how large a diff the story was signed off for.
@@ -1375,7 +1573,9 @@ function status(run, root = null) {
   // Helpers still at work for this run: a new owner should know before starting the same thing again.
   const ops = Object.entries(run.ops ?? {}).map(([op, o]) => `outstanding: ${o.kind} ${op} for ${o.stage} attempt ${o.attempt}, started ${o.started_at} (${alive(o.pid) ? `pid ${o.pid}, still running` : 'its process is gone'})`)
   const held = Object.entries(gates).map(([id, why]) => `NOT CURRENT: ${id}: ${why}`)
+  const board = root ? boardUrl(root) : null
   return [`story-loop ${run.story}${run.branch ? ` · ${run.branch}` : ''}${run.pr ? ` · PR ${run.pr}` : ''} · ${owner}${run.diagnostics?.enabled ? ' · diagnostics on' : ''}`, ...rows, ...ops, ...held,
+    ...(board ? [`board: ${board}`] : []),
     cur ? `next: ${now.join(' + ')}${now.length > 1 ? ' (side by side)' : ''}` : 'all stages done'].join('\n')
 }
 
@@ -1640,8 +1840,10 @@ function diagnostics(root, run, [sub, ...rest]) {
 
 function main(argv) {
   const [verb, ...args] = argv
-  if (verb === 'init') return init(args.filter(a => a !== '--diagnostics').join(' '), args.includes('--diagnostics'))
-  if (verb === 'followup') return followup(args.join(' '))
+  if (verb === 'init' || verb === 'followup') {
+    verb === 'init' ? init(args.filter(a => a !== '--diagnostics').join(' '), args.includes('--diagnostics')) : followup(args.join(' '))
+    return tellBoard(findRoot(), false)
+  }
   if (verb === 'diagnostics' && args[0] === 'export') return exportDiagnostics(args.slice(1))
   // A second story beside the active run: its own worktree, files and ports.
   if (verb === 'worktree') {
@@ -1672,6 +1874,8 @@ function main(argv) {
     const h = markHandled(at, pattern, by)
     return console.log(`${pattern} handled: check landed ${h.at.slice(0, 10)} (${h.by})`)
   }
+  // The catalog as an index: one line per pattern. The board holds the rest (what it is, when it does not fit).
+  if (verb === 'patterns') return console.log(PATTERNS.map(p => `${p.id}: fits when ${p.fits}`).join('\n'))
   const root = findRoot() ?? fail('no active story-loop run here (loop.mjs init SC-12345)')
   if (verb === 'recover') return recover(root)
   const run = load(root)
@@ -1685,6 +1889,7 @@ function main(argv) {
   try {
     const result = command(root, run, verb, args)
     if (!MOVES.has(verb)) record(root, 'cli', { verb, outcome: 'accepted', args, elapsed_ms: Date.now() - started })
+    if (verb === 'wait' && args[1] === 'human' && existsSync(paths(root).active)) tellBoard(root, true)
     return result
   } catch (error) {
     record(root, MOVES.has(verb) ? 'transition' : 'cli', { verb, stage: MOVES.has(verb) ? args[0] : undefined, outcome: 'rejected', reason: error.message, args, elapsed_ms: Date.now() - started })
@@ -1692,6 +1897,13 @@ function main(argv) {
   }
 }
 const MOVES = new Set(['start', 'pass', 'skip', 'block', 'wait', 'back', 'reopen'])
+// The board runs from here on, and the address is in the output the agent just read.
+function tellBoard(root, needs) {
+  if (!root) return
+  const line = boardLine(ensureBoard(root), needs)
+  if (line) console.log(`\n${needs ? 'End your message to the human with this line, word for word' : 'Tell the human, on a line of its own'}:\n${line}`)
+  else if (!process.env.STORY_LOOP_NO_BOARD) console.log(`\nThe board did not start. Start it and give the human its address: node ${join(dirname(fileURLToPath(import.meta.url)), '..', 'board', 'server.mjs')} --root "${root}"`)
+}
 
 // Verify that already ran or runs on inputs that just changed (check list, environment)
 // runs again: reopened while its parallel group is still going, otherwise left for the
@@ -1846,12 +2058,17 @@ function command(root, run, verb, args) {
   }
   // The walkthrough for the code that is HEAD now; the board shows it, the report gate asks for it.
   if (verb === 'walkthrough') {
-    const [file] = args
-    file || fail('usage: loop.mjs walkthrough <walkthrough.json>')
-    let w
-    try { w = JSON.parse(readFileSync(resolve(file), 'utf8')) } catch (error) { fail(`cannot read the walkthrough at ${file} (${error.message})`) }
+    const mi = args.indexOf('--map')
+    const [file] = args.filter((_, i) => mi < 0 || (i !== mi && i !== mi + 1))
+    file || fail('usage: loop.mjs walkthrough <walkthrough.json> [--map <map.json>]')
+    const read = (path, what) => { try { return JSON.parse(readFileSync(resolve(path), 'utf8')) } catch (error) { fail(`cannot read the ${what} at ${path} (${error.message})`) } }
+    const w = read(file, 'walkthrough')
+    if (mi >= 0) w.map = read(args[mi + 1] ?? fail('--map needs a file'), 'map')
     dirtyCode(root) && fail('commit first; a walkthrough explains committed code')
-    const problem = walkthroughProblem(w, changedRanges(root, run.base))
+    // Reviewing the structure is the point of the standard and heavy lanes; a light change may go without.
+    w.map === undefined && ['standard', 'heavy'].includes(run.lane?.lane) &&
+      fail(`the ${run.lane.lane} lane needs the map of how this was built (stages/map.md): loop.mjs walkthrough ${file} --map <map.json>`)
+    const problem = walkthroughProblem(w, changedRanges(root, run.base), { exists: inCheckout(root), planned: readSignoff(root, run)?.map ?? null })
     problem && fail(problem)
     const stamp = { tree: headTree(root), commit: headCommit(root), merge_base: subjectOf(root, run).merge_base, at: new Date().toISOString() }
     const kept = join(runDir(root, run), 'walkthrough.json')
@@ -1860,6 +2077,28 @@ function command(root, run, verb, args) {
     update(root, r => ({ ...r, walkthrough: stamp }))
     emit(root, { kind: 'note', text: `walkthrough written for ${stamp.commit?.slice(0, 7)}` })
     return console.log(`walkthrough recorded for ${stamp.commit?.slice(0, 7)}; the board shows it under Understand this change`)
+  }
+  // The page the human approves, shown by the board while the contract waits on them.
+  // A new version keeps the one before it, so the page can mark what changed.
+  if (verb === 'signoff') {
+    const [file] = args
+    file || fail('usage: loop.mjs signoff <signoff.json>')
+    let s
+    try { s = JSON.parse(readFileSync(resolve(file), 'utf8')) } catch (error) { fail(`cannot read the sign-off at ${file} (${error.message})`) }
+    run.stages.contract.status === 'passed' && fail('the contract is signed; what was signed does not change afterwards')
+    const problem = signoffProblem(s, { exists: inCheckout(root) })
+    problem && fail(problem)
+    const kept = join(runDir(root, run), 'signoff.json')
+    mkdirSync(dirname(kept), { recursive: true })
+    if (existsSync(kept)) copyFileSync(kept, join(runDir(root, run), 'signoff.prev.json'))
+    const next = update(root, r => ({ ...r, signoff: { revision: (r.signoff?.revision ?? 0) + 1, at: new Date().toISOString() } }))
+    writeFileSync(kept, JSON.stringify({ ...s, ...next.signoff }, null, 2) + '\n')
+    emit(root, { kind: 'note', text: `sign-off page written (version ${next.signoff.revision})` })
+    return console.log(`sign-off version ${next.signoff.revision} recorded; the board shows it. Now: loop.mjs wait contract human "sign-off, version ${next.signoff.revision}", and give the human the board link, nothing else`)
+  }
+  if (verb === 'last-setup') {
+    const last = lastSetup(root)
+    return console.log(last ? JSON.stringify(last) : 'no earlier run in this checkout; ask every setup question')
   }
   // A slop signal that stays in the diff stands only with a reason, like a surviving mutant.
   if (verb === 'quality') {

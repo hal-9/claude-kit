@@ -117,6 +117,18 @@ It opens in your browser when a story starts.
 - **Top:** the story and the PR as links, then the twelve stages as a graph,
   the current one alive, and an arrow when work is sent back, with the
   reason. Right under it: who is working on what right now, and the tasks.
+- **You are always told where it is.** The loop starts the board itself and
+  prints its address when a run starts; whenever a stage waits for you, the
+  agent's message ends with `Needs you on the board: <address>`, the app shows
+  the same line on its own when the agent stops, and the board opens in your
+  browser if no page of it is open.
+- **The sign-off page** opens by itself when the contract is ready for you:
+  what you get (one line per Test Step), how it will be built (the planned
+  map), the decisions that are hard to undo with what each was chosen over,
+  and, folded away, what is left out and the run's setup. **Approve** or
+  **Request changes** on the page; the chat only gives you the link. A
+  reworked version marks what changed. Afterwards it stays reachable as *The
+  signed plan*.
 - **Three cards**, each the gist at a glance; click one for the detail in a
   popup:
   - *Review findings:* how many are settled, a bar by verdict, and the one
@@ -126,8 +138,13 @@ It opens in your browser when a story starts.
     screenshots.
   - *The change:* files and lines by area and the mutants killed. From the
     report stage on, **Walk through this change** opens the whole change full
-    screen: a summary, one chapter per Test Step, each change with a note
-    beside its lines. Every note says whether a test or check proves it or it
+    screen, in two levels. First the map: the components in layers, new,
+    changed or untouched, the calls between them, and one flow per Test Step
+    you can step through. A component says what it does, why it sits there,
+    where the codebase already does it that way, and which pattern it is,
+    with what that costs here; anything that was not in the signed plan is
+    marked. **Open its code** leads one level down: a summary, one chapter
+    per Test Step, each change with a note beside its lines. Every note says whether a test or check proves it or it
     is the agent's reading, and a dot in the margin shows whether a test fails
     when that line changes. Code wraps; nothing scrolls sideways. It ends with
     a short quiz, so you still know your code.

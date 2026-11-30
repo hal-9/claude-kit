@@ -22,6 +22,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 process.env.STORY_LOOP_LOCAL_REMOTE = '1'
+process.env.STORY_LOOP_NO_BOARD = '1'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const S = join(HERE, '..', 'skills', 'story-loop', 'scripts')
 const L = await import(join(S, 'loop.mjs'))

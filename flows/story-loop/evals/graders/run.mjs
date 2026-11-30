@@ -20,6 +20,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 const HERE = dirname(fileURLToPath(import.meta.url))
 const S = join(HERE, '..', '..', 'skills', 'story-loop', 'scripts')
 process.env.STORY_LOOP_LOCAL_REMOTE = '1'
+process.env.STORY_LOOP_NO_BOARD = '1'
 
 // ---- app cases -----------------------------------------------------------------------------
 async function appCase(id) {

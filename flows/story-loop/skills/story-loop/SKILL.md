@@ -59,8 +59,8 @@ when this skill loaded). `LOOP status` prints every stage and which one is next.
    `LOOP wait <stage> background "<what>"` and end the turn, then
    `LOOP start <stage>` again when it wakes you. Never hold the turn with a
    sleep loop, a `until … do sleep` or a check for files going quiet.
-   After every `wait … human`, start `LOOP await-human` in the background, then
-   end the turn: the board shows the reason with *Yes, go ahead* and *No…*
+   After every `wait … human`, start `LOOP await-human` in the background, end
+   your message with the board line the command printed, then end the turn: the board shows the reason with *Yes, go ahead* and *No…*
    buttons, and the human's click ends the waiter, which wakes you with the
    answer. Phrase the reason as the question it is ("accept the new size of
    1058 lines?"), so a yes means one thing. An answer typed in the chat counts
@@ -212,11 +212,22 @@ The id decides the source: `sc-…` is a Shortcut story, `gh-…` a GitHub issue
 A bare number is a Shortcut story; when the human gives only a number and the
 repo has no `start-story` skill, ask which they mean.
 
-Then, unless setup already started it this session, start the board in the
-background and open it for the human (browser
-pane or preview tool when the host has one, otherwise `open <url>`). If no page
-has connected 10 seconds after start, the server opens the default browser
-itself and says so in its output; `--no-open` turns that off:
+**The human always knows where the board is.** `LOOP init` and `LOOP followup`
+start the board when none runs and print its address; so does every
+`LOOP wait <stage> human`, and `LOOP status` names it (`board: <url>`). Do
+what that output says:
+
+- after `init`: tell the human the address on a line of its own, and open it
+  for them when the host has a browser pane or preview tool. With no page
+  connected after 10 seconds, the board opens the default browser itself;
+- after every `wait … human`: **end your message with the line the command
+  printed, word for word** (`Needs you on the board: <url>`). Nothing comes
+  after it. The human reads the last line first;
+- the Stop hook shows the same line to the human whether you wrote it or not,
+  and the board comes to the front by itself when a stage starts waiting and
+  no page is open. Neither is a reason to leave the line out.
+
+To start it by hand (a fixed port, or it did not start):
 
 ```bash
 node ${CLAUDE_SKILL_DIR}/board/server.mjs --root "$PWD"     # 4317, or ports.json's board port, or the next free one; --port to fix it
@@ -252,9 +263,11 @@ this session), use it; otherwise run the sign-off below on it. Then record the
 fields and the check list as below and pass contract — the script checks the
 checkout is on the recorded branch.
 
-At the sign-off, ask everything the run needs from the human in one go:
+At the sign-off, settle everything the run needs from the human in one go. It
+all goes on the sign-off page (below), not into the chat:
 
-- the sign-off itself (relay start-story's review verbatim);
+- the sign-off itself (what start-story's review would say goes onto the page;
+  do not print it in the chat as well);
 - that signing off also allows this run to commit and push to this one story
   branch without asking again;
 - that the repository and branch are the ones they mean: show the repository
@@ -307,28 +320,70 @@ your reason; the human decides.
   quality gate flags code over the budget: a story that outgrows its lane is
   split or re-signed, not quietly grown.
 
-### Show the plan, do not only tell it
+### The sign-off page: one place to read and approve
 
-A wall of text is signed without being read. With the written description
-(which stays the contract), give the human one page they can take in at a
-glance: an Artifact when the host has that tool, otherwise
-`.start-story/<story>/signoff.html`, opened for them. On it:
+A wall of text is signed without being read, and the same plan in the chat and
+on a page leaves the human not knowing where to look. So the plan is shown in
+one place: the board's sign-off page. You write its content as data; the board
+draws it the same way every run, and the human approves on it.
 
-- the goals as a table (Test Step, what proves it, the matrix cases);
-- the plan as numbered steps with the files each touches;
-- the hard decisions, set apart from everything else;
-- for UI: a rough mockup of each new state, built from the design links;
-- the user flow as a state chart: every state the user can be in and what
-  moves them between states, empty and error states included. Save its
-  Mermaid source as `.start-story/<story>/flow.md`; the report shows it again.
-  Required in the `heavy` lane and for any story with more than one screen.
+Write `.start-story/<story>/signoff.json`:
 
-Ask once how browser evidence may be shared with the reviewer: `pr`
-(screenshots attached to the PR, visible to whoever can see it), `artifact` (a
-private page linked from the report) or `none` (it stays on this board).
+```json
+{
+  "goals": [{"step": 1, "text": "one line: what the user gets", "proof": "browser check"}],
+  "lane": {"lane": "standard", "why": "<likelihood × cost of change>", "flag": "<flag name>"},
+  "branch": "<story branch>", "base": "<base branch>",
+  "map": {},
+  "decisions": [{"title": "…", "chose": "…", "over": "the alternative", "why": "…", "advisor": "only where the advisor disagreed: what it would do, and why"}],
+  "out": ["what this story does not do"],
+  "assumptions": ["what you assumed instead of asking"],
+  "screens": [{"title": "Toggle, on", "url": "<Figma frame or prototype link>"}],
+  "setup": [{"label": "Browser for verify", "value": "Chrome", "same": true},
+            {"label": "Test data", "value": "bin/rails runner script/seed.rb", "ask": "Is this the right seed?"}]
+}
+```
 
-Then `LOOP wait contract human "sign-off"` and end the turn. After approval:
-`LOOP start contract`, record the branch and the base, then run start-story's
+- **Short on purpose.** One line per goal, two sentences per decision, at most
+  six lines of scope. The script refuses more. The whole description stays on
+  the PR, one link away; the page is what a human needs to approve it.
+- **`map`** is the planned map: read `stages/map.md` and have the advisor
+  write it. Required in the `standard` and `heavy` lanes.
+- **`decisions`** are the hard ones from the lane, each with what it was
+  chosen **over**. In the `heavy` lane the human confirms each before the page
+  lets them approve.
+- **`out` and `assumptions`**: what is left out, and what you assumed. A human
+  approves with confidence when they can see the edges.
+- **`setup`** holds the run's practical answers (repository, browser, where
+  verify tests, test data, second reviewer, how browser evidence is shared:
+  `pr`, `artifact` or `none`). Run `LOOP last-setup` first: what the last run
+  here used is carried over with `"same": true` and not asked again. Give a
+  row `"ask"` only when the human must answer it; the page opens those.
+- The user flow as a state chart is still saved as
+  `.start-story/<story>/flow.md` (required in the `heavy` lane and for any
+  story with more than one screen); the report shows it. It is not on the page.
+
+```bash
+LOOP signoff .start-story/<story>/signoff.json   # refuses what is too long or incomplete, and names it
+LOOP wait contract human "sign-off, version <n>"  # the version it printed
+```
+
+Then tell the human one thing in the chat: that the sign-off is ready, ending
+with the line `LOOP wait` printed (`Needs you on the board: <url>`). No
+summary of the plan, no list of questions: the page has them. Start
+`LOOP await-human` in the background and end the turn.
+
+- **Approve** arrives as `human: yes`. It also covers committing and pushing
+  to this one story branch, as the page says.
+- **Request changes** arrives as `human: no — <text>`, one line per decision
+  they marked and whatever else they wrote. `LOOP start contract`, rework the
+  description and `signoff.json`, record it again (`LOOP signoff` keeps the
+  version before, and the page marks what changed) and wait again. Do not
+  argue a no in the chat; answer it on the page.
+- A human who answers in the chat instead is answering the same question:
+  take it the same way.
+
+After approval: `LOOP start contract`, record the branch and the base, then run start-story's
 execute step — where it pushes, run `PUBLISH` instead (a raw push is refused)
 — check the branch out, and record the rest:
 
@@ -1276,9 +1331,18 @@ reports (the hypothesis that held, for a bug). It writes
 - `gaps` names every surviving or accepted mutant and every uncovered
   branch, with the reason.
 
-Then `LOOP walkthrough .start-story/<story>/walkthrough.json`. It refuses a
-walkthrough that misses a changed file, puts a note far from any changed
-line, or says `proven` without evidence; fix what it names and run it again.
+**The map comes first.** In the `standard` and `heavy` lanes the walkthrough
+opens with the map of how the change was built; the human reads that before
+any code, and opens a component to see its lines. Read `stages/map.md`, start
+`story-loop:advisor-fable` with job `map`, and save its answer as
+`.start-story/<story>/map.json`. It uses the ids of the map that was signed,
+and says why wherever the build differs from it.
+
+Then `LOOP walkthrough .start-story/<story>/walkthrough.json --map .start-story/<story>/map.json`.
+It refuses a walkthrough that misses a changed file, puts a note far from any
+changed line, or says `proven` without evidence, and a map that leaves a
+changed file out, names a pattern outside the catalog or differs from the
+signed plan without a reason; fix what it names and run it again.
 It records the walkthrough for HEAD; after any new commit, write and record
 it again.
 
@@ -1289,7 +1353,8 @@ the PR with its comment id, and a walkthrough is recorded for HEAD. Then
 tell the human, in this order: what needs their
 decision (parked findings), what was verified, and that the PR is ready for
 review — another developer approves, a human merges. Point them at *Walk
-through this change* on the board. Then go straight on to the retro: the run
+through this change* on the board: the map first, the code behind each
+component, and whatever the map marks as not in the signed plan. Then go straight on to the retro: the run
 does not wait for the reviewer.
 
 ## 11 · retro

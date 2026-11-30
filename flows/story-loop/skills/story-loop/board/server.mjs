@@ -12,7 +12,7 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { GRAPH, paths, newRun, move, save, emit, readInbox, addNote, deliver, readResults, resultsFile, evidenceDir, runDir, staleStages, gateProblems, headCommit, headTree, verifyReport, diffBase, imageProblem, runKey } from '../scripts/loop.mjs'
+import { GRAPH, paths, newRun, move, save, emit, readInbox, addNote, deliver, readResults, resultsFile, readSignoff, PATTERNS, evidenceDir, runDir, staleStages, gateProblems, headCommit, headTree, verifyReport, diffBase, imageProblem, runKey } from '../scripts/loop.mjs'
 import { record, diagDir, readEvents as readDiag } from '../scripts/diag.mjs'
 import { usage, readLedger, readHandled } from '../scripts/ledger.mjs'
 import { recording, stateAt, EXPLAIN, VERBS } from './replay.mjs'
@@ -44,7 +44,7 @@ const QUESTIONS = {
   explain: 'Explain what this change does and how the code in this file is structured. Plain language, no line-by-line walkthrough.',
   why_here: 'Explain why this logic lives in this file and layer, and where else in the codebase the same kind of thing lives.',
   connects: 'Explain how this file connects to the rest of the change and the codebase: who calls it, what it calls, what data flows through.',
-  quiz: 'Write four short questions that check whether a developer understood this whole change: structure, placement, data flow, and one edge case. Put the answers at the end under "Answers".',
+  quiz: 'Write four short questions that check whether a developer understood how this change is built, not its lines: which component owns what, why it sits where it does, how a request travels through it, and one trade-off that was accepted. Put the answers at the end under "Answers".',
 }
 
 const git = (...args) => execFileSync('git', args, { cwd: SRC ?? ROOT, encoding: 'utf8', maxBuffer: 16 << 20 })
@@ -218,10 +218,22 @@ function walkthrough(run) {
     return { file: parts.slice(0, -2).join(':'), line: Number(parts.at(-2)), outcome, accepted: m.dispositions?.[id] ?? null }
   }).filter(x => known.has(x.file) && Number.isInteger(x.line))
   return {
-    walkthrough: w, mutants,
+    walkthrough: w, mutants, patterns: patternsOf(w.map),
     diffs: Object.fromEntries(files.map(f => [f, diffOf(run, f)])),
     current: SCRIPTED || w.tree === headTree(ROOT),
   }
+}
+
+// The catalog entries a map names: the board teaches them, no model reads them.
+const patternsOf = map => Object.fromEntries((map?.nodes ?? []).flatMap(n => { const p = PATTERNS.find(x => x.id === n.pattern?.id); return p ? [[p.id, p]] : [] }))
+// The page the human approves, the version before it (the page marks what changed),
+// and the question it answers while the contract still waits on them.
+function signoff(run) {
+  if (!run) return null
+  const s = DEMO ? DEMO_SIGNOFF : readSignoff(SRC ?? ROOT, run)
+  if (!s) return null
+  const prev = DEMO ? null : readJson(join(runDir(SRC ?? ROOT, run), 'signoff.prev.json'))
+  return { signoff: s, prev, patterns: patternsOf(s.map), repo: run.repo ?? null, pr: run.pr ?? null }
 }
 
 // The learning loop, both ways: what earlier runs taught (the contract was checked
@@ -281,6 +293,17 @@ tick(() => {
   const head = SCRIPTED ? '' : headCommit(ROOT)
   if (head !== seen.head) { seen.head = head; broadcast({ type: 'run', run: view(run) }); broadcast({ type: 'results', ...testedView(run) }) }
 }, 5000)
+
+// A stage that starts waiting on the human while no page is open brings the board to them.
+let asked = ''
+const openBrowser = (url, why) => execFile(process.platform === 'darwin' ? 'open' : 'xdg-open', [url], error => record(ROOT, 'board.open', { outcome: error ? 'failed' : 'opened', reason: error?.message ?? why, url }))
+tick(() => {
+  if (SCRIPTED || OPEN_AFTER === null) return
+  const run = readJson(P.active)
+  const key = Object.entries(run?.stages ?? {}).filter(([, st]) => waitsOnHuman(st)).map(([id, st]) => `${runKey(run)}:${id}:${st.attempt ?? 1}:${questionId(st)}`).join('|')
+  if (key && key !== asked && connected && !clients.size) openBrowser(`http://127.0.0.1:${PORT}`, 'a stage waits on the human and no page is open')
+  asked = key
+}, 2000)
 
 function body(req) {
   return new Promise((ok, no) => {
@@ -453,6 +476,10 @@ createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       return res.end(JSON.stringify(data))
     }
+    if (url.pathname === '/api/signoff') {
+      const data = signoff(shown())
+      return data ? json(res, data) : text(res, 404, 'no sign-off page yet')
+    }
     if (url.pathname === '/api/learned') {
       const run = shown()
       return run ? json(res, learned(run)) : text(res, 404, 'no run')
@@ -515,6 +542,8 @@ createServer(async (req, res) => {
   process.exit(1)
 }).on('listening', () => {
   record(ROOT, 'board.start', { port: PORT })
+  // Where loop.mjs and the Stop hook read the address from, so the human is always told it.
+  if (!SCRIPTED) try { mkdirSync(P.dir, { recursive: true }); writeFileSync(join(P.dir, 'board.json'), JSON.stringify({ url: `http://127.0.0.1:${PORT}`, port: PORT, pid: process.pid }) + '\n') } catch {}
   console.log(`story-loop board: http://127.0.0.1:${PORT}${DEMO ? ' (demo)' : REPLAY ? ` (replay of ${REPLAY}: ${REC.events.length} events from the ${REC.from})` : ` · ${ROOT}`}`)
   if (!SCRIPTED && !existsSync(P.active)) console.log('no active run yet; the board fills in once loop.mjs init has run')
   if (OPEN_AFTER !== null) setTimeout(() => {
@@ -559,8 +588,75 @@ const DEMO_MUTANTS = {
   },
   dispositions: { 'app/controllers/reading_lists_controller.rb:8:d4e5f6': 'Opening the page without ?shelf is covered by browser check 1-desktop, not by a spec.' },
 }
+// The demo's map: as planned on the sign-off page, and as built (the helper was not in the plan).
+const DEMO_FILES = { ctrl: 'app/controllers/reading_lists_controller.rb', query: 'app/queries/reading_lists/overview_query.rb', view: 'app/views/reading_lists/index.html.haml', helper: 'app/helpers/sidebar_helper.rb' }
+const demoMap = built => ({
+  lead: 'The overview asks one new query object for every shelf with its flow count; the controller picks the selected shelf and the view renders tiles, the empty state and the sidebar.',
+  layers: ['Browser', 'Entry points', 'Domain and views', 'Data'],
+  nodes: [
+    { id: 'browser', name: 'Reader’s browser', kind: 'Client', layer: 0, state: 'existing', what: 'Opens the overview and picks a shelf.', why: 'Nothing changes here: the page is server-rendered.' },
+    { id: 'ctrl', name: 'ReadingListsController', kind: 'Controller', layer: 1, state: 'changed', files: [DEMO_FILES.ctrl], what: 'Asks the query for the shelves, picks the selected one, answers 304 when nothing changed.', why: 'The existing index action; no new route.',
+      pattern: { id: 'http-caching', why: 'The overview is opened many times a day and changes rarely.', cost: 'Genres are not in the fingerprint, so a renamed genre shows late.' } },
+    { id: 'query', name: 'OverviewQuery', kind: 'Query object', layer: 2, state: 'new', files: [DEMO_FILES.query], what: 'Loads every shelf of the reader with its count of active flows, in one SQL query.', why: 'The page needs two tables at once; pages like that have their query in app/queries.',
+      pattern: { id: 'query-object', why: 'Shelves and flows are joined and counted; a scope on Shelf would hide that.', cost: 'The view relies on flows_count, a column only this query adds.' },
+      precedent: { file: 'app/queries/catalog/search_query.rb', text: 'Same shape: initialize with the reader, one call method, returns a relation.' } },
+    { id: 'view', name: 'index.html.haml', kind: 'View', layer: 2, state: 'changed', files: [DEMO_FILES.view], what: 'Renders one tile per shelf, the empty state and the sidebar.', why: 'The overview already rendered here; only its markup changes.' },
+    { id: 'helper', name: 'SidebarHelper', kind: 'Helper', layer: 2, state: built ? 'changed' : 'existing', files: built ? [DEMO_FILES.helper] : [], what: built ? 'Loads a shelf’s genres once per request instead of once per link.' : 'Builds the genre links of the sidebar.', why: 'Every sidebar partial goes through this helper.',
+      ...(built ? { pattern: { id: 'memoization', why: 'Several partials ask for the same shelf’s genres within one request.', cost: 'The list is fixed at first use for the rest of the request.' } } : {}) },
+    { id: 'shelves', name: 'shelves · flows', kind: 'Tables', layer: 3, state: 'existing', what: 'Hold the shelves and their flows.', why: 'No schema change: the count is computed, not stored.' },
+    { id: 'genres', name: 'genres', kind: 'Table', layer: 3, state: 'existing', what: 'Holds the genres of each shelf.', why: 'Read only.' },
+  ],
+  edges: [
+    { id: 'open', from: 'browser', to: 'ctrl', label: 'GET /reading-lists', state: 'existing' },
+    { id: 'load', from: 'ctrl', to: 'query', label: 'OverviewQuery#call', state: 'new', at: `${DEMO_FILES.ctrl}:7` },
+    { id: 'sql', from: 'query', to: 'shelves', label: '1 query, with counts', state: 'new', at: `${DEMO_FILES.query}:9` },
+    { id: 'render', from: 'ctrl', to: 'view', label: 'render', state: 'existing' },
+    { id: 'links', from: 'view', to: 'helper', label: 'genre_links', state: 'existing' },
+    { id: 'genres', from: 'helper', to: 'genres', label: built ? 'once per shelf' : 'shelf.genres', state: built ? 'changed' : 'existing', ...(built ? { at: `${DEMO_FILES.helper}:13` } : {}) },
+  ],
+  flows: [
+    { step: 1, title: 'A reader opens the overview', path: [
+      { edge: 'open', text: 'The same URL as before; ?shelf names the selected shelf.' },
+      { edge: 'load', text: 'The controller no longer builds the query itself: it asks the query object.' },
+      { edge: 'sql', text: 'One query returns every shelf with its count of active flows, so there is no query per shelf.' },
+      { edge: 'render', text: 'The view gets the shelves and the selected one and renders a tile each.' }] },
+    { step: 2, title: 'The sidebar lists the shelf’s genres', path: [
+      { edge: 'links', text: 'Several partials ask the helper for the selected shelf’s genres.' },
+      { edge: 'genres', text: built ? 'The helper loads them once and keeps them for the rest of the request.' : 'The helper reads them from the shelf.' }] },
+    { step: 3, title: 'A shelf without flows', path: [
+      { edge: 'render', text: 'The view reads the count the query already loaded and renders the empty state; no extra query.' }] },
+  ],
+  ...(built ? {
+    decisions: [{ title: 'Answer 304 when nothing changed', chose: 'HTTP caching with an ETag over the shelves and the selected shelf.', over: 'Rendering the page on every request.', why: 'The page is opened often and changes rarely; the ETag is three lines.', basis: 'risk' }],
+    drift: [{ what: 'helper', why: 'The second review found genres loaded once per link (finding c1); the memo was added in the fix round.' }],
+  } : {}),
+})
+const DEMO_SIGNOFF = {
+  revision: 1, branch: 'feat/sc-12345-reading-list-overview', base: 'origin/main',
+  goals: [
+    { step: 1, text: 'A signed-in reader sees every shelf as a tile.', proof: 'browser check, desktop and mobile' },
+    { step: 2, text: 'The sidebar lists the genres of the chosen shelf.', proof: 'browser check' },
+    { step: 3, text: 'A shelf without flows shows the empty state.', proof: 'browser check' },
+  ],
+  lane: { lane: 'standard', why: 'A page and its query in existing structure; no schema change.', flag: false },
+  map: demoMap(false),
+  decisions: [
+    { title: 'Answer 304 when nothing changed', chose: 'HTTP caching with an ETag over the shelves and the selected shelf.', over: 'Rendering the page on every request.', why: 'The page is opened often and changes rarely.', advisor: 'The advisor would leave caching out of this story: nothing measures the page as slow yet.' },
+    { title: 'Count flows in the query', chose: 'A computed flows_count in the overview query.', over: 'A counter column on shelves.', why: 'No migration and nothing to keep in sync; the count is one join.' },
+  ],
+  out: ['Archived flows stay out of the count and are not shown.', 'No link from the empty state to the catalogue.', 'The sidebar’s layout does not change.'],
+  assumptions: ['A reader has at most a few dozen shelves, so the page is not paginated.'],
+  setup: [
+    { label: 'Repository', value: 'acme/bookshelf', same: true },
+    { label: 'Browser for verify', value: 'Chrome', same: true },
+    { label: 'Where verify tests', value: 'A local server from this checkout, http://127.0.0.1:3001', same: true },
+    { label: 'Test data', value: 'bin/rails runner script/seed_reading_lists.rb before the verifier starts' },
+    { label: 'Second reviewer', value: 'Codex', same: true },
+    { label: 'Browser evidence', value: 'Attached to the PR', same: true },
+  ],
+}
 const DEMO_WALKTHROUGH = {
-  tree: 'demo', commit: 'demo',
+  tree: 'demo', commit: 'demo', map: demoMap(true),
   summary: [
     { label: 'Goal', text: 'A signed-in reader sees every shelf as a tile, picks one, and sees its genres, or an empty state when it has no flows.' },
     { label: 'How', text: 'One query object loads every shelf with its count of active flows. The controller picks the selected shelf; the view renders tiles and the sidebar.' },
@@ -650,7 +746,7 @@ const DEMO_FIX = 'b71e0c4d9a2f6e3b8c5d1a7f4e0b9c2d6a3f8e15'
 
 if (DEMO) {
   mkdirSync(dirname(P.active), { recursive: true })
-  let run = { ...newRun('sc-12345'), title: 'Reading list overview', branch: 'feat/sc-12345-reading-list-overview', pr: 482, base: 'origin/main', repo: 'acme/bookshelf', story_url: 'https://app.shortcut.com/acme/story/12345', walkthrough: { tree: 'demo', commit: 'demo' }, diagnostics: { enabled: true } }
+  let run = { ...newRun('sc-12345'), title: 'Reading list overview', branch: 'feat/sc-12345-reading-list-overview', pr: 482, base: 'origin/main', repo: 'acme/bookshelf', story_url: 'https://app.shortcut.com/acme/story/12345', walkthrough: { tree: 'demo', commit: 'demo' }, signoff: { revision: 1 }, lane: { lane: 'standard', why: DEMO_SIGNOFF.lane.why, hard: DEMO_SIGNOFF.decisions.map(d => d.title), flag: false }, diagnostics: { enabled: true } }
   save(ROOT, run)
   // Every move renews the demo conductor's lease, as the real hooks do.
   const step = (verb, stage, arg, reason) => {

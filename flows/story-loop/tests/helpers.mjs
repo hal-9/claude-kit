@@ -10,6 +10,8 @@ import { newRun, save, load, FRESH, subjectOf, runDir, REVIEW_SCHEMA } from '../
 // The publisher refuses any push URL that is not the run's GitHub repository. The
 // tests publish to bare repositories on disk; only a local path is let through by this.
 process.env.STORY_LOOP_LOCAL_REMOTE = '1'
+// loop.mjs starts the board when a run begins or waits on the human; a test starts its own or none.
+process.env.STORY_LOOP_NO_BOARD = '1'
 
 export const B = 'feat/sc-1-thing'
 // Where the browser tests in these tests: a local server from this checkout.

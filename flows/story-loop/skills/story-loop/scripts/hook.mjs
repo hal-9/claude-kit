@@ -11,7 +11,7 @@ import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GRAPH, LEASE_MS, findRoot, load, update, emit as emitRaw, stopReason, liveWorkers, liveHelpers, deliver, current, ownerState, gitIn } from './loop.mjs'
+import { GRAPH, LEASE_MS, findRoot, load, update, emit as emitRaw, stopReason, liveWorkers, liveHelpers, deliver, current, ownerState, gitIn, boardUrl, boardLine } from './loop.mjs'
 import { bind, record, redact, scrub, commandSummary } from './diag.mjs'
 
 // The board feed is written whether or not diagnostics are on: everything it keeps is scrubbed first.
@@ -330,7 +330,12 @@ function main() {
       if (!reason) {
         const waiting = [...liveWorkers(run).map(() => 'worker'), ...liveHelpers(run).map(o => o.kind)]
         record(root, 'stop', { outcome: 'allowed', reason: waiting.length ? `waiting on ${waiting.join(', ')}` : undefined })
-        return emit(root, { kind: 'session', phase: 'idle' })
+        emit(root, { kind: 'session', phase: 'idle' })
+        // Shown to the human by the app itself: where to look does not depend on what the agent wrote.
+        const asks = GRAPH.stages.filter(s => run.stages[s.id]?.status === 'waiting' && run.stages[s.id].waiting_on === 'human')
+        const line = boardLine(boardUrl(root), asks.length > 0)
+        if (line) console.log(JSON.stringify({ systemMessage: `story-loop ${run.story}${asks.length ? ` · ${asks.map(s => s.label).join(', ')} waits for you` : ''}. ${line}` }))
+        return
       }
       if ((run.stop_blocks ?? 0) >= MAX_STOP_BLOCKS) {
         // Give way, but say so in the run: the stage is blocked, not quietly pending.

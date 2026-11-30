@@ -618,6 +618,131 @@ kbd { font-family: var(--mono); font-size: 12px; border: 1px solid var(--line-2)
   .ln { grid-template-columns: 14px 32px 12px minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: reduce) { dialog.wt[open] { animation: none; } }
+/* ---------- the map: components in layers, the calls between them, one flow at a time ---------- */
+/* One ink: a new component is filled, a changed one outlined, an untouched one dashed. */
+.am { display: grid; gap: 14px; min-width: 0; container-type: inline-size; }
+.am-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.am-bar .sp { flex: 1; }
+.am-flow { font-size: 14px; padding: 5px 12px; border-radius: 999px; display: inline-flex; gap: 7px; align-items: baseline; }
+.am-flow b { font-weight: 500; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.am-flow[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.am-flow[aria-pressed="true"] b { color: inherit; opacity: 0.7; }
+.am-step { display: inline-flex; gap: 6px; align-items: center; font-size: 13.5px; color: var(--ink-3); }
+.am-step button { padding: 3px 10px; }
+.am-canvas { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); padding: 16px 20px 14px; display: grid; gap: 12px; min-width: 0; }
+.am-stage { position: relative; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0 clamp(64px, 13cqw, 170px); }
+.am-col { display: grid; grid-template-rows: auto 1fr; gap: 10px; min-width: 0; }
+.am-col > span { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-3); }
+.am-nodes { display: flex; flex-direction: column; justify-content: center; gap: 40px; min-height: 230px; padding-block: 8px; }
+.am-node { position: relative; z-index: 1; display: grid; gap: 1px; width: 100%; text-align: left; padding: 9px 12px; border-radius: 11px; background: var(--bg); border: 1px dashed var(--line-2); color: var(--ink-2);
+  transition: opacity 240ms var(--ease), transform 120ms, box-shadow 160ms, border-color 160ms; }
+.am-node b { font-family: var(--mono); font-size: 13px; font-weight: 500; overflow-wrap: break-word; line-height: 1.35; }
+.am-node span { font-size: 12.5px; color: var(--ink-3); }
+.am-node:hover { background: var(--bg); border-color: var(--ink-3); transform: translateY(-1px); }
+.am-node[data-state="changed"] { border: 1.5px solid var(--ink); color: var(--ink); background: var(--surface); }
+.am-node[data-state="new"] { border: 1.5px solid var(--accent); background: var(--accent); color: var(--on-accent); }
+.am-node[data-state="new"] span { color: inherit; opacity: 0.72; }
+.am-node[aria-pressed="true"] { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--ink-3); }
+.am-node.off, .am-edge.off { opacity: 0.22; }
+.am-node .mark { position: absolute; top: -7px; right: -7px; width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; font-size: 10px; font-weight: 700; }
+.am-node .mark.drift { background: var(--warn); color: oklch(22% 0.04 70); }
+.am-node .mark.done { background: var(--ok); color: var(--surface); right: auto; left: -7px; }
+/* above the boxes, so a label longer than the gap stays readable */
+.am-stage svg { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.am-edge { transition: opacity 240ms var(--ease); }
+.am-edge path { fill: none; stroke: var(--line-2); stroke-width: 1.3; }
+.am-edge[data-state="new"] path, .am-edge[data-state="changed"] path { stroke: var(--ink-2); stroke-width: 1.6; }
+.am-edge text { font-family: var(--mono); font-size: 11.5px; fill: var(--ink-3); paint-order: stroke; stroke: var(--surface); stroke-width: 5px; stroke-linejoin: round; }
+.am-edge.hot path { stroke: var(--ink); stroke-width: 2.2; stroke-dasharray: 7 6; animation: am-run 700ms linear infinite; }
+.am-edge.hot text { fill: var(--ink); }
+.am-stage marker path { fill: var(--ink-3); stroke: none; }
+@keyframes am-run { to { stroke-dashoffset: -13; } }
+.am-cap { min-height: 3.1em; padding-top: 12px; border-top: 1px solid var(--line); font-size: 15.5px; color: var(--ink-2); max-width: 80ch; }
+.am-cap b { font-family: var(--mono); font-size: 13.5px; font-weight: 500; color: var(--ink); margin-right: 8px; }
+.am-legend { display: flex; gap: 6px 16px; flex-wrap: wrap; font-size: 13px; color: var(--ink-3); align-items: center; }
+.am-legend i { display: inline-block; width: 16px; height: 11px; border-radius: 4px; vertical-align: -1px; margin-right: 6px; border: 1px dashed var(--line-2); }
+.am-legend i.changed { border: 1.5px solid var(--ink); }
+.am-legend i.new { border: 0; background: var(--accent); }
+.am-legend i.drift { border: 0; background: var(--warn); border-radius: 50%; width: 11px; }
+.am-panel { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); padding: 16px 18px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: 18px 28px; align-items: start; min-width: 0; }
+.am-facts { display: grid; gap: 14px; align-content: start; min-width: 0; }
+.am-facts.swap, .am-pattern.swap { animation: enter 260ms var(--ease); }
+.am-panel h4 { font-family: var(--mono); font-size: 15px; font-weight: 500; overflow-wrap: anywhere; }
+.am-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.am-panel dl { display: grid; gap: 10px; }
+.am-panel dt { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-3); }
+.am-panel dd { font-size: 15px; color: var(--ink); }
+.am-panel dd code { display: block; font-size: 12.5px; color: var(--ink-3); overflow-wrap: anywhere; }
+.am-pattern { border-radius: 12px; background: var(--sunk); padding: 12px 14px; display: grid; gap: 6px; font-size: 14.5px; color: var(--ink-2); }
+.am-pattern b { color: var(--ink); font-weight: 620; }
+.am-pattern .eyebrow { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-3); }
+.am-pattern p span { color: var(--ink-3); }
+.am-notes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); gap: 12px; }
+.am-note { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 14px 16px; display: grid; gap: 6px; align-content: start; font-size: 15px; }
+.am-note.drift { border-style: dashed; border-color: var(--warn); }
+.am-note h4 { font-size: 15.5px; font-weight: 620; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.am-note p { color: var(--ink-2); }
+.am-note p span { color: var(--ink-3); }
+.am-note .advisor { color: var(--warn-ink); }
+@container (max-width: 640px) { .am-stage { gap: 0 28px; } .am-edge text { display: none; } .am-node { padding: 7px 8px; } }
+@media (prefers-reduced-motion: reduce) { .am-edge.hot path { animation: none; } .am-facts.swap, .am-pattern.swap { animation: none; } }
+
+/* ---------- sign-off: the one page the human approves; decisions open, reference folded ---------- */
+dialog.so[open] { grid-template-rows: auto minmax(0, 1fr) auto; }
+.so-main { overflow: auto; padding: 28px 28px 40px; }
+.so-in { max-width: 1200px; margin-inline: auto; display: grid; gap: 34px; }
+.so-top { display: grid; gap: 8px; }
+.so-top h3 { font-size: clamp(22px, 2.4vw, 28px); font-weight: 560; letter-spacing: -0.01em; color: var(--ink); text-wrap: balance; display: block; }
+.so-sum { font-size: 15.5px; color: var(--ink-2); }
+.so-new { padding: 10px 14px; border-radius: 10px; background: var(--warn-soft); color: var(--warn-ink); font-size: 15px; }
+.so-sec { display: grid; gap: 12px; }
+.so-sec > h3 { font-size: 12.5px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-3); }
+.so-sec > p { color: var(--ink-2); max-width: 78ch; }
+.so-goals { display: grid; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); overflow: hidden; }
+.so-goals li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline; padding: 11px 16px; border-top: 1px solid var(--line); font-size: 16px; }
+.so-goals li:first-child { border-top: 0; }
+.so-goals li > span:first-child { font-family: var(--mono); font-size: 13px; color: var(--ink-3); }
+.so-dec { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 14px 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: start; }
+.so-dec[data-mark="ok"] { border-color: var(--ok); }
+.so-dec[data-mark="change"] { border-color: var(--warn); }
+.so-dec h4 { font-size: 16px; font-weight: 620; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.so-dec p { font-size: 15px; color: var(--ink-2); }
+.so-dec p span { color: var(--ink-3); }
+.so-dec .advisor { color: var(--warn-ink); }
+.so-dec .acts { display: flex; gap: 8px; }
+.so-dec .acts button[aria-pressed="true"] { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+.so-dec .acts button.chg[aria-pressed="true"] { background: var(--warn-soft); border-color: var(--warn); color: var(--warn-ink); }
+.so-dec textarea { grid-column: 1 / -1; }
+.so-fold { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.so-fold summary { cursor: pointer; list-style: none; display: flex; gap: 12px; align-items: baseline; padding: 12px 16px; font-size: 15.5px; font-weight: 560; color: var(--ink-2); border-radius: 14px; }
+.so-fold summary::-webkit-details-marker { display: none; }
+.so-fold summary::before { content: "\203A"; display: inline-block; width: 10px; color: var(--ink-3); transition: transform 200ms var(--ease); }
+.so-fold[open] summary::before { transform: rotate(90deg); }
+.so-fold summary span { margin-left: auto; font-weight: 400; font-size: 14px; color: var(--ink-3); }
+.so-fold summary span.ask { color: var(--warn-ink); }
+.so-fold > div { padding: 2px 16px 16px 38px; display: grid; gap: 8px; font-size: 15px; color: var(--ink-2); }
+.so-fold ul { display: grid; gap: 6px; list-style: disc; padding-left: 1.1em; }
+.so-fold li::marker { color: var(--ink-3); }
+.so-setup { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr) auto; gap: 6px 14px; align-items: baseline; }
+.so-setup dt { color: var(--ink-3); }
+.so-setup dd { color: var(--ink); overflow-wrap: anywhere; }
+.so-setup .q { grid-column: 2 / -1; color: var(--warn-ink); }
+.so-bar { display: grid; gap: 10px; padding: 12px 20px; border-top: 1px solid var(--line); background: var(--surface); }
+.so-bar .row { display: flex; gap: 10px 16px; align-items: center; flex-wrap: wrap; }
+.so-bar .say { flex: 1 1 320px; font-size: 14px; color: var(--ink-3); min-width: 0; }
+.so-bar .say b { color: var(--ink-2); font-weight: 560; }
+.so-bar button.primary { padding: 8px 22px; font-size: 15.5px; }
+.so-bar .sent { font-size: 15px; color: var(--ink-2); }
+.so-bar .sent b { color: var(--ink); }
+.so-bar a { color: var(--ink-2); text-underline-offset: 3px; }
+@media (max-width: 700px) { .so-main { padding: 18px 16px 28px; } .so-dec { grid-template-columns: minmax(0, 1fr); } .so-goals li { grid-template-columns: 22px minmax(0, 1fr); } .so-goals li .chip { grid-column: 2; justify-self: start; } .so-setup { grid-template-columns: minmax(0, 1fr); } .so-setup .q { grid-column: 1; } }
+
+/* level 2 of the walkthrough: only the code of the component picked on the map */
+.wt-only { position: sticky; top: -24px; z-index: 3; display: flex; gap: 10px 14px; align-items: center; flex-wrap: wrap; padding: 10px 14px; margin: -8px 0 -20px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); font-size: 15px; }
+.wt-only b { font-family: var(--mono); font-size: 14px; font-weight: 500; }
+.wt-only span { color: var(--ink-3); }
+.wt-rail a.off { opacity: 0.4; }
+
 .hint { font-size: 14px; color: var(--ink-3); }
 .field {
   width: 100%; font: inherit; font-size: 15.5px; line-height: 1.5; color: var(--ink); background: var(--surface);
@@ -1196,9 +1321,21 @@ body.replaying .page { padding-bottom: 210px; }
   <div class="panel-body"><div class="tested" id="tested"></div></div>
 </dialog>
 
+<dialog class="wt so" id="so" aria-labelledby="so-title">
+  <header class="wt-head">
+    <div class="wt-t">
+      <h2 id="so-title">Sign-off</h2>
+      <div class="wt-meta num" id="so-meta"></div>
+    </div>
+    <div class="wt-right"><button type="button" data-close>Close <kbd>Esc</kbd></button></div>
+  </header>
+  <div class="so-main" id="so-main" tabindex="-1"></div>
+  <footer class="so-bar" id="so-bar"></footer>
+</dialog>
+
 <div hidden>
   <div class="quiz" id="quiz">
-    <p class="lead">Four short questions on the whole change: structure, placement, data flow and one edge case. Answers stay hidden until you ask for them.</p>
+    <p class="lead">Four short questions on how the change is built: who owns what, why it sits there, how a request travels, and one trade-off. Answers stay hidden until you ask for them.</p>
     <div id="quiz-body"></div>
     <div><button class="primary" id="quiz-go" type="button">Start the quiz</button></div>
   </div>
@@ -1212,7 +1349,7 @@ body.replaying .page { padding-bottom: 210px; }
     </div>
     <div class="wt-right">
       <div class="wt-progress num"><div class="wt-bar"><i id="wt-bar"></i></div><span id="wt-prog"></span></div>
-      <span class="wt-keys"><kbd>j</kbd> <kbd>k</kbd> move · <kbd>u</kbd> understood</span>
+      <span class="wt-keys"><kbd>←</kbd> <kbd>→</kbd> flow · <kbd>j</kbd> <kbd>k</kbd> move · <kbd>u</kbd> understood</span>
       <button type="button" id="wt-close">Close <kbd>Esc</kbd></button>
     </div>
   </header>
@@ -1918,6 +2055,7 @@ function renderHead() {
   if (run.pr) meta.push(['PR', link(run.repo ? `https://github.com/${run.repo}/pull/${run.pr}` : null, 'mono', `#${run.pr}`)])
   if (run.branch) meta.push(['Branch', el('span', { class: 'mono', text: run.branch })])
   if (run.started_at) meta.push(['Started', clock(run.started_at)])
+  if (run.signoff) meta.push([null, el('button', { type: 'button', class: 'link', onclick: openSignoff }, run.stages?.contract?.status === 'passed' ? 'The signed plan' : 'The sign-off page')])
   $('meta').replaceChildren(...meta.map(([k, v]) => el('div', null, k ? el('dt', { text: k }) : null, el('dd', null, v))))
   showElapsed(run)
   const cur = currentStage(run)
@@ -2004,6 +2142,12 @@ function answerControls(item) {
     el('button', { type: 'button', onclick: () => { row.hidden = true; denyBox.hidden = false; why.focus() } }, 'No…'))
   return el('div', { class: 'answer' }, row, denyBox, status)
 }
+// The sign-off is answered on its own page, where the plan is; here is only the way in.
+function signoffControls(item) {
+  const sent = answerFor(item)
+  return el('div', { class: 'answer' }, el('div', { class: 'answer-row' }, el('button', { type: 'button', class: sent ? null : 'primary', onclick: openSignoff }, sent ? 'Open the sign-off' : 'Review and approve')),
+    sent ? el('p', { class: 'answer-sent', role: 'status' }, el('b', { text: sent.verdict === 'yes' ? 'Approved. ' : 'Changes requested. ' }), sent.status === 'queued' ? 'Waiting for the agent to pick it up.' : 'The agent has it.') : null)
+}
 function renderAttention() {
   const items = needsYou()
   const answers = items.filter(i => i.stage).map(i => answerFor(i)?.status ?? null)
@@ -2016,7 +2160,7 @@ function renderAttention() {
     box.append(el('div', { class: 'needs' }, el('div', { class: 'needs-body' },
       el('h2', { text: items.length === 1 ? 'One thing needs you' : `${items.length} things need you` }),
       el('ul', { class: 'block' }, items.map(i => el('li', null, el('span', { text: i.kind }), el('span', { class: 'what', text: i.what }), i.aside ? el('span', { class: 'aside', text: i.aside }) : null,
-        i.stage ? answerControls(i) : null))))))
+        i.stage === 'contract' && S.run.signoff ? signoffControls(i) : i.stage ? answerControls(i) : null))))))
   }
   if (awaitingReview(S.run)) box.append(handoff(S.run))
   renderState()
@@ -2646,7 +2790,7 @@ function codeLine(l, mark) {
 // ---------- walkthrough ----------
 // Written at the report stage (loop.mjs walkthrough), shown here over the real diff:
 // the code comes from git, the notes from the walkthrough, the markers from the mutants.
-const WT = { key: '', done: new Set(), order: [], chapters: [], current: null, ctrl: null, io: null }
+const WT = { key: '', done: new Set(), order: [], all: [], byFile: new Map(), chapters: [], current: null, ctrl: null, io: null, map: null }
 const BASIS = { proven: ['ok', '✓ proven'], claim: ['', 'agent’s reading'], risk: ['warn', 'look here'] }
 const basisChip = b => BASIS[b] ? el('span', { class: `chip ${BASIS[b][0]}`, text: BASIS[b][1] }) : null
 const evLine = e => e ? el('span', { class: 'wt-ev', text: `Rests on: ${e}` }) : null
@@ -2666,9 +2810,9 @@ const readDone = () => { try { return JSON.parse(localStorage.getItem(WT.key) ||
 const saveDone = () => { try { localStorage.setItem(WT.key, JSON.stringify([...WT.done])) } catch {} }
 const touches = (x, h) => (x.notes ?? []).some(n => h.lines.some(l => l.pos >= n.lines[0] && l.pos <= n.lines[1]))
 
-function renderWalkthrough({ walkthrough: w, diffs = {}, mutants = [], current }) {
+function renderWalkthrough({ walkthrough: w, diffs = {}, mutants = [], patterns = {}, current }) {
   WT.key = `story-loop.walkthrough.${S.run?.run_key ?? ''}.${w.commit ?? ''}`
-  WT.done = new Set(readDone()); WT.order = []; WT.chapters = []; WT.current = null
+  WT.done = new Set(readDone()); WT.order = []; WT.all = []; WT.byFile = new Map(); WT.chapters = []; WT.current = null; WT.map = null
   const marks = new Map()
   for (const m of mutants) { const k = `${m.file}:${m.line}`; if (marks.get(k)?.outcome !== 'survived') marks.set(k, m) }
   const hunksOf = Object.fromEntries(Object.entries(diffs).map(([f, t]) => [f, parseDiff(t)]))
@@ -2690,6 +2834,13 @@ function renderWalkthrough({ walkthrough: w, diffs = {}, mutants = [], current }
       el('header', null, eyebrow ? el('span', { class: 'wt-eyebrow', text: eyebrow }) : null, el('h3', { id: `${id}-t`, text: title }), lead ? el('p', { text: lead }) : null), body))
   }
   if (!current) sections.push(el('p', { class: 'wt-stale', role: 'status', text: `This walkthrough was written for commit ${shortSha(w.commit) || 'an earlier one'}. The code shown is the code now, so a note may sit next to lines that moved.` }))
+  ;(w.chapters ?? []).forEach((c, ci) => c.changes.forEach((x, xi) => WT.byFile.set(x.file, [...(WT.byFile.get(x.file) ?? []), `wt-${ci}-${xi}`])))
+  // Level 1: how it is built. A component leads one level down, to its code only.
+  if (w.map) {
+    const idsOf = n => (n.files ?? []).flatMap(f => WT.byFile.get(f) ?? [])
+    WT.map = renderMap(w.map, { patterns, open: n => showOnly(n, idsOf(n)), count: n => idsOf(n).length, done: n => idsOf(n).length > 0 && idsOf(n).every(id => WT.done.has(id)) })
+    chapter('wt-map', 'How it is built', [WT.map, mapNotes(w.map)], { eyebrow: 'Start here', lead: w.map.lead })
+  }
   chapter('wt-summary', 'The change in one screen', wtSummary(w))
   ;(w.chapters ?? []).forEach((c, ci) => {
     const ids = c.changes.map((_, xi) => `wt-${ci}-${xi}`)
@@ -2706,6 +2857,7 @@ function renderWalkthrough({ walkthrough: w, diffs = {}, mutants = [], current }
     el('div', null, basisChip('proven'), 'backed by a test or check'),
     el('div', null, basisChip('claim'), 'explanation only'),
     el('div', null, basisChip('risk'), 'worth your attention')))
+  WT.all = [...WT.order]
   $('wt-rail').replaceChildren(...rail)
   $('wt-main').replaceChildren(...sections)
   $('wt-main').scrollTop = 0
@@ -2791,6 +2943,25 @@ function wtAsk(x) {
   input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); askBtn.click() } })
   return el('div', { class: 'x-ask', hidden: true }, el('div', { class: 'row' }, input, askBtn, tellBtn), out)
 }
+// Level 2: the walkthrough narrowed to the changes of one component, with the way back to the map.
+function showOnly(node, ids) {
+  const main = $('wt-main')
+  main.querySelector('.wt-only')?.remove()
+  const keep = node ? new Set(ids) : null
+  for (const x of main.querySelectorAll('.wt-x')) x.hidden = !!keep && !keep.has(x.id)
+  for (const c of main.querySelectorAll('.wt-ch')) {
+    c.hidden = !!keep && !c.querySelector('.wt-x:not([hidden])')
+    $('wt-rail').querySelector(`a[data-ch="${c.id}"]`)?.classList.toggle('off', c.hidden)
+  }
+  WT.order = keep ? WT.all.filter(id => keep.has(id)) : [...WT.all]
+  syncProgress()
+  if (!node) { $('wt-map').scrollIntoView({ block: 'start' }); return }
+  main.prepend(el('div', { class: 'wt-only', role: 'status' },
+    el('button', { type: 'button', onclick: () => showOnly(null) }, '← Back to the map'),
+    el('b', { text: node.name }), el('span', { class: 'num', text: `${ids.length} of ${WT.all.length} changes · everything else is hidden` })))
+  main.scrollTop = 0
+  focusChange(WT.order[0], false)
+}
 function focusChange(id, scroll) {
   if (WT.current !== id) {
     $(WT.current)?.classList.remove('focus')
@@ -2804,7 +2975,7 @@ function toggleDone(id) {
   saveDone()
   const b = $(id)?.querySelector('[aria-pressed]')
   if (b) { b.setAttribute('aria-pressed', String(WT.done.has(id))); b.textContent = WT.done.has(id) ? '✓ Understood' : 'Understood' }
-  syncProgress()
+  syncProgress(); WT.map?.sync()
 }
 function syncProgress() {
   const n = WT.order.filter(id => WT.done.has(id)).length, total = WT.order.length
@@ -2821,6 +2992,245 @@ $('wt').addEventListener('keydown', e => {
   else if (e.key === 'k') focusChange(WT.order[Math.max(0, i - 1)], true)
   else if (e.key === 'u' && WT.current) toggleDone(WT.current)
 })
+
+// ---------- the map ----------
+// How the feature is built: components in layers, the calls between them, one flow per
+// Test Step. The same drawing on the sign-off page (as planned) and in the walkthrough
+// (as built). opts.open(node) leads one level down, into that component's code.
+const SVGNS = 'http://www.w3.org/2000/svg'
+const svg = (tag, attrs = {}, ...kids) => { const n = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); n.append(...kids); return n }
+const STATE_WORD = { new: 'new', changed: 'changed', existing: 'untouched' }
+function renderMap(map, { patterns = {}, open = null, count = () => 0, done = () => false } = {}) {
+  const nodes = new Map(map.nodes.map(n => [n.id, n]))
+  const drift = new Map((map.drift ?? []).map(d => [d.what, d.why]))
+  const flows = map.flows ?? []
+  const M = { flow: flows.length ? 0 : -1, step: 0, sel: null }
+  const btn = {}, edgeEl = {}
+  const cap = el('p', { class: 'am-cap', 'aria-live': 'polite' })
+  const pos = el('span', { class: 'num' })
+  const panel = el('div', { class: 'am-panel' })
+  const stage = el('div', { class: 'am-stage' }, map.layers.map((name, i) => el('div', { class: 'am-col' }, el('span', { text: name }),
+    el('div', { class: 'am-nodes' }, map.nodes.filter(n => n.layer === i).map(n => btn[n.id] = el('button', { type: 'button', class: 'am-node', dataset: { state: n.state }, 'aria-pressed': 'false', title: `${n.name}: ${STATE_WORD[n.state]}`, onclick: () => pick(n.id) },
+      el('b', { text: n.name.replace(/([a-z0-9])([A-Z])/g, '$1\u200b$2').replace(/([_./:#])/g, '$1\u200b') }), el('span', { text: n.kind }),
+      drift.has(n.id) ? el('i', { class: 'mark drift', title: 'Not in the signed plan', text: '!' }) : null))))))
+  const lines = svg('svg', { 'aria-hidden': 'true' }, svg('defs', {}, svg('marker', { id: 'am-arrow', viewBox: '0 0 8 8', refX: '7', refY: '4', markerWidth: '7', markerHeight: '7', orient: 'auto' }, svg('path', { d: 'M0 0L8 4L0 8z' }))))
+  for (const e of map.edges ?? []) lines.append(edgeEl[e.id] = svg('g', { class: 'am-edge', 'data-state': e.state }, svg('path', { 'marker-end': 'url(#am-arrow)' }), svg('text', {})))
+  stage.append(lines)
+
+  // ponytail: edges are straight curves between facing sides and may cross a box in a crowded column; a router when maps outgrow 12 nodes.
+  function draw() {
+    const box = stage.getBoundingClientRect()
+    if (!box.width) return
+    const R = id => { const r = btn[id].getBoundingClientRect(); return { l: r.left - box.left, r: r.right - box.left, t: r.top - box.top, b: r.bottom - box.top, x: r.left - box.left + r.width / 2, y: r.top - box.top + r.height / 2 } }
+    // Several edges on one side of a box spread out instead of sharing a point.
+    const ports = new Map()
+    const port = (id, side, other) => { const k = `${id}:${side}`; ports.set(k, [...(ports.get(k) ?? []), other]); return k }
+    const plan = (map.edges ?? []).map(e => {
+      const a = nodes.get(e.from), b = nodes.get(e.to), A = R(e.from), B = R(e.to)
+      const same = a.layer === b.layer, fwd = a.layer < b.layer, down = A.y < B.y
+      return { e, A, B, same, fwd, down, pa: port(e.from, same ? (down ? 'b' : 't') : fwd ? 'r' : 'l', same ? B.x : B.y), pb: port(e.to, same ? (down ? 't' : 'b') : fwd ? 'l' : 'r', same ? A.x : A.y) }
+    })
+    const shift = (k, other) => { const list = [...ports.get(k)].sort((x, y) => x - y); return (list.indexOf(other) - (list.length - 1) / 2) * 11 }
+    for (const { e, A, B, same, fwd, down, pa, pb } of plan) {
+      const [path, text] = edgeEl[e.id].children
+      let d, tx, ty, anchor = 'middle'
+      if (same) {
+        const x1 = A.x + shift(pa, B.x), x2 = B.x + shift(pb, A.x), y1 = down ? A.b : A.t, y2 = down ? B.t - 3 : B.b + 3
+        d = `M${x1} ${y1}L${x2} ${y2}`; tx = (x1 + x2) / 2 + 9; ty = (y1 + y2) / 2 + 4; anchor = 'start'
+      } else {
+        const x1 = fwd ? A.r : A.l, x2 = fwd ? B.l - 3 : B.r + 3, y1 = A.y + shift(pa, B.y), y2 = B.y + shift(pb, A.y), mx = (x1 + x2) / 2
+        d = `M${x1} ${y1}C${mx} ${y1} ${mx} ${y2} ${x2} ${y2}`; tx = mx; ty = (y1 + y2) / 2 - 7
+      }
+      path.setAttribute('d', d); text.setAttribute('x', tx); text.setAttribute('y', ty); text.setAttribute('text-anchor', anchor); text.textContent = e.label
+    }
+  }
+  function show() {
+    const f = flows[M.flow]
+    const used = new Set(f ? f.path.map(h => h.edge) : (map.edges ?? []).map(e => e.id))
+    const hop = f?.path[M.step]
+    const on = new Set()
+    for (const e of map.edges ?? []) {
+      if (used.has(e.id)) { on.add(e.from); on.add(e.to) }
+      edgeEl[e.id].classList.toggle('off', !used.has(e.id))
+      edgeEl[e.id].classList.toggle('hot', e.id === hop?.edge)
+    }
+    for (const n of map.nodes) btn[n.id].classList.toggle('off', !!f && !on.has(n.id))
+    const e = hop && map.edges.find(x => x.id === hop.edge)
+    cap.replaceChildren(...(hop ? [el('b', { text: `${nodes.get(e.from).name} → ${nodes.get(e.to).name}` }), hop.text] : [map.lead]))
+    pos.textContent = f ? `${M.step + 1} of ${f.path.length}` : ''
+    for (const b of bar.querySelectorAll('.am-flow')) b.setAttribute('aria-pressed', String(Number(b.dataset.flow) === M.flow))
+    stepper.hidden = !f
+  }
+  const go = by => { const f = flows[M.flow]; if (!f) return; M.step = (M.step + by + f.path.length) % f.path.length; show() }
+  function pick(id) {
+    M.sel = id
+    const n = nodes.get(id), p = patterns[n.pattern?.id], changes = count(n)
+    for (const [k, b] of Object.entries(btn)) b.setAttribute('aria-pressed', String(k === id))
+    panel.replaceChildren(...[el('div', { class: 'am-facts swap' },
+      el('h4', { text: n.name }),
+      el('div', { class: 'am-chips' }, el('span', { class: `chip${n.state === 'existing' ? '' : ' accent'}`, text: STATE_WORD[n.state] }), el('span', { class: 'chip', text: n.kind }),
+        drift.has(n.id) ? el('span', { class: 'chip warn', text: 'not in the signed plan' }) : null),
+      el('dl', null,
+        el('div', null, el('dt', { text: 'What it does' }), el('dd', { text: n.what })),
+        el('div', null, el('dt', { text: 'Why here' }), el('dd', { text: n.why })),
+        drift.has(n.id) ? el('div', null, el('dt', { text: 'Why it differs from the plan' }), el('dd', { text: drift.get(n.id) })) : null,
+        n.precedent ? el('div', null, el('dt', { text: 'Done this way before' }), el('dd', null, n.precedent.text, el('code', { text: n.precedent.file }))) : null),
+      open && changes ? el('div', null, el('button', { type: 'button', class: 'primary', onclick: () => open(n) }, `Open its code · ${changes} change${changes === 1 ? '' : 's'}`)) : null),
+      p ? el('div', { class: 'am-pattern swap' },
+        el('span', { class: 'eyebrow', text: 'Pattern' }), el('b', { text: p.name }), el('p', { text: p.is }),
+        el('p', null, el('span', { text: 'Fits here: ' }), n.pattern.why),
+        el('p', null, el('span', { text: 'Costs here: ' }), n.pattern.cost),
+        el('p', null, el('span', { text: 'Wrong when: ' }), p.not, '.')) : null].filter(Boolean))
+  }
+  const stepper = el('span', { class: 'am-step' },
+    el('button', { type: 'button', 'aria-label': 'Previous hop', onclick: () => go(-1) }, '←'), pos,
+    el('button', { type: 'button', 'aria-label': 'Next hop', onclick: () => go(1) }, '→'))
+  const bar = el('div', { class: 'am-bar' },
+    flows.map((f, i) => el('button', { type: 'button', class: 'am-flow', dataset: { flow: i }, 'aria-pressed': 'false', onclick: () => { M.flow = i; M.step = 0; show() } }, f.step ? el('b', { text: f.step }) : null, f.title)),
+    flows.length ? el('button', { type: 'button', class: 'am-flow', dataset: { flow: -1 }, 'aria-pressed': 'false', onclick: () => { M.flow = -1; show() } }, 'Everything') : null,
+    el('span', { class: 'sp' }), stepper)
+  const legend = el('div', { class: 'am-legend' },
+    el('span', null, el('i', { class: 'new' }), 'new'), el('span', null, el('i', { class: 'changed' }), 'changed'), el('span', null, el('i'), 'untouched'),
+    drift.size ? el('span', null, el('i', { class: 'drift' }), 'not in the signed plan') : null,
+    el('span', { text: 'Pick a component to see why it is there.' }))
+  const root = el('div', { class: 'am', onkeydown: e => { if (e.key === 'ArrowRight') { e.preventDefault(); go(1) } else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1) } } },
+    bar, el('div', { class: 'am-canvas' }, stage, cap, legend), panel)
+  // A component whose every change is marked understood carries a tick.
+  root.sync = () => { for (const n of map.nodes) { btn[n.id].querySelector('.mark.done')?.remove(); if (done(n)) btn[n.id].append(el('i', { class: 'mark done', title: 'All of its changes understood', text: '✓' })) } }
+  new ResizeObserver(draw).observe(stage)
+  show(); root.sync()
+  pick((map.nodes.find(n => n.state === 'new') ?? map.nodes.find(n => n.state === 'changed') ?? map.nodes[0]).id)
+  return root
+}
+// What was decided, what it was chosen over, and (as built) what differs from the plan.
+function mapNotes(map) {
+  const names = new Map(map.nodes.map(n => [n.id, n.name]))
+  const what = id => id.includes('>') ? id.split('>').map(x => names.get(x) ?? x).join(' → ') : names.get(id) ?? id
+  const items = [
+    ...(map.decisions ?? []).map(d => el('div', { class: 'am-note' }, el('h4', null, d.title, basisChip(d.basis)),
+      el('p', null, el('span', { text: 'Chosen: ' }), d.chose), el('p', null, el('span', { text: 'Over: ' }), d.over), el('p', null, el('span', { text: 'Because: ' }), d.why), evLine(d.evidence))),
+    ...(map.drift ?? []).map(d => el('div', { class: 'am-note drift' }, el('h4', null, what(d.what), el('span', { class: 'chip warn', text: 'not in the signed plan' })), el('p', { text: d.why }))),
+  ]
+  return items.length ? el('div', { class: 'am-notes' }, items) : null
+}
+
+// ---------- sign-off ----------
+// The page the human approves at the contract: goals, the planned map and the decisions
+// that are hard to undo stay open; scope, screens and setup are folded. Approve and
+// Request changes answer the question the contract stage waits on (/api/answer).
+const SO = { rev: null, marks: {}, notes: {}, say: '', asking: false, data: null, opened: new Set() }
+const signoffItem = () => needsYou().find(i => i.stage === 'contract' && S.run?.signoff) ?? null
+async function openSignoff() {
+  if (!$('so').open) { $('so-main').replaceChildren(el('p', { class: 'muted', text: 'Loading the sign-off…' })); $('so-bar').replaceChildren(); $('so').showModal() }
+  try {
+    const res = await fetch('/api/signoff')
+    if (!res.ok) throw new Error((await res.text()) || `the server answered ${res.status}`)
+    const data = await res.json()
+    if (SO.rev !== data.signoff.revision) Object.assign(SO, { rev: data.signoff.revision, marks: {}, notes: {}, say: '', asking: false })
+    SO.data = data
+    renderSignoff()
+  } catch (e) { $('so-main').replaceChildren(errorRow(e, openSignoff)) }
+}
+function renderSignoff() {
+  const { signoff: s, prev, patterns } = SO.data
+  const run = S.run
+  const was = new Set([...(prev?.goals ?? []), ...(prev?.decisions ?? []), ...(prev?.out ?? []), ...(prev?.assumptions ?? [])].map(x => JSON.stringify(x)))
+  const changed = x => prev && !was.has(JSON.stringify(x)) ? el('span', { class: 'chip warn', text: 'changed' }) : null
+  const mapChanged = prev && JSON.stringify(prev.map ?? null) !== JSON.stringify(s.map ?? null)
+  const fresh = (s.map?.nodes ?? []).filter(n => n.state === 'new').length
+  const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+  $('so-title').textContent = `Sign-off · ${run?.story ?? ''}`
+  $('so-meta').replaceChildren(...[`version ${s.revision ?? 1}`, s.branch, `from ${s.base}`].map(t => el('span', { text: t })))
+  const fold = (title, aside, body, { open = false, ask = false } = {}) => el('details', { class: 'so-fold', open }, el('summary', null, title, el('span', { class: ask ? 'ask' : null, text: aside })), el('div', null, body))
+  const asks = (s.setup ?? []).filter(x => x.ask)
+  const carried = (s.setup ?? []).filter(x => x.same).length
+  const sections = [
+    el('div', { class: 'so-top' },
+      el('h3', { text: run?.title || run?.story || 'This story' }),
+      el('div', { class: 'am-chips' }, el('span', { class: 'chip accent', title: s.lane.why, text: `${s.lane.lane} lane` }), el('span', { class: 'chip', text: s.lane.flag ? `behind flag ${s.lane.flag}` : 'no feature flag' })),
+      el('p', { class: 'so-sum num', text: [count(s.goals.length, 'goal'), s.decisions?.length ? `${count(s.decisions.length, 'decision')} to confirm` : 'no hard decisions', s.map ? `${count(s.map.nodes.length, 'component')}, ${fresh} new` : null].filter(Boolean).join(' · ') }),
+      prev ? el('p', { class: 'so-new', role: 'status', text: `Version ${s.revision}, reworked after your note. What differs from the version before is marked “changed”.` }) : null),
+    el('section', { class: 'so-sec' }, el('h3', { text: 'What you get' }),
+      el('ol', { class: 'so-goals' }, s.goals.map(g => el('li', null, el('span', { text: g.step }), el('span', null, g.text, ' ', changed(g)), el('span', { class: 'chip', text: g.proof }))))),
+    s.map ? el('section', { class: 'so-sec' }, el('h3', null, 'How it will be built', mapChanged ? el('span', { class: 'chip warn', text: 'changed' }) : null),
+      el('p', { text: s.map.lead }), renderMap(s.map, { patterns })) : null,
+    s.decisions?.length ? el('section', { class: 'so-sec' }, el('h3', { text: 'Hard to undo' }), s.decisions.map((d, i) => soDecision(d, i, changed(d)))) : null,
+    (s.out?.length || s.assumptions?.length) ? fold('Not in this story', count((s.out?.length ?? 0) + (s.assumptions?.length ?? 0), 'line') + ([...(s.out ?? []), ...(s.assumptions ?? [])].some(changed) ? ' · changed' : ''), [
+      s.out?.length ? el('ul', null, s.out.map(x => el('li', null, x, ' ', changed(x)))) : null,
+      s.assumptions?.length ? [el('p', { class: 'hint', text: 'Assumed, not asked:' }), el('ul', null, s.assumptions.map(x => el('li', null, x, ' ', changed(x))))] : null]) : null,
+    s.screens?.length ? fold('Screens', count(s.screens.length, 'design'), el('ul', null, s.screens.map(x => el('li', null, el('a', { class: 'ext', href: x.url, target: '_blank', rel: 'noopener noreferrer', text: x.title }))))) : null,
+    s.setup?.length ? fold('Run setup', asks.length ? `${count(asks.length, 'answer')} needed` : carried === s.setup.length ? 'as the last run here · nothing needs you' : 'nothing needs you',
+      el('dl', { class: 'so-setup' }, s.setup.flatMap(x => [el('dt', { text: x.label }), el('dd', { text: x.value }), x.same ? el('span', { class: 'chip', text: 'as last run' }) : el('span'),
+        x.ask ? el('p', { class: 'q', text: x.ask }) : null])), { open: asks.length > 0, ask: asks.length > 0 }) : null,
+  ]
+  $('so-main').replaceChildren(el('div', { class: 'so-in' }, sections))
+  renderSignoffBar()
+}
+function soDecision(d, i, changedChip) {
+  const note = el('textarea', { class: 'field', rows: '2', hidden: SO.marks[i] !== 'change', placeholder: 'What should it be instead?', 'aria-label': `Change: ${d.title}`, oninput: e => { SO.notes[i] = e.target.value } })
+  note.value = SO.notes[i] ?? ''
+  const card = el('div', { class: 'so-dec', dataset: { mark: SO.marks[i] ?? '' } })
+  const mark = (to, focus) => { SO.marks[i] = SO.marks[i] === to ? undefined : to; card.replaceWith(soDecision(d, i, changedChip)); renderSignoffBar(); if (focus && SO.marks[i] === 'change') $('so-main').querySelectorAll('.so-dec')[i].querySelector('textarea').focus() }
+  card.append(
+    el('div', null, el('h4', null, d.title, changedChip?.cloneNode(true)),
+      el('p', null, el('span', { text: 'Chosen: ' }), d.chose), el('p', null, el('span', { text: 'Instead of: ' }), d.over), el('p', null, el('span', { text: 'Because: ' }), d.why),
+      d.advisor ? el('p', { class: 'advisor', text: d.advisor }) : null),
+    el('div', { class: 'acts' },
+      el('button', { type: 'button', 'aria-pressed': String(SO.marks[i] === 'ok'), onclick: () => mark('ok') }, SO.marks[i] === 'ok' ? '✓ OK' : 'OK'),
+      el('button', { type: 'button', class: 'chg', 'aria-pressed': String(SO.marks[i] === 'change'), onclick: () => mark('change', true) }, 'Change')),
+    note)
+  return card
+}
+// Approve is a plain yes; Request changes sends every "Change" note and the general one as one no.
+function renderSignoffBar() {
+  const bar = $('so-bar'), s = SO.data?.signoff, item = signoffItem()
+  if (!s) return
+  const row = (...kids) => el('div', { class: 'row' }, kids)
+  const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`
+  const pr = S.run?.pr && S.run?.repo ? el('a', { class: 'ext', href: `https://github.com/${S.run.repo}/pull/${S.run.pr}`, target: '_blank', rel: 'noopener noreferrer', text: 'the full description on the PR' }) : null
+  if (!item) return bar.replaceChildren(row(el('p', { class: 'sent' }, el('b', { text: S.run?.stages?.contract?.status === 'passed' ? 'Signed. ' : 'Not waiting for you. ' }),
+    S.run?.stages?.contract?.status === 'passed' ? 'This is the plan the run was built to.' : 'The agent is working on the plan; this page asks when it is ready.')))
+  const sent = answerFor(item)
+  if (sent) return bar.replaceChildren(row(el('p', { class: 'sent', role: 'status' }, el('b', { text: sent.verdict === 'yes' ? 'Approved. ' : 'Changes requested. ' }),
+    sent.status === 'queued' ? 'Waiting for the agent to pick it up.' : sent.verdict === 'yes' ? 'The agent has it and goes on; nothing more is needed from you here.' : 'The agent has it and will show a new version here.')))
+  const ds = s.decisions ?? []
+  // Read when sending, not when drawn: the notes are typed after this bar was built.
+  const marked = () => ds.flatMap((d, i) => SO.marks[i] === 'change' ? [[d, SO.notes[i]?.trim()]] : [])
+  const oks = ds.filter((_, i) => SO.marks[i] === 'ok').length, changes = marked()
+  const heavy = s.lane.lane === 'heavy'
+  const blocked = changes.length ? 'A decision is marked Change: send the changes instead.' : heavy && oks < ds.length ? 'In the heavy lane every decision is confirmed before approving.' : null
+  const status = el('span', { class: 'answer-status', role: 'status' })
+  const send = async (verdict, text, button) => {
+    button.disabled = true; status.textContent = 'Sending…'
+    try {
+      const res = await fetch('/api/answer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ stage: item.stage, run: item.run, attempt: item.attempt, question_id: item.question_id, verdict, text }) })
+      if (!res.ok) throw new Error(await res.text())
+      status.textContent = 'Sent.'
+    } catch (e) { status.textContent = `Could not send: ${e.message}`; button.disabled = false }
+  }
+  const say = el('textarea', { class: 'field', rows: '2', hidden: !SO.asking && !changes.length, placeholder: changes.length ? 'Anything else to change? (optional)' : 'What should change before you approve?', 'aria-label': 'Changes to the plan', oninput: e => { SO.say = e.target.value } })
+  say.value = SO.say
+  const request = el('button', { type: 'button', onclick: e => {
+    if (say.hidden) { SO.asking = true; say.hidden = false; say.focus(); return }
+    if (marked().some(([, t]) => !t)) { status.textContent = 'Say what each decision marked Change should be instead.'; return }
+    const text = [...marked().map(([d, t]) => `Decision "${d.title}": ${t}`), SO.say.trim()].filter(Boolean).join('\n')
+    if (!text) { status.textContent = 'Say what should change.'; say.focus(); return }
+    send('no', text, e.currentTarget)
+  } }, say.hidden ? 'Request changes' : 'Send changes to the agent')
+  const approve = el('button', { type: 'button', class: 'primary', disabled: !!blocked, title: blocked, onclick: e => send('yes', undefined, e.currentTarget) }, 'Approve')
+  bar.replaceChildren(say, row(
+    el('p', { class: 'say' }, ds.length ? el('b', { text: `${oks} of ${count(ds.length, 'decision')} confirmed. ` }) : null,
+      'Approving also lets this run commit and push to ', el('code', { text: s.branch }), S.run?.repo ? ` in ${S.run.repo}` : '', ', and nowhere else.', pr ? [' The rest is in ', pr, '.'] : null),
+    status, request, approve))
+}
+// The page opens by itself once per version when it needs an answer, and follows a new version while open.
+function syncSignoff() {
+  const item = signoffItem(), rev = S.run?.signoff?.revision
+  if (!S.run?.signoff) { if ($('so').open) $('so').close(); return }
+  const key = `${S.run.run_key}:${rev}`
+  if (item && !answerFor(item) && !SO.opened.has(key) && !document.querySelector('dialog[open]')) { SO.opened.add(key); return openSignoff() }
+  if ($('so').open) SO.rev === rev ? renderSignoffBar() : openSignoff()
+}
 
 // ---------- the learning loop: what earlier runs taught, and what this one adds ----------
 let learned = null, learnedKey = ''
@@ -2981,6 +3391,7 @@ function renderRun() {
   if (S.graph && JSON.stringify(visibleBacks()) !== drawnBacks) drawEdges(false)
   layoutCrew()
   markHistorical()
+  syncSignoff()
 }
 // A new story (or a reset events file) must not show anything of the old one as current.
 function resetRunScoped() {
@@ -2992,8 +3403,9 @@ function resetRunScoped() {
   notesSeen.clear()
   $('handover-out').replaceChildren()
   if ($('lightbox').open) $('lightbox').close()
-  for (const d of ['wt', 'dlg-findings', 'dlg-checks', 'dlg-learned', 'dlg-usage', 'dlg-log']) if ($(d).open) $(d).close()
+  for (const d of ['wt', 'so', 'dlg-findings', 'dlg-checks', 'dlg-learned', 'dlg-usage', 'dlg-log']) if ($(d).open) $(d).close()
   learnedKey = ''; learned = null
+  Object.assign(SO, { rev: null, marks: {}, notes: {}, say: '', asking: false, data: null })
   quizCtrl?.abort(); quizCtrl = null
   $('quiz-body').replaceChildren(); delete $('quiz-body').dataset.head
   $('quiz-go').textContent = 'Start the quiz'; $('quiz-go').disabled = false
@@ -3045,7 +3457,7 @@ function connect() {
     }
     else if (m.type === 'replay') { S.replay = m.replay; renderReplay() }
     else if (m.type === 'changes') { S.changes = m.changes ?? []; renderCards() }
-    else if (m.type === 'inbox') { S.inbox = m.inbox ?? []; renderNotes(); renderAttention() }
+    else if (m.type === 'inbox') { S.inbox = m.inbox ?? []; renderNotes(); renderAttention(); syncSignoff() }
     else if (m.type === 'results') { S.results = m.results ?? []; S.tested = m.tested ?? null; renderTested(); renderCards() }
   }
 }

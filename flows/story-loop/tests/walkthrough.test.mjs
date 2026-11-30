@@ -29,7 +29,11 @@ const valid = () => ({
   summary: [{ label: 'Goal', text: 'Line 12 reads better.' }, { label: 'Guard left behind', text: 'A spec.', basis: 'proven', evidence: 'spec/app_spec.rb:1' }],
   chapters: [{ step: 1, title: 'Line 12 reads better', changes: [{ file: 'app.rb', what: 'Renames line 12.', notes: [{ lines: [12, 12], text: 'The new name.', basis: 'claim' }] }] }],
   tests: [{ file: 'spec/app_spec.rb', proves: 'It works.' }],
+  map: MAP(),
 })
+// The smallest map as built: one changed component that holds the one changed source file.
+const MAP = () => ({ lead: 'Line 12 lives in app.rb.', layers: ['Entry points', 'Domain'], edges: [], flows: [],
+  nodes: [{ id: 'app', name: 'App', kind: 'Script', layer: 1, state: 'changed', files: ['app.rb'], what: 'Prints the lines.', why: 'It is the only file.' }] })
 
 test('changed ranges are new-side line numbers per file', () => {
   const { dir } = story()
