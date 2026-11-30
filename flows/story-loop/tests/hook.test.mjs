@@ -430,3 +430,13 @@ test('Codex: a run starts on gpt-6 Sol or Astra; other Codex models are refused'
   }
   assert.match(on('claude-sonnet-5-5').stderr, /conductor runs on opus/, 'Claude Code keeps its own rule')
 })
+
+test('Codex: work is delegated to the Codex story-loop agents by name', () => {
+  for (const type of ['worker-luna', 'worker-astra', 'worker-sol', 'worker-sol-max', 'verifier-sol', 'angle-sol', 'advisor-sol'])
+    assert.equal(checkAgent({ subagent_type: type }, 'gpt-6-astra'), null, type)
+  for (const type of ['default', 'worker', 'worker-haiku', 'story-loop:worker-opus'])
+    assert.match(checkAgent({ subagent_type: type }, 'gpt-6-astra'), /Codex story-loop agents \(worker-luna, .*codex-agents\.mjs/, type)
+  const root = runDirWith(owned())
+  assert.equal(fire(root, { ...codexSpawn('worker-astra'), model: 'gpt-6-astra' }).status, 0)
+  assert.equal(fire(root, { ...codexSpawn('worker-sonnet'), model: 'gpt-6-astra' }).status, 2)
+})

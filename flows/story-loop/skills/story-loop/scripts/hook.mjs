@@ -90,7 +90,14 @@ const knownModel = sessionId => { try { return readFileSync(modelFile(sessionId)
 
 // Returns why a delegation is refused during a run, or null. The plugin's own
 // workers carry their model in their definition; anything else must name one.
-export function checkAgent({ subagent_type: type = 'general-purpose', model } = {}) {
+export function checkAgent({ subagent_type: type = 'general-purpose', model } = {}, session = '') {
+  // Codex spawns name no model: the agent's name decides, and its file pins the model.
+  if (onCodex(session)) {
+    const names = Object.values(MODELS.codex.agents).map(a => a.name)
+    return names.includes(type) ? null
+      : `story-loop: delegate to the Codex story-loop agents (${names.join(', ')}), not "${type}": the verifier is verifier-sol, a review angle angle-sol, a search worker-luna. ` +
+        `If Codex does not know them, install them: node "${join(HERE, 'codex-agents.mjs')}"`
+  }
   const allowed = MODELS.delegates
   const profile = PROFILES[type.replace(/^story-loop:/, '')]
   if (model && !allowed.includes(model) && model !== profile)
@@ -292,7 +299,7 @@ function main() {
         deny(`story-loop: session ${run.owner?.session} took over run ${run.story}; this session and its workers no longer change its code. Stop here and report what you had done.`)
       // Every refusal is decided before any write, so a busy lock can never turn one into an allow.
       if (tool === 'Agent' || tool === 'Task') {
-        const refused = (ours || state === 'unowned') && (checkAgent(ti) ?? guidanceProblem(ti, run))
+        const refused = (ours || state === 'unowned') && (checkAgent(ti, input.model) ?? guidanceProblem(ti, run))
         if (refused) deny(refused)
       }
       if (tool === 'Skill' && ours && /(^|:)modern-web-guidance$/.test(String(ti.skill ?? '')) && !run.web_guidance) {
