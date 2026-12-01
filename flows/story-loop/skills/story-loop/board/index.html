@@ -1026,6 +1026,56 @@ body.replaying .page { padding-bottom: 210px; }
 .rp-pos { grid-column: 1 / -1; display: flex; gap: 12px; align-items: center; font-size: 13px; color: var(--ink-3); }
 .rp-pos progress { flex: 1; height: 4px; accent-color: var(--accent); }
 @media (max-width: 720px) { .replay-in { grid-template-columns: 1fr; padding: 12px 16px; } .rp-ctl { justify-content: flex-start; } body.replaying .page { padding-bottom: 300px; } }
+
+/* ---------- motion borrowed from React Bits (reactbits.dev, MIT + Commons Clause), rebuilt without React ---------- */
+/* Soft aurora: three pools of light drift behind the page; amber fades in when the board needs you.
+   Only transform and opacity animate, so the compositor does the work. */
+:root {
+  --glow-a: oklch(91% 0.045 75 / 0.7);
+  --glow-b: oklch(92% 0.035 150 / 0.55);
+  --glow-c: oklch(91% 0.035 240 / 0.5);
+  --glow-warn: oklch(88% 0.09 75 / 0.75);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --glow-a: oklch(30% 0.045 70 / 0.6);
+    --glow-b: oklch(28% 0.04 150 / 0.45);
+    --glow-c: oklch(28% 0.045 240 / 0.45);
+    --glow-warn: oklch(33% 0.08 70 / 0.7);
+  }
+}
+body { isolation: isolate; }
+body::before, body::after { content: ""; position: fixed; inset: -20vmax; z-index: -1; pointer-events: none; }
+body::before {
+  background:
+    radial-gradient(46vmax 36vmax at 24% 22%, var(--glow-a), transparent 70%),
+    radial-gradient(40vmax 34vmax at 78% 38%, var(--glow-b), transparent 70%),
+    radial-gradient(48vmax 38vmax at 46% 82%, var(--glow-c), transparent 70%);
+  animation: aurora 70s ease-in-out infinite alternate; will-change: transform;
+}
+body::after {
+  background: radial-gradient(60vmax 44vmax at 50% 20%, var(--glow-warn), transparent 70%);
+  opacity: 0; transition: opacity 1.4s var(--ease);
+}
+body[data-mood="warn"]::after { opacity: 1; }
+@keyframes aurora {
+  0% { transform: translate3d(-4%, -2%, 0) rotate(0deg) scale(1); }
+  50% { transform: translate3d(3%, 3%, 0) rotate(8deg) scale(1.08); }
+  100% { transform: translate3d(5%, -3%, 0) rotate(-6deg) scale(1.02); }
+}
+/* Spotlight card: a soft light follows the pointer over a card. */
+.card { isolation: isolate; }
+.card::before {
+  content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity 320ms var(--ease);
+  background: radial-gradient(360px circle at var(--mx, 50%) var(--my, 50%), color-mix(in oklch, var(--ink) 6%, transparent), transparent 70%);
+}
+.card:hover::before { opacity: 1; }
+/* Shiny text: a slow sheen across what a working agent is doing right now. */
+.worker:has(.char[data-state="working"]) .w-now .target {
+  color: transparent; background: linear-gradient(100deg, var(--ink-2) 40%, var(--ink) 50%, var(--ink-2) 60%) 0 0 / 250% 100%;
+  -webkit-background-clip: text; background-clip: text; animation: shine 3.2s linear infinite;
+}
+@keyframes shine { from { background-position: 100% 0; } to { background-position: 0 0; } }
 </style>
 </head>
 <body class="no-run">
@@ -1712,7 +1762,58 @@ function setLine(s) {
   fitLine(next)
   old.animate([{ transform: 'none', opacity: 1, filter: 'blur(0)' }, { transform: 'translateY(-30%)', opacity: 0, filter: 'blur(10px)' }], { duration: 380, easing: 'cubic-bezier(0.7, 0, 0.84, 0)', fill: 'forwards' }).finished.then(() => old.remove())
   next.animate([{ transform: 'translateY(35%)', opacity: 0, filter: 'blur(10px)' }, { transform: 'none', opacity: 1, filter: 'blur(0)' }], { duration: 760, delay: 160, easing: 'cubic-bezier(0.16, 1, 0.3, 1)', fill: 'backwards' })
+  decrypt(next)
 }
+// Decrypted text (after React Bits): the new stage word settles out of its own letters, left to right.
+// Screen readers get the word once, from a hidden copy; the scramble is aria-hidden.
+function decrypt(node) {
+  const t = node.firstChild
+  if (!(t instanceof Text)) return
+  const text = t.data, pool = [...new Set(text.toLowerCase().replace(/[\s.,]/g, ''))]
+  const shown = el('span', { 'aria-hidden': 'true' }), said = el('span', { class: 'vh', text })
+  t.replaceWith(shown, said)
+  const t0 = performance.now() + 160
+  let last = 0
+  const step = now => {
+    const p = Math.max(0, Math.min(1, (now - t0) / 720))
+    if (p === 1 || now - last > 45) {
+      last = now
+      const k = Math.floor(p * text.length)
+      shown.textContent = text.slice(0, k) + [...text.slice(k)].map(c => /[\s.,]/.test(c) ? c : pool[Math.random() * pool.length | 0]).join('')
+    }
+    if (p < 1) requestAnimationFrame(step)
+  }
+  requestAnimationFrame(step)
+}
+// Count up (after React Bits): a card number rolls from what it last showed to its new value.
+// Each text node is read once: a later pass would otherwise take a mid-roll value for the new target.
+const shownNums = new Map(), countedNodes = new WeakSet()
+function countUp() {
+  for (const card of $('cols').querySelectorAll('.card')) card.querySelectorAll('.big > b.num, .big .add, .big .rem').forEach((n, i) => {
+    const t = n.firstChild, m = t?.data?.match(/^(\D*)(\d+)$/)
+    if (!m || countedNodes.has(t)) return
+    countedNodes.add(t)
+    const key = `${card.id}:${i}`, to = +m[2], from = shownNums.get(key) ?? 0
+    shownNums.set(key, to)
+    if (from === to || reduced.matches) return
+    const t0 = performance.now()
+    const step = now => {
+      const p = Math.min(1, (now - t0) / 700)
+      t.data = m[1] + Math.round(from + (to - from) * (1 - (1 - p) ** 3))
+      if (p < 1) requestAnimationFrame(step)
+    }
+    step(t0)
+  })
+}
+new MutationObserver(countUp).observe($('cols'), { childList: true, subtree: true })
+// Spotlight card: the light sits where the pointer is.
+$('cols').addEventListener('pointermove', e => {
+  const c = e.target.closest('.card')
+  if (!c) return
+  const r = c.getBoundingClientRect()
+  c.style.setProperty('--mx', `${e.clientX - r.left}px`)
+  c.style.setProperty('--my', `${e.clientY - r.top}px`)
+})
 function renderState() {
   const run = S.run
   if (!run) { lineKey = ''; return }
