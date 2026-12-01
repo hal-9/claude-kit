@@ -3,8 +3,7 @@
 **One command takes a Shortcut story or a GitHub issue to a reviewed PR and through its review. You sign the plan
 at the start, watch it on a live board, and merge; the run closes by writing down what it learned.**
 
-https://github.com/user-attachments/assets/669685e2-558d-4654-bf67-d1ca71fb5f47
-
+https://github.com/user-attachments/assets/8fd32352-b685-4285-bec4-0ec235eb44a2
 
 ```
 /story-loop SC-12345        # a Shortcut story
