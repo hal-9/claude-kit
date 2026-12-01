@@ -1782,6 +1782,7 @@ function decrypt(node) {
       shown.textContent = text.slice(0, k) + [...text.slice(k)].map(c => /[\s.,]/.test(c) ? c : pool[Math.random() * pool.length | 0]).join('')
     }
     if (p < 1) requestAnimationFrame(step)
+    else { said.remove(); shown.replaceWith(text) }
   }
   requestAnimationFrame(step)
 }
