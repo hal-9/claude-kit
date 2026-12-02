@@ -47,6 +47,9 @@
         "angle-opus": { "name": "angle-sol", "model": "gpt-6-sol" },
         "advisor-fable": { "name": "advisor-sol", "model": "gpt-6.2-sol" }
       }
+    },
+    "pi": {
+      "agents": {"worker-haiku": "worker-small", "worker-sonnet": "worker-medium", "worker-opus": "worker-large", "worker-opus-max": "worker-max", "verifier-opus": "verifier", "angle-opus": "angle", "advisor-fable": "advisor"}
     }
   }
 }

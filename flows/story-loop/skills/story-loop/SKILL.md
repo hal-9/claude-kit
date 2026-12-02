@@ -100,11 +100,10 @@ when this skill loaded). `LOOP status` prints every stage and which one is next.
    `story-loop:worker-*` agents for work (a search is `worker-haiku`),
    `story-loop:verifier-opus` for the browser, `story-loop:angle-opus` for a
    review angle. A hook refuses any other agent type (`general-purpose`,
-   `Explore`), refuses to start or advance a run
-   from a session on another model, and keeps this session from switching
-   away while the run is active (a switch would also throw away the prompt
-   cache). If it says the session is on the wrong model, ask the human to
-   switch with `/model`; do not work around it.
+   `Explore`). On a model story-loop was not tested with, the hook warns the
+   human when the run starts or the model switches; the run goes on. Do not
+   switch models yourself mid-run (a switch also throws away the prompt
+   cache).
 8. **One conductor owns the run.** The session that first drives `LOOP` owns
    it; notes, the stop gate and the delegation rules follow that session. A new
    session continues a run with `LOOP acquire` (allowed when the old session's
@@ -143,6 +142,41 @@ above hold with these swaps:
 4. **The second reviewer is Claude**, the other vendor here. Use reviewer 2 in
    the second review with `claude -p` (brief and diff on stdin), not the Codex
    companion. Only without Claude Code installed fall back to `advisor-sol`.
+
+## On pi
+
+When this session runs in pi (the story-loop pi package is installed:
+`pi install <path to flows/story-loop>`), the rules above hold with these swaps:
+
+1. **Any model may conduct.** On one story-loop was not tested with (anything
+   but Opus or gpt-6 Sol/Astra) the hook warns the human; the run goes on.
+2. **Agents are started with the `story_loop_agent` tool** (`agent`,
+   `description`, `task`), not the Agent tool. They are named by role: the
+   human picks each role's model in `~/.pi/agent/story-loop.json`
+   (`{ "models": { "advisor": "<provider>/<model>" } }`); a role without one
+   runs on this session's model. Use the role name; the hook refuses any other.
+
+   | In this file | On pi |
+   |---|---|
+   | `worker-haiku` | `worker-small` |
+   | `worker-sonnet` | `worker-medium` |
+   | `worker-opus` | `worker-large` |
+   | `worker-opus-max` | `worker-max` |
+   | `verifier-opus` | `verifier` |
+   | `angle-opus` | `angle` |
+   | `advisor-fable` | `advisor` |
+
+3. **An agent's report comes back as the tool's result**: the call waits for
+   it. Start independent agents in one turn so pi runs them side by side.
+4. **No question dialog.** Ask the human in your reply, or point them at the
+   board's sign-off page; wait for their answer before going on.
+5. **The second reviewer** is `claude -p` or `codex exec` when either is
+   installed (brief and diff on stdin), the other vendor than this session's
+   model where you can choose; else `advisor`.
+6. **The browser.** pi has no MCP, so the browser preflight's Chrome and
+   BrowserOS tools are missing. Ask the human whether the verifier may use
+   Playwright through its CLI (`npx playwright` or `playwright-cli`) and
+   brief it with those commands; if not, the preflight's step 3 applies.
 
 ## Setup (`/story-loop setup`, and before every first run)
 

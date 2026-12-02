@@ -94,7 +94,13 @@ const warn = message => console.log(JSON.stringify({ systemMessage: message }))
 
 // Returns why a delegation is refused during a run, or null. The plugin's own
 // workers carry their model in their definition; anything else must name one.
-export function checkAgent({ subagent_type: type = 'general-purpose', model } = {}, session = '') {
+export function checkAgent({ subagent_type: type = 'general-purpose', model } = {}, session = '', harness = '') {
+  // pi's agents are named by role, not model: the human picks the models (pi/story-loop.ts).
+  if (harness === 'pi') {
+    const names = Object.values(MODELS.pi.agents)
+    return names.includes(type) ? null
+      : `story-loop: delegate to story-loop's pi agents (${names.join(', ')}), not "${type}": the verifier is verifier, a review angle angle, a search worker-small, Opus-level work worker-large.`
+  }
   // Codex spawns name no model: the agent's name decides, and its file pins the model.
   if (onCodex(session)) {
     const names = Object.values(MODELS.codex.agents).map(a => a.name)
@@ -301,7 +307,7 @@ function main() {
         deny(`story-loop: session ${run.owner?.session} took over run ${run.story}; this session and its workers no longer change its code. Stop here and report what you had done.`)
       // Every refusal is decided before any write, so a busy lock can never turn one into an allow.
       if (tool === 'Agent' || tool === 'Task') {
-        const refused = (ours || state === 'unowned') && (checkAgent(ti, input.model) ?? guidanceProblem(ti, run))
+        const refused = (ours || state === 'unowned') && (checkAgent(ti, input.model, input.harness) ?? guidanceProblem(ti, run))
         if (refused) deny(refused)
       }
       if (tool === 'Skill' && ours && /(^|:)modern-web-guidance$/.test(String(ti.skill ?? '')) && !run.web_guidance) {

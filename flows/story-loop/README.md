@@ -225,6 +225,29 @@ them. Leave that setting empty, or enable story-loop in that home's
 `settings.json` too. In Orca each agent has its own worktree, so two agents on
 the same story start two separate runs.
 
+**In pi.** story-loop is also a [pi](https://pi.dev) package: the skill plus an
+extension that hands pi's events to the same hook, so the push guard, the
+stop gate, ownership and the board work as in Claude Code. Clone this repo and
+install the folder:
+
+```bash
+pi install <path to claude-kit>/flows/story-loop
+```
+
+pi has no agents of its own; the extension adds a `story_loop_agent` tool
+that runs story-loop's agents as child pi processes, named by role
+(`worker-small`, `worker-medium`, `worker-large`, `worker-max`, `verifier`,
+`angle`, `advisor`). Each runs on this session's model unless you pick one in
+`~/.pi/agent/story-loop.json`:
+
+```json
+{ "models": { "advisor": "anthropic/claude-fable-5-2", "worker-small": "github-copilot/claude-haiku-4.5" } }
+```
+
+Any model can conduct; one story-loop was not tested with gets a warning.
+Two gaps: pi has no MCP, so the verifier needs Playwright's CLI (it asks
+first), and pi cannot refuse a model switch, it only warns.
+
 ### 2. Let it check your machine
 
 In the repo you work in:

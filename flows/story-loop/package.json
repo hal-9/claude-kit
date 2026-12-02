@@ -1,0 +1,12 @@
+{
+  "name": "story-loop",
+  "private": true,
+  "type": "module",
+  "description": "story-loop as a pi package: the skill, plus an extension that runs story-loop's guards, stop gate, board feed and agents under pi.",
+  "keywords": ["pi-package"],
+  "license": "MIT",
+  "pi": {
+    "extensions": ["./pi/story-loop.ts"],
+    "skills": ["./skills"]
+  }
+}
