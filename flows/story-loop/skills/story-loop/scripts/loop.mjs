@@ -1267,7 +1267,8 @@ export function catalog(root) {
   if (!root) return PATTERNS
   let own
   try { own = JSON.parse(readFileSync(join(root, '.devloops', 'patterns.json'), 'utf8')) } catch (error) {
-    if (error.code === 'ENOENT') return PATTERNS
+    // ENOTDIR: .devloops is the dev-loops config file, which holds no catalog.
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return PATTERNS
     fail(`.devloops/patterns.json cannot be read (${error.message}); fix or remove it`)
   }
   const problem = catalogProblem(own)
