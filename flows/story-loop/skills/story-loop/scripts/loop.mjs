@@ -519,7 +519,9 @@ function cancelOps(run) {
 
 // ---- git -----------------------------------------------------------------------
 
-export const gitIn = root => (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+// trimEnd, not trim: a porcelain status line starts with a space, and a file that starts with
+// blank lines keeps its line numbers. A branch may add large fixtures: the output is not capped at 1 MB.
+export const gitIn = root => (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 256 << 20 }).trimEnd()
 export function headTree(root) { try { return gitIn(root)('rev-parse', 'HEAD^{tree}') } catch { return null } }
 export function headCommit(root) { try { return gitIn(root)('rev-parse', 'HEAD') } catch { return null } }
 export function dirty(root) { try { return gitIn(root)('status', '--porcelain') } catch { return 'not a git checkout' } }
@@ -1566,7 +1568,7 @@ export function lessonsProblem(run) {
     if (l.check === 'none' ? !l.note : !l.proposal) return l.check === 'none' ? `${name} says no check can catch this; say why (note)` : `${name} names a ${l.check} check; say what it would be (proposal)`
   }
   const named = new Set(lessons.flatMap(l => l.from.map(String)))
-  const corrections = [...(run.findings ?? []).filter(f => f.verdict === 'fixed').map(f => String(f.id)), ...(run.history ?? []).map((_, i) => `back:${i + 1}`)]
+  const corrections = [...(run.findings ?? []).filter(f => f.verdict === 'fixed').map(f => String(f.id)), ...(run.history ?? []).filter(h => h.to).map((_, i) => `back:${i + 1}`)] // a reopen is not a round back
   const missing = corrections.filter(c => !named.has(c))
   return missing.length ? `${missing.length} corrections have no lesson: ${missing.join(', ')}; each fixed finding and each round sent back is named in a lesson's "from"` : null
 }
@@ -1886,7 +1888,7 @@ function carryOver(root, run, request, prior, ids) {
     const files = (r.evidence ?? []).map(f => [join(prior.dir, 'evidence', String(f)), join(dest, String(f))])
     if (!files.length || !files.every(([from]) => existsSync(from))) continue
     mkdirSync(dest, { recursive: true })
-    for (const [from, to] of files) copyFileSync(from, to)
+    for (const [from, to] of files) { mkdirSync(dirname(to), { recursive: true }); copyFileSync(from, to) }
     kept.push({ ...r, carried: { from: prior.request, commit: prior.commit } })
   }
   mkdirSync(dirname(resultsFile(root, run)), { recursive: true })
@@ -2324,6 +2326,7 @@ function command(root, run, verb, args) {
       if (key === 'lane' && r.lane?.lane && r.lane.lane !== value?.lane) { const problem = unsignedChange(r, `moving the story from the ${r.lane.lane} lane to ${value?.lane}`, why.join(' ')); problem && fail(problem) }
       if (key === 'tasks' || key === 'findings') {
         Array.isArray(value) || fail(`${key} is a JSON list`)
+        value.every(x => x && typeof x === 'object' && !Array.isArray(x) && x.id != null && x.id !== '') || fail(`every entry of ${key} is an object with an id`)
         const ids = new Set(value.map(x => x?.id))
         const lost = (r[key] ?? []).map(x => x.id).filter(id => !ids.has(id))
         lost.length && !replace && fail(`this list leaves out recorded ${key} (${lost.join(', ')}); give the whole list, change one finding with loop.mjs finding <id> …, or drop them on purpose with --replace`)

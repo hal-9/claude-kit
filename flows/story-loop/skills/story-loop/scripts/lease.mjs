@@ -14,14 +14,15 @@ export function registry(root) {
   const common = execFileSync('git', ['rev-parse', '--git-common-dir'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
   return join(resolve(root, common), 'story-loop', 'leases')
 }
-const alive = owner => {
+const alive = (owner, dir) => {
   if (owner?.pid) { try { process.kill(owner.pid, 0); return true } catch (error) { return error.code === 'EPERM' } }
-  if (owner?.path) return existsSync(owner.path)
+  // A worktree's ports are leased before its folder is made: a young lease holds while the folder appears.
+  if (owner?.path) return existsSync(owner.path) || !orphan(dir, 10 * 60_000)
   return false
 }
 const ownerOf = dir => { try { return JSON.parse(readFileSync(join(dir, 'owner.json'), 'utf8')) } catch { return null } }
 // A lease whose creator died between mkdir and writing its owner.
-const orphan = dir => { try { return Date.now() - statSync(dir).mtimeMs > 30_000 } catch { return false } }
+const orphan = (dir, ms = 30_000) => { try { return Date.now() - statSync(dir).mtimeMs > ms } catch { return false } }
 
 // The token this process wrote into each lease it holds: release removes a lease only while
 // it still carries that token, so an owner whose lease was reclaimed (it looked dead, or its
@@ -36,7 +37,7 @@ export function acquire(root, kind, owner, { from = 1, max = 64 } = {}) {
     try { mkdirSync(dir) } catch (error) {
       if (error.code !== 'EEXIST') throw error
       const held = ownerOf(dir)
-      if (held ? alive(held) : !orphan(dir)) continue
+      if (held ? alive(held, dir) : !orphan(dir)) continue
       // Only one process wins the rename; a winner that took a lease someone else had just
       // re-created (another token) puts it back.
       const dead = `${dir}.dead-${randomUUID().slice(0, 8)}`

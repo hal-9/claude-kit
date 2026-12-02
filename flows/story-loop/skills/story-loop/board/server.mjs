@@ -23,6 +23,13 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const TOKEN = randomBytes(16).toString('hex')
 const argv = process.argv.slice(2)
 const flag = name => { const i = argv.indexOf(`--${name}`); return i < 0 ? undefined : argv[i + 1] ?? true }
+// An unknown flag (--help) must not start a real board, whose setup check writes to the repo.
+const USAGE = 'usage: node server.mjs [--root <repo>] [--port <n>] [--demo | --replay <story>] [--open-after <s> | --no-open]'
+const TAKES = new Set(['--root', '--port', '--replay', '--open-after'])
+for (let i = 0; i < argv.length; i++) {
+  if (TAKES.has(argv[i])) { i++; continue }
+  if (!['--demo', '--no-open'].includes(argv[i])) { console.error(`story-loop board: unknown argument "${argv[i]}"\n${USAGE}`); process.exit(argv[i] === '--help' || argv[i] === '-h' ? 0 : 2) }
+}
 const DEMO = argv.includes('--demo')
 // A replay reads the recorded run from SRC and plays it into a scratch ROOT, so the
 // repo's own .start-story is never written. SCRIPTED: no gate to ask, as in the demo.
@@ -60,7 +67,10 @@ const inbox = run => {
   try { return readInbox(ROOT, run) } catch (error) { return [{ id: '!', status: 'queued', kind: 'note', ts: new Date().toISOString(), text: error.message }] }
 }
 const readEvents = () => {
-  try { return readFileSync(P.events, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) } catch { return [] }
+  // A torn last line (a write in progress, a crash) loses that line, not the whole feed.
+  let text = ''
+  try { text = readFileSync(P.events, 'utf8') } catch { return [] }
+  return text.split('\n').filter(Boolean).flatMap(l => { try { return [JSON.parse(l)] } catch { return [] } })
 }
 const EXPLAIN_SECONDS = 180
 const EXPLAIN_MAX = 2
@@ -460,10 +470,12 @@ createServer(async (req, res) => {
       return res.end(readFileSync(join(HERE, 'index.html'), 'utf8').replace('</head>', `<meta name="board-token" content="${TOKEN}">\n</head>`))
     }
     if (url.pathname === '/events') {
-      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
+      // The snapshot is built before any header is sent: a state that cannot be shown answers 500, it does not crash the board.
       const run = shown()
       const events = readEvents()
-      send(res, { type: 'snapshot', seq: events.length, run: view(run), graph: GRAPH, events: events.slice(-300), changes: changes(run), inbox: inbox(run), ...testedView(run), demo: SCRIPTED, replay: replayState() })
+      const snapshot = { type: 'snapshot', seq: events.length, run: view(run), graph: GRAPH, events: events.slice(-300), changes: changes(run), inbox: inbox(run), ...testedView(run), demo: SCRIPTED, replay: replayState() }
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })
+      send(res, snapshot)
       if (!clients.size) seen.events = events.length
       connected = true
       clients.add(res)
@@ -536,6 +548,7 @@ createServer(async (req, res) => {
     text(res, 404, 'not found')
   } catch (error) {
     record(ROOT, 'board.error', { outcome: 'request failed', reason: error.message, path: String(req.url ?? '').split('?')[0] })
+    if (res.headersSent) return res.destroy()
     text(res, 500, error.message)
   }
 }).on('error', function (error) {

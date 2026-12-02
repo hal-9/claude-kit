@@ -87,7 +87,7 @@ export function ledgerEntry(root, run, { ended = false, now = new Date().toISOSt
     run: run.id ?? run.started_at, story: run.story, repo: run.repo ?? null, factory: VERSION, lane: run.lane?.lane ?? null,
     started_at: run.started_at, recorded_at: now, ended, stage: current, pr: run.pr ?? null, pr_state: run.pr_state?.state ?? null,
     stages: Object.fromEntries(Object.entries(run.stages).map(([id, s]) => [id, { status: s.status, rounds: s.rounds ?? 0, attempt: s.attempt ?? 1 }])),
-    backs: (run.history ?? []).map(h => ({ from: h.from, to: h.to, reason: h.reason, human: /^human:/i.test(h.reason ?? '') })),
+    backs: (run.history ?? []).filter(h => h.to).map(h => ({ from: h.from, to: h.to, reason: h.reason, human: /^human:/i.test(h.reason ?? '') })),
     findings: count(findings, f => `${f.source ?? 'unknown'}:${f.verdict}`),
     tasks: count(run.tasks ?? [], t => `${t.tier ?? 'unknown'}:${t.returns ? 'returned' : 'first_time'}`),
     mutants: outcomes.length ? count(outcomes, o => o) : null,

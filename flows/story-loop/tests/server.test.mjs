@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, writeFileSync, readFileSync, chmodSync, existsSync, rmSync, symlinkSync } from 'node:fs'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -463,4 +463,22 @@ test('the clock counts working time: waits and blocks pause it, the retro stops 
   const run = (await snapshot(base)).run
   assert.equal(run.paused_ms, 30_000 + 20_000, 'the wait and the block, counted once each')
   assert.equal(run.paused_since, at(80), 'stopped at the retro')
+})
+
+test('an unknown flag starts no board; a state the board cannot show answers 500 and the board stays up; a torn feed line loses that line only', async t => {
+  const help = spawnSync('node', [SERVER, '--help'], { encoding: 'utf8', timeout: 5000 })
+  assert.equal(help.status, 0)
+  assert.match(help.stderr, /usage: node server\.mjs/)
+  assert.equal(spawnSync('node', [SERVER, '--bogus'], { encoding: 'utf8', timeout: 5000 }).status, 2)
+  const { dir } = repo()
+  withRun(dir)
+  const { server, base } = await board(t, dir, 31)
+  writeFileSync(join(dir, '.start-story', 'events.jsonl'), '{"kind":"note","text":"kept"}\n{"kind":"no')
+  const first = await (await fetch(`${base}/events`)).body.getReader().read()
+  assert.match(new TextDecoder().decode(first.value), /"text":"kept"/)
+  writeFileSync(join(dir, '.start-story', 'active.json'), '{"story":"sc-1","stages":null}')
+  await fetch(`${base}/events`).catch(() => null)
+  await wait(200)
+  assert.equal(server.exitCode, null, 'the board is still running')
+  assert.equal((await fetch(`${base}/`)).status, 200)
 })

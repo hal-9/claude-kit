@@ -19,7 +19,7 @@ import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { findRoot, repoRoot, load, update, emit, baseName, runKey, opContext, opStart, opUpdate, opEnd, gateProblems, headCommit } from './loop.mjs'
+import { findRoot, repoRoot, load, update, emit, baseName, runKey, opContext, opStart, opUpdate, opEnd, gateProblems, headCommit, diffBase, gitIn } from './loop.mjs'
 import { bind, record } from './diag.mjs'
 import { readLedger, readHandled, markHandled } from './ledger.mjs'
 
@@ -152,6 +152,7 @@ export function copilotRequest(root) {
   return `requested for ${head.slice(0, 7)}`
 }
 
+const UNABLE = /\b(?:unable to review|encountered an error|could not (?:complete the )?review|wasn't able to review)\b/i
 // The newest submitted Copilot review of exactly `head`, or null.
 export function findReview(reviews, head) {
   return reviews.filter(r => isCopilot(r.user, r.type) && r.commit_id === head && r.state !== 'PENDING' && r.submitted_at).at(-1) ?? null
@@ -181,8 +182,15 @@ export async function copilotWait(root, { minutes = 30, interval = 60 } = {}) {
   let backoff = interval * 1000
   for (;;) {
     try {
-      const reviews = paged(root, `repos/${repoOf(run)}/pulls/${run.pr}/reviews?per_page=100`, '{id, user: .user.login, type: .user.type, commit_id, state, submitted_at}')
+      const reviews = paged(root, `repos/${repoOf(run)}/pulls/${run.pr}/reviews?per_page=100`, '{id, user: .user.login, type: .user.type, commit_id, state, submitted_at, body}')
       const review = findReview(reviews, head)
+      // Copilot answers an error with a review too ("encountered an error and was unable to review"): that is no review.
+      if (review && UNABLE.test(String(review.body ?? ''))) {
+        const error = new Error(`Copilot could not review ${head.slice(0, 7)}: ${String(review.body).split('\n')[0].slice(0, 200)}`)
+        error.kind = 'timeout'
+        finish({ state: 'unable', note: error.message }, { unable: error.message }, 'timeout', error.message)
+        throw error
+      }
       if (review) {
         finish({ state: 'reviewed', review: { id: review.id, commit: review.commit_id, submitted_at: review.submitted_at } }, { review }, 'ok')
         emit(root, { kind: 'note', text: `Copilot reviewed ${head.slice(0, 7)}` })
@@ -234,12 +242,17 @@ export function humanComments(root) {
   const pr = JSON.parse(gh(['pr', 'view', String(run.pr), '-R', repo, '--json', 'state,isDraft'], root))
   observe(root, run, pr)
   const human = c => c.user && c.type !== 'Bot' && !isCopilot(c.user)
+  // Who may speak for the repository: anyone else's comment is still triaged and answered, but flagged.
+  const outside = c => ({ ...c, ...(['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.association) ? {} : { outside: true }) })
   const inline = paged(root, `repos/${repo}/pulls/${run.pr}/comments?per_page=100`,
-    '{id, reply_to: .in_reply_to_id, user: .user.login, type: .user.type, path, line, commit: .commit_id, body}')
-    .filter(c => !c.reply_to && human(c)).map(c => ({ ...c, id: String(c.id) }))
-  const reviews = paged(root, `repos/${repo}/pulls/${run.pr}/reviews?per_page=100`, '{id, user: .user.login, type: .user.type, state, body, commit: .commit_id}')
-    .filter(r => human(r) && r.state !== 'PENDING' && String(r.body ?? '').trim()).map(r => ({ ...r, id: `review-${r.id}` }))
-  const list = [...inline, ...reviews]
+    '{id, reply_to: .in_reply_to_id, user: .user.login, type: .user.type, association: .author_association, path, line, commit: .commit_id, body}')
+    .filter(c => !c.reply_to && human(c)).map(c => outside({ ...c, id: String(c.id) }))
+  const reviews = paged(root, `repos/${repo}/pulls/${run.pr}/reviews?per_page=100`, '{id, user: .user.login, type: .user.type, association: .author_association, state, body, commit: .commit_id}')
+    .filter(r => human(r) && r.state !== 'PENDING' && String(r.body ?? '').trim()).map(r => outside({ ...r, id: `review-${r.id}` }))
+  // The Conversation tab: "do not merge yet" is written there as often as on a line. The run's own report and replies are not reviews.
+  const conversation = paged(root, `repos/${repo}/issues/${run.pr}/comments?per_page=100`, '{id, user: .user.login, type: .user.type, association: .author_association, body}')
+    .filter(c => human(c) && !String(c.body ?? '').startsWith(MARKER) && !/<!-- story-loop-reply /.test(String(c.body ?? ''))).map(c => outside({ ...c, id: `issue-${c.id}` }))
+  const list = [...inline, ...reviews, ...conversation]
   const fetched = { ids: list.map(c => c.id), pr_state: pr.state, at: new Date().toISOString() }
   opUpdate(root, ctx, r => ({ ...r, human_review: { ...r.human_review, comments: fetched } }), fetched)
   return { state: pr.state, draft: pr.isDraft ?? null, list }
@@ -255,17 +268,19 @@ export function humanComments(root) {
 export const DISPOSITIONS = ['fixed', 'rejected', 'deferred']
 const replyMark = id => `<!-- story-loop-reply ${id} -->`
 
-export function checkReplies(map, { pushed, contains }) {
+export function checkReplies(map, { pushed, contains, reviewed = null }) {
   const entries = Object.entries(map ?? {})
   entries.length || fail('the reply map is empty')
   return entries.map(([id, r]) => {
-    /^(\d+|review-\d+)$/.test(id) || fail(`"${id}" is not a review comment id (a number, or review-<id> for a review body)`)
+    /^(\d+|review-\d+|issue-\d+)$/.test(id) || fail(`"${id}" is not a review comment id (a number, review-<id> for a review body, issue-<id> for a conversation comment)`)
     DISPOSITIONS.includes(r?.disposition) || fail(`comment ${id}: disposition must be one of ${DISPOSITIONS.join(', ')}`)
     String(r.message ?? '').trim() || fail(`comment ${id}: say what was done or why not (message)`)
     if (r.disposition === 'fixed') {
       r.commit || fail(`comment ${id}: a fix names its commit`)
       pushed || fail('publish first; a fix is answered once it is pushed')
       contains(r.commit, pushed) || fail(`comment ${id}: ${String(r.commit).slice(0, 7)} is not in the published head ${pushed.slice(0, 7)}; push it first`)
+      // A fix is newer than what was reviewed: the base, or the commit the reviewer read, cannot be it.
+      reviewed && contains(r.commit, reviewed) && fail(`comment ${id}: ${String(r.commit).slice(0, 7)} was already in ${reviewed.slice(0, 7)}, the code the reviewer read; name the commit that fixed it`)
     }
     return { id, disposition: r.disposition, message: String(r.message).trim(), commit: r.commit ?? null }
   })
@@ -277,7 +292,9 @@ export function reply(root, mapFile) {
   const ctx = begin(root, run, 'reply', stage)
   const repo = repoOf(run)
   const contains = (commit, head) => { try { execFileSync('git', ['merge-base', '--is-ancestor', commit, head], { cwd: root, stdio: 'ignore' }); return true } catch { return false } }
-  const list = checkReplies(JSON.parse(readFileSync(mapFile, 'utf8')), { pushed: run.pushed?.state === 'confirmed' ? run.pushed.sha : null, contains })
+  // What the reviewer read: Copilot's reviewed commit, or for a human review at least the base.
+  const reviewed = stage === 'fix_comments' && run.copilot?.review?.commit ? run.copilot.review.commit : diffBase(gitIn(root), run.base)
+  const list = checkReplies(JSON.parse(readFileSync(mapFile, 'utf8')), { pushed: run.pushed?.state === 'confirmed' ? run.pushed.sha : null, contains, reviewed })
   const me = gh(['api', 'user', '--jq', '.login'], root).trim()
   const ours = c => c.user === me
   const answered = new Set([
@@ -288,12 +305,12 @@ export function reply(root, mapFile) {
   for (const r of list) {
     const body = `${r.message}\n\n_${r.disposition}${r.commit ? ` in ${r.commit.slice(0, 7)}` : ''} · reply from the story-loop agent_\n${replyMark(r.id)}`
     if (!answered.has(r.id)) {
-      if (r.id.startsWith('review-')) gh(['api', '-X', 'POST', `repos/${repo}/issues/${run.pr}/comments`, '-f', `body=${body}`], root)
+      if (/^(review|issue)-/.test(r.id)) gh(['api', '-X', 'POST', `repos/${repo}/issues/${run.pr}/comments`, '-f', `body=${body}`], root)
       else gh(['api', '-X', 'POST', `repos/${repo}/pulls/${run.pr}/comments/${r.id}/replies`, '-f', `body=${body}`], root)
     }
     done[r.id] = { disposition: r.disposition, commit: r.commit, at: new Date().toISOString() }
   }
-  const fixed = list.filter(r => r.disposition === 'fixed' && !r.id.startsWith('review-')).map(r => Number(r.id))
+  const fixed = list.filter(r => r.disposition === 'fixed' && /^\d+$/.test(r.id)).map(r => Number(r.id))
   if (fixed.length) {
     const [owner, name] = repo.split('/')
     // ponytail: the first 100 threads. A PR with more is past what one story should be; page here if one ever is.

@@ -291,7 +291,8 @@ export function exportBundle(root, runId, { screenshots = false, out, now = new 
     artifacts, omitted, screenshots_included: screenshots,
   }
   writeFileSync(join(dest, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
-  writeFileSync(join(dest, 'summary.md'), summarize({ events, run: state?.run ?? null, manifest }))
+  // The summary quotes run fields (an environment URL may carry credentials): it is redacted whole, like every other file.
+  writeFileSync(join(dest, 'summary.md'), redact(summarize({ events, run: state?.run ?? null, manifest })))
   return { dest, events: events.length, artifacts: artifacts.length, omitted: omitted.length, complete: manifest.recording.complete }
 }
 

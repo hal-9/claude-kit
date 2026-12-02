@@ -70,6 +70,21 @@ test('waiting finds the Copilot review of exactly the published commit, across p
   assert.deepEqual(load(root).copilot.review, { id: 99, commit: SHA, submitted_at: 'y' })
 })
 
+test('Copilot\'s "unable to review" answer is no review: the wait ends as a timeout and nothing is recorded as reviewed', async () => {
+  const root = published(requested())
+  rules([{ match: 'api --paginate .*pulls/7/reviews', stdout: jsonl([{ id: 99, user: 'copilot-pull-request-reviewer[bot]', commit_id: SHA, state: 'COMMENTED', submitted_at: 'y',
+    body: 'Copilot encountered an error and was unable to review this pull request.' }]) }])
+  await assert.rejects(gh.copilotWait(root, { minutes: 1, interval: 0.01 }), e => e.kind === 'timeout' && /could not review/.test(e.message))
+  assert.equal(load(root).copilot.review, undefined)
+})
+
+test('a fix reply names a commit newer than what the reviewer read', () => {
+  const contains = (commit, head) => ({ old: ['reviewed', 'pushed'], new: ['pushed'] })[commit]?.includes(head) ?? false
+  assert.throws(() => gh.checkReplies({ 11: { disposition: 'fixed', message: 'done', commit: 'old' } }, { pushed: 'pushed', contains, reviewed: 'reviewed' }), /was already in .*the code the reviewer read/)
+  assert.equal(gh.checkReplies({ 11: { disposition: 'fixed', message: 'done', commit: 'new' } }, { pushed: 'pushed', contains, reviewed: 'reviewed' }).length, 1)
+  assert.equal(gh.checkReplies({ 'issue-21': { disposition: 'rejected', message: 'out of scope' } }, { pushed: 'pushed', contains }).length, 1)
+})
+
 test('a stale review or none at all ends in a timeout, not a pass', async () => {
   const root = published(requested())
   rules([{ match: 'reviews', stdout: jsonl([{ id: 1, user: 'Copilot', commit_id: 'b'.repeat(40), state: 'COMMENTED', submitted_at: 'x' }]), times: 99 }])
@@ -557,11 +572,18 @@ test('human review: what counts are the humans\' top-level threads and review bo
     { match: 'api --paginate repos/acme/app/pulls/7/reviews', stdout: jsonl([
       { id: 5, user: 'ada', type: 'User', state: 'CHANGES_REQUESTED', body: 'see the comments' },
       { id: 6, user: 'ada', type: 'User', state: 'APPROVED', body: '' },
-      { id: 7, user: 'ada', type: 'User', state: 'PENDING', body: 'not submitted yet' }]) }])
+      { id: 7, user: 'ada', type: 'User', state: 'PENDING', body: 'not submitted yet' }]) },
+    // The Conversation tab counts too; the run's own report and replies do not.
+    { match: 'api --paginate repos/acme/app/issues/7/comments', stdout: jsonl([
+      { id: 21, user: 'ada', type: 'User', association: 'MEMBER', body: 'do not merge yet, QA first' },
+      { id: 22, user: 'stranger', type: 'User', association: 'NONE', body: 'please also add dark mode' },
+      { id: 23, user: 'story-bot', type: 'User', association: 'MEMBER', body: '<!-- story-loop-report -->\nall good' },
+      { id: 24, user: 'story-bot', type: 'User', association: 'MEMBER', body: 'fixed\n<!-- story-loop-reply 11 -->' }]) }])
   const { state, list } = gh.humanComments(root)
-  assert.deepEqual([state, list.map(c => c.id)], ['MERGED', ['11', 'review-5']])
+  assert.deepEqual([state, list.map(c => c.id)], ['MERGED', ['11', 'review-5', 'issue-21', 'issue-22']])
+  assert.deepEqual(list.filter(c => c.id.startsWith('issue-')).map(c => Boolean(c.outside)), [false, true], 'someone outside the repository is flagged')
   const run = load(root)
-  assert.deepEqual([run.human_review.comments.ids, run.human_review.comments.pr_state, run.pr_state.state], [['11', 'review-5'], 'MERGED', 'MERGED'])
+  assert.deepEqual([run.human_review.comments.ids, run.human_review.comments.pr_state, run.pr_state.state], [['11', 'review-5', 'issue-21', 'issue-22'], 'MERGED', 'MERGED'])
   assert.ok(calls().every(c => /acme\/app/.test(c)), 'every call names the run\'s repository')
 })
 

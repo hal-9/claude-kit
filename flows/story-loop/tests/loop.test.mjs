@@ -11,10 +11,10 @@ import {
   load, save, update, withLock, migrate, passProblem, findingsProblem, readInbox, addNote, deliver, staleStages,
   verifyRequest, commentsProblem, mutantsProblem, imageProblem, verifyReport, environmentProblem,
   FRESH, runProblem, laneProblem, qualityProblem, humanReviewProblem, lessonsProblem, verifyCarry, reviewScope, figmaRef, checksProblem,
-  active, findRoot, gateProblems, isTestFile,
+  active, findRoot, gateProblems, isTestFile, dirty as dirtyOf, gitIn,
   SCHEMA, REVIEW_SCHEMA,
 } from '../skills/story-loop/scripts/loop.mjs'
-import { readLedger, summary, lessons, usage, ledgerFile, readHandled } from '../skills/story-loop/scripts/ledger.mjs'
+import { readLedger, summary, lessons, usage, ledgerFile, readHandled, ledgerEntry } from '../skills/story-loop/scripts/ledger.mjs'
 import { signalsFor } from '../skills/story-loop/scripts/quality.mjs'
 import { repo, withRun, PNG, B, ENV, META, LANE, greenEvidence } from './helpers.mjs'
 
@@ -1337,4 +1337,28 @@ test('a base that does not resolve keeps no gate green, and put keeps names as t
 test('one test-file rule: spec and test directories at a root or package root, never app code in a folder named tests', () => {
   for (const f of ['spec/a_spec.rb', 'spec/support/x.rb', 'packages/ui/test/a.js', 'src/__tests__/a.ts', 'app/x.test.tsx', 'test/models/user_test.rb']) assert.ok(isTestFile(f), f)
   for (const f of ['app/views/tests/show.html.erb', 'app/models/test.rb', 'lib/tests/helper.rb', 'app/controllers/spec/x.rb']) assert.ok(!isTestFile(f), f)
+})
+
+test('git output keeps its leading spaces and is not capped at 1 MB', () => {
+  const { dir, commit } = repo()
+  commit('big.txt', 'x'.repeat(1_500_000))
+  writeFileSync(join(dir, 'a.txt'), 'changed but not staged')
+  const git = (...a) => spawnSync('git', a, { cwd: dir, encoding: 'utf8' })
+  assert.equal(git('status', '--porcelain').stdout.trimEnd().split('\n')[0], ' M a.txt')
+  assert.match(dirtyOf(dir), /^ M a\.txt/)
+  assert.equal(gitIn(dir)('show', 'HEAD:big.txt').length, 1_500_000)
+})
+
+test('a reopen is not a round back: the retro asks no lesson for it and the ledger keeps only real rounds', () => {
+  const run = { ...newRun('sc-1'), findings: [], history: [{ reopened: 'verify', attempt: 1, reason: 'list changed' }, { from: 'second_review', to: 'build', reason: 'r1' }] }
+  assert.match(lessonsProblem({ ...run, lessons: [] }) ?? '', /back:1/)
+  assert.doesNotMatch(lessonsProblem({ ...run, lessons: [] }) ?? '', /back:2/)
+  assert.deepEqual(ledgerEntry('/nowhere', run).backs.map(b => `${b.from}>${b.to}`), ['second_review>build'])
+})
+
+test('every finding is an object with an id', () => {
+  const { dir } = repo()
+  withRun(dir)
+  assert.match(cli(dir, 'put', 'findings', '[null]').stderr, /object with an id/)
+  assert.match(cli(dir, 'put', 'tasks', '[{"title":"no id"}]').stderr, /object with an id/)
 })
