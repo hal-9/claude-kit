@@ -24,8 +24,8 @@ const TOKEN = randomBytes(16).toString('hex')
 const argv = process.argv.slice(2)
 const flag = name => { const i = argv.indexOf(`--${name}`); return i < 0 ? undefined : argv[i + 1] ?? true }
 // An unknown flag (--help) must not start a real board, whose setup check writes to the repo.
-const USAGE = 'usage: node server.mjs [--root <repo>] [--port <n>] [--demo | --replay <story>] [--open-after <s> | --no-open]'
-const TAKES = new Set(['--root', '--port', '--replay', '--open-after'])
+const USAGE = 'usage: node server.mjs [--root <repo>] [--port <n>] [--demo | --replay <story>] [--open-after <s> | --no-open] | --root <repo> --export <file.html>'
+const TAKES = new Set(['--root', '--port', '--replay', '--open-after', '--export'])
 for (let i = 0; i < argv.length; i++) {
   if (TAKES.has(argv[i])) { i++; continue }
   if (!['--demo', '--no-open'].includes(argv[i])) { console.error(`story-loop board: unknown argument "${argv[i]}"\n${USAGE}`); process.exit(argv[i] === '--help' || argv[i] === '-h' ? 0 : 2) }
@@ -47,7 +47,10 @@ let tries = 0
 const P = paths(ROOT)
 // The skill tells the agent to open the board, and an agent can forget. When no page has
 // connected --open-after seconds after start, the server opens the default browser itself.
-const OPEN_AFTER = argv.includes('--no-open') ? null : Number(flag('open-after') ?? 10)
+// --export writes the board as one self-contained page for a reviewer who is not at this machine:
+// the run as it stands, the walkthrough and map, the sign-off and every screenshot, read-only.
+const EXPORT = typeof flag('export') === 'string' ? resolve(flag('export')) : null
+const OPEN_AFTER = argv.includes('--no-open') || EXPORT ? null : Number(flag('open-after') ?? 10)
 let connected = false
 
 const QUESTIONS = {
@@ -101,8 +104,13 @@ const shownFile = () => existsSync(P.active) ? P.active : lastEnded()?.file ?? P
 const shown = () => readJson(shownFile())
 const stamp = file => { try { const s = statSync(file); return `${s.mtimeMs}:${s.size}` } catch { return '' } }
 
+// The commit a run's change ends at: a replay's recorded end; for a run that has ended (the
+// checkout may be on other work by now, an export reads it later), its published commit;
+// for the active run, the checkout itself (null: the working tree, as the live board shows it).
+const endOf = run => REC ? END : !SCRIPTED && !existsSync(P.active) && run?.pushed?.sha ? run.pushed.sha : null
 function mergeBase(run) {
-  try { return git('merge-base', diffBase(git, run?.base || 'main'), END).trim() } catch { return END }
+  const end = endOf(run) ?? 'HEAD'
+  try { return git('merge-base', diffBase(git, run?.base || 'main'), end).trim() } catch { return end }
 }
 function changes(run) {
   if (DEMO) return DEMO_CHANGES
@@ -111,7 +119,7 @@ function changes(run) {
   try {
     // -z keeps odd file names literal; --no-renames lists a rename as its real old and new path,
     // so every entry is a path the diff endpoint can be asked for.
-    return git('diff', '--numstat', '-z', '--no-renames', mergeBase(run), ...(REPLAY ? [END] : [])).split('\0').filter(Boolean).map(entry => {
+    return git('diff', '--numstat', '-z', '--no-renames', mergeBase(run), ...(endOf(run) ? [endOf(run)] : [])).split('\0').filter(Boolean).map(entry => {
       const [added, removed, ...file] = entry.split('\t')
       return { file: file.join('\t'), added: Number(added) || 0, removed: Number(removed) || 0 }
     })
@@ -228,7 +236,7 @@ function testedView(run) {
   return { results: rows, tested: tested(run, report, rows) }
 }
 const inboxPath = run => run ? join(runDir(ROOT, run), 'inbox.json') : ''
-const diffOf = (run, file) => DEMO ? DEMO_DIFFS[file] ?? DEMO_DIFF : git('diff', '--no-renames', mergeBase(run), ...(REPLAY ? [END] : []), '--', file)
+const diffOf = (run, file) => DEMO ? DEMO_DIFFS[file] ?? DEMO_DIFF : git('diff', '--no-renames', mergeBase(run), ...(endOf(run) ? [endOf(run)] : []), '--', file)
 
 // The walkthrough as written for some commit, with the code it explains taken from git
 // now (never from the walkthrough itself) and the mutant outcomes per line: what a test
@@ -247,7 +255,7 @@ function walkthrough(run) {
   return {
     walkthrough: w, mutants, patterns: patternsOf(w.map),
     diffs: Object.fromEntries(files.map(f => [f, diffOf(run, f)])),
-    current: SCRIPTED || w.tree === headTree(ROOT),
+    current: SCRIPTED || w.tree === (endOf(run) ? (() => { try { return git('rev-parse', `${endOf(run)}^{tree}`).trim() } catch { return null } })() : headTree(ROOT)),
   }
 }
 
@@ -573,6 +581,7 @@ createServer(async (req, res) => {
   console.error(`story-loop board: could not listen on 127.0.0.1:${PORT} (${error.message}); pass --port <n>`)
   process.exit(1)
 }).on('listening', () => {
+  if (EXPORT) return exportPage().then(() => process.exit(0), error => { console.error(`story-loop board: export failed: ${error.message}`); process.exit(1) })
   record(ROOT, 'board.start', { port: PORT })
   // Where loop.mjs and the Stop hook read the address from, so the human is always told it.
   if (!SCRIPTED) try { mkdirSync(P.dir, { recursive: true }); writeFileSync(join(P.dir, 'board.json'), JSON.stringify({ url: `http://127.0.0.1:${PORT}`, port: PORT, pid: process.pid }) + '\n') } catch {}
@@ -587,6 +596,48 @@ createServer(async (req, res) => {
     })
   }, OPEN_AFTER * 1000)
 }).listen(PORT, '127.0.0.1')
+
+// ---- export: the board as one file ----------------------------------------------------
+// The page asks this server, as a browser would; the answers are written into the page with a
+// small shim that serves them back (GET only), so the same page renders with no server behind it.
+async function exportPage() {
+  const base = `http://127.0.0.1:${PORT}`
+  const page = await (await fetch(`${base}/`)).text()
+  const token = page.match(/name="board-token" content="(\w+)"/)?.[1]
+  const events = await fetch(`${base}/events`)
+  const reader = events.body.getReader()
+  let text = ''
+  while (!text.includes('\n\n')) { const { value, done } = await reader.read(); if (done) break; text += new TextDecoder().decode(value) }
+  reader.cancel().catch(() => {})
+  const snapshot = JSON.parse(text.split('\n').find(l => l.startsWith('data: ')).slice(6))
+  if (!snapshot.run) throw new Error('no run to export here')
+  const routes = {}
+  for (const path of ['/api/walkthrough', '/api/signoff', '/api/learned', '/api/usage']) {
+    const res = await fetch(`${base}${path}`)
+    if (res.ok) routes[path] = await res.text()
+  }
+  const images = {}
+  const wanted = new Set(JSON.stringify([snapshot, routes]).match(/\/evidence\/[^"\\]+/g) ?? [])
+  for (const src of wanted) {
+    const res = await fetch(`${base}${src}`)
+    if (res.ok) images[src] = `data:${res.headers.get('content-type')};base64,${Buffer.from(await res.arrayBuffer()).toString('base64')}`
+  }
+  const data = JSON.stringify({ snapshot: { ...snapshot, inbox: [], run: { ...snapshot.run, stale: [], gates: {} } }, routes, images, at: new Date().toISOString() }).replace(/</g, '\\u003c')
+  const shim = `<script>window.STORY_LOOP_STATIC = ${data};
+{ const S = window.STORY_LOOP_STATIC
+  window.fetch = async (url, opts = {}) => (opts.method && opts.method !== 'GET') ? new Response('read-only export', { status: 403 })
+    : String(url) in S.routes ? new Response(S.routes[String(url)], { status: 200, headers: { 'content-type': 'application/json' } }) : new Response('not in this export', { status: 404 })
+  window.EventSource = class { constructor() { setTimeout(() => { this.onopen?.(); this.onmessage?.({ data: JSON.stringify(S.snapshot) }) }, 0) } close() {} }
+  const swap = img => { const d = S.images[img.getAttribute('src')]; if (d) img.src = d }
+  new MutationObserver(list => { for (const m of list) for (const n of [m.target, ...m.addedNodes]) if (n.querySelectorAll) { if (n.tagName === 'IMG') swap(n); n.querySelectorAll('img[src^="/evidence/"]').forEach(swap) } })
+    .observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] })
+  document.addEventListener('DOMContentLoaded', () => document.body.classList.add('static-export'))
+}</script>
+<style>body.static-export .notes, body.static-export .answer, body.static-export #notify, body.static-export .conn, body.static-export .top-btn#open-log { display: none !important; }</style>`
+  const html = page.replace(`<meta name="board-token" content="${token}">`, '').replace('</head>', `${shim}\n</head>`)
+  writeFileSync(EXPORT, html)
+  console.log(`story-loop board: exported ${snapshot.run.story} to ${EXPORT} (${Math.round(html.length / 1024)} KB, ${Object.keys(images).length} pictures)`)
+}
 
 // ---- demo: a scripted run, so the page can be seen and designed without a story
 

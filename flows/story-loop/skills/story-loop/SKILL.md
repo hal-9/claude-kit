@@ -1385,9 +1385,11 @@ not pass; run it again to reconcile. Screenshots go where the human chose at
 sign-off (`LOOP json`, field `evidence_sharing`): `pr` → add
 `--attach .start-story/<story>/evidence/<file>` (current `gh` uploads them to
 GitHub, visible to whoever can see the PR; check `gh pr comment --help` lists
-`--attach`); `artifact` → publish one private page built from `results.json`
-and the screenshots (the Artifact tool, or `pr-ui-review` when installed) and
-link it in the report; `none`, or nothing recorded → they stay on the board
+`--attach`); `artifact` → export the board as one self-contained page
+(`node ${CLAUDE_SKILL_DIR}/board/server.mjs --root "$PWD" --export .start-story/<story>/review.html`:
+the run, the map and walkthrough with the code at the published commit, every
+screenshot and clip), publish it as a private page with the Artifact tool, and link
+it in the report; `none`, or nothing recorded → they stay on the board
 and the report says the reviewer cannot see them. A reviewer who is not at
 this machine sees no board: without `pr` or `artifact` the evidence is yours
 alone.

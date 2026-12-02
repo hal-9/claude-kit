@@ -482,3 +482,16 @@ test('an unknown flag starts no board; a state the board cannot show answers 500
   assert.equal(server.exitCode, null, 'the board is still running')
   assert.equal((await fetch(`${base}/`)).status, 200)
 })
+
+test('--export writes the board as one read-only page: the run, the walkthrough routes and the pictures inside, no token', async () => {
+  const { dir } = repo()
+  withRun(dir)
+  const out = join(dir, 'review.html')
+  const done = spawnSync('node', [SERVER, '--root', dir, '--export', out], { encoding: 'utf8', timeout: 20000 })
+  assert.equal(done.status, 0, done.stderr)
+  const html = readFileSync(out, 'utf8')
+  assert.match(html, /window\.STORY_LOOP_STATIC = /)
+  assert.doesNotMatch(html, /<meta name="board-token" content=/)
+  assert.match(html, /"story":"sc-1"/)
+  assert.equal(existsSync(join(dir, '.start-story', 'board.json')), false, 'an export is no running board')
+})
