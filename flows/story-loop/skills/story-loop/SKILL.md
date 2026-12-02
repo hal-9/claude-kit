@@ -121,8 +121,8 @@ when this skill loaded). `LOOP status` prints every stage and which one is next.
 When this session runs in Codex CLI (its model is a `gpt-` model), the rules
 above hold with these swaps:
 
-1. **You run on gpt-6 Sol or Astra**, not Opus. The hook refuses a run on any
-   other model.
+1. **You run on gpt-6 Sol or Astra**, not Opus. On any other model the hook
+   warns the human when the run starts; the run goes on.
 2. **Install the agents once** (Codex does not load this plugin's agents):
    `node ${CLAUDE_SKILL_DIR}/scripts/codex-agents.mjs`. It writes them to
    `$CODEX_HOME/agents` (default `~/.codex/agents`). Run it again after

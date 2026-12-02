@@ -6,7 +6,7 @@
 //   SubagentStart  / SubagentStop: forward workers appearing and leaving
 //   Stop           hand over notes; keep the conductor going until a stage waits, blocks or all pass
 //   SessionStart   / PostModelSwitch: remember the session's model; tell a new session about the run
-//   PreModelSwitch keep the conductor on its model while a run is active
+//   PreModelSwitch warn when the conductor moves to a model story-loop was not tested with
 import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -87,6 +87,10 @@ const isConductorModel = model => new RegExp(onCodex(model) ? MODELS.codex.condu
 const conductorName = model => onCodex(model) ? MODELS.codex.label : MODELS.conductor
 const modelFile = sessionId => join(tmpdir(), `story-loop-model-${String(sessionId).replace(/[^\w-]/g, '')}`)
 const knownModel = sessionId => { try { return readFileSync(modelFile(sessionId), 'utf8').trim() } catch { return null } }
+// Any model may conduct; one story-loop was not tested with gets a warning the human sees, not a refusal.
+const untested = model => `story-loop: the conductor was tested with ${conductorName(model)}; this session is on ${model}. ` +
+  'The run goes on, but the guards cannot make a weaker model judge well: read the contract, the triage and the report closely.'
+const warn = message => console.log(JSON.stringify({ systemMessage: message }))
 
 // Returns why a delegation is refused during a run, or null. The plugin's own
 // workers carry their model in their definition; anything else must name one.
@@ -221,7 +225,7 @@ function main() {
   // Remember the session's model whenever Claude Code tells us; no other event carries it.
   if (event === 'SessionStart' && input.model) writeFileSync(modelFile(input.session_id), String(input.model))
   if (event === 'PostModelSwitch' && input.to_model) writeFileSync(modelFile(input.session_id), String(input.to_model))
-  // A run is started and advanced on the conductor's model only. An unknown model passes: we cannot see it.
+  // A run started on a model story-loop was not tested with is warned about. An unknown model passes: we cannot see it.
   // A shell command is guarded by the run of the checkout it acts in, not the session's: a push
   // that cds into another repository is not this run's. Any doubt keeps the session's checkout.
   const cwd = input.cwd || process.cwd()
@@ -231,8 +235,7 @@ function main() {
   if (root) DENIED = { root, tool: input.tool_name ?? null, tool_use_id: input.tool_use_id ?? null }
   if (event === 'PreToolUse' && input.tool_name === 'Bash' && !input.agent_id && /loop\.mjs["']?\s+(init|followup|start)\b/.test(command)) {
     const model = knownModel(input.session_id)
-    if (model && !isConductorModel(model))
-      deny(`story-loop: the conductor runs on ${conductorName(model)}, this session is on ${model}. Ask the human to switch with /model, then continue.`)
+    if (model && !isConductorModel(model)) warn(untested(model))
   }
 
   if (!root) return
@@ -255,11 +258,10 @@ function main() {
   bind(root, run, { session: input.session_id ?? null, agent: input.agent_id ? `${input.agent_type ?? 'agent'}:${input.agent_id}` : 'conductor', stage: current(run) })
   diagnose(root, input, knownModel(input.session_id))
 
-  // The human cannot switch the conductor away mid-run by accident; ending the run lifts this.
+  // Switching the conductor mid-run to an untested model is the human's call; they are told what it means.
   if (event === 'PreModelSwitch') {
     const to = String(input.to_model ?? input.requested_model ?? '')
-    if ((ours || state === 'unowned') && current(run) && to && !isConductorModel(to))
-      deny(`story-loop: a run is active (${run.story}) and its conductor stays on ${MODELS.conductor}. End the run first (loop.mjs end) to switch.`)
+    if ((ours || state === 'unowned') && current(run) && to && !isConductorModel(to)) warn(untested(to))
     return
   }
   if (event === 'SessionStart') {

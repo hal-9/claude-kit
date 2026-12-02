@@ -248,7 +248,7 @@ node <plugin>/skills/story-loop/scripts/doctor.mjs
 /story-loop gh-123          # a GitHub issue (or paste its URL)
 ```
 
-Switch the session to Opus 5.5 first (`/model`): the conductor runs on it, and the hook refuses a run it can see starting on another model. Pick a small story with a page to test for the first run.
+Switch the session to Opus 5.5 first (`/model`): the conductor was tested on it. Another model still runs, with a warning you see when the run starts. Pick a small story with a page to test for the first run.
 
 A run belongs to the session that drives it. To continue in a new session, run
 `/story-loop` again there: it takes the run over with `loop.mjs acquire` once
@@ -331,11 +331,13 @@ asks you to start one.
 | Standard feature work | Sonnet | clear requirements, few files |
 | Mechanical edits, running suites | Haiku | nothing to decide |
 
-This is enforced, not suggested. The four workers carry their model in their
-definition. A hook refuses any other delegation that does not name Opus,
-Sonnet or Haiku, refuses to start a run from a session on another model, and
-blocks switching the session away from Opus while a run is active (a switch
-would also drop the prompt cache). The models are three lines in
+The delegation is enforced, not suggested. The four workers carry their
+model in their definition, and a hook refuses any other delegation that does
+not name Opus, Sonnet or Haiku. The conductor's model is your call: a run
+started on another model, or a switch away from Opus mid-run, goes ahead with
+a warning that the loop was not tested on it (a switch also drops the prompt
+cache). The guards hold on any model; how well the contract, triage and
+review are judged does not. The models are three lines in
 `skills/story-loop/scripts/graph.json`.
 
 One limit: Claude Code tells hooks the session's model only at session start

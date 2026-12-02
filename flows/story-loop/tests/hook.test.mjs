@@ -181,22 +181,31 @@ test('work is delegated to the story-loop agents, whose names carry their model,
   assert.match(checkAgent({ subagent_type: 'story-loop:advisor-fable', model: 'opus' }), /defined on fable/)
 })
 
-test('the conductor stays on its model: runs start on it and cannot switch away', () => {
+test('an untested conductor model is warned about, never refused', () => {
   const root = mkdtempSync(join(tmpdir(), 'sl-model-'))
   const as = (session_id, input) => fire(root, { session_id, ...input })
   const init = bash('node /x/scripts/loop.mjs init SC-1')
   const sid = `t${process.pid}`
+  const warning = r => r.stdout ? JSON.parse(r.stdout).systemMessage ?? '' : ''
 
-  assert.equal(as(`${sid}-unknown`, init).status, 0)
+  const unknown = as(`${sid}-unknown`, init)
+  assert.equal(unknown.status, 0)
+  assert.equal(warning(unknown), '')
   as(`${sid}-fable`, { hook_event_name: 'SessionStart', model: 'claude-fable-5-2' })
-  assert.match(as(`${sid}-fable`, init).stderr, /conductor runs on opus/)
+  const untested = as(`${sid}-fable`, init)
+  assert.equal(untested.status, 0)
+  assert.match(warning(untested), /tested with opus.*claude-fable-5-2/)
   as(`${sid}-fable`, { hook_event_name: 'PostModelSwitch', to_model: 'claude-opus-5-5' })
-  assert.equal(as(`${sid}-fable`, init).status, 0)
+  const tested = as(`${sid}-fable`, init)
+  assert.equal(tested.status, 0)
+  assert.equal(warning(tested), '')
 
   mkdirSync(join(root, '.start-story'))
   save(root, { ...newRun('sc-1'), branch: B, ...owned(sid) })
-  assert.equal(as(sid, { hook_event_name: 'PreModelSwitch', to_model: 'claude-fable-5-2' }).status, 2)
-  assert.equal(as(sid, { hook_event_name: 'PreModelSwitch', to_model: 'claude-opus-5-5' }).status, 0)
+  const away = as(sid, { hook_event_name: 'PreModelSwitch', to_model: 'claude-fable-5-2' })
+  assert.equal(away.status, 0)
+  assert.match(warning(away), /tested with opus.*claude-fable-5-2/)
+  assert.equal(warning(as(sid, { hook_event_name: 'PreModelSwitch', to_model: 'claude-opus-5-5' })), '')
   assert.equal(as('someone-else', { hook_event_name: 'PreModelSwitch', to_model: 'claude-fable-5-2' }).status, 0)
   const spawn = type => as(sid, { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { subagent_type: type, description: 'verify' } })
   assert.equal(spawn('general-purpose').status, 2)
@@ -414,7 +423,7 @@ test('Codex: spawn_agent is checked like the Agent tool, by its agent_type', () 
   assert.match(readFileSync(join(root, '.start-story', 'spawns.jsonl'), 'utf8'), /"agent":"worker-sonnet","title":"verify"/)
 })
 
-test('Codex: a run starts on gpt-6 Sol or Astra; other Codex models are refused', () => {
+test('Codex: a run on gpt-6 Sol or Astra is quiet; other models start with a warning', () => {
   const root = mkdtempSync(join(tmpdir(), 'sl-codex-model-'))
   const init = bash('node /x/scripts/loop.mjs init SC-1')
   const on = model => {
@@ -422,13 +431,17 @@ test('Codex: a run starts on gpt-6 Sol or Astra; other Codex models are refused'
     fire(root, { session_id, hook_event_name: 'SessionStart', model })
     return fire(root, { session_id, ...init })
   }
-  for (const model of ['gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.2-astra']) assert.equal(on(model).status, 0, model)
-  for (const model of ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-5.6-sol']) {
-    const refused = on(model)
-    assert.equal(refused.status, 2, model)
-    assert.match(refused.stderr, /conductor runs on gpt-6 Sol or Astra/, model)
+  for (const model of ['gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.2-astra']) {
+    const quiet = on(model)
+    assert.equal(quiet.status, 0, model)
+    assert.equal(quiet.stdout, '', model)
   }
-  assert.match(on('claude-sonnet-5-5').stderr, /conductor runs on opus/, 'Claude Code keeps its own rule')
+  for (const model of ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-5.6-sol']) {
+    const warned = on(model)
+    assert.equal(warned.status, 0, model)
+    assert.match(JSON.parse(warned.stdout).systemMessage, /tested with gpt-6 Sol or Astra/, model)
+  }
+  assert.match(JSON.parse(on('claude-sonnet-5-5').stdout).systemMessage, /tested with opus/, 'Claude Code keeps its own recommendation')
 })
 
 test('Codex: work is delegated to the Codex story-loop agents by name', () => {
