@@ -14,7 +14,7 @@ import {
   active, findRoot, gateProblems, isTestFile, dirty as dirtyOf, gitIn,
   SCHEMA, REVIEW_SCHEMA,
 } from '../skills/story-loop/scripts/loop.mjs'
-import { readLedger, summary, lessons, usage, ledgerFile, readHandled, ledgerEntry } from '../skills/story-loop/scripts/ledger.mjs'
+import { readLedger, summary, lessons, usage, ledgerFile, readHandled, ledgerEntry, stageDurations, typicalDurations } from '../skills/story-loop/scripts/ledger.mjs'
 import { signalsFor } from '../skills/story-loop/scripts/quality.mjs'
 import { repo, withRun, PNG, B, ENV, META, LANE, greenEvidence } from './helpers.mjs'
 
@@ -1377,4 +1377,13 @@ test('the ledger keeps what the session carried at the conductor\'s first call',
   const u = usage({ started_at: '2026-01-01T00:00:00Z', transcripts: [main] }, [])
   assert.equal(u.first_context, 90_001)
   assert.match(summary([{ run: 'r', usage: u }]), /first call: 90k tokens \(median\); above 60k/)
+})
+
+test('a stage\'s working time runs from its start to its pass, wait, block or the round back, and the board takes the median', () => {
+  const at = m => `2026-01-01T00:${String(m).padStart(2, '0')}:00Z`
+  const run = [{ kind: 'stage', stage: 'build', verb: 'start', ts: at(0) }, { kind: 'stage', stage: 'build', verb: 'pass', ts: at(10) },
+    { kind: 'stage', stage: 'verify', verb: 'start', ts: at(10) }, { kind: 'stage', stage: 'verify', verb: 'back', ts: at(14) },
+    { kind: 'stage', stage: 'build', verb: 'start', ts: at(14) }, { kind: 'stage', stage: 'build', verb: 'wait', ts: at(16) }]
+  assert.deepEqual(stageDurations(run), { build: 12 * 60_000, verify: 4 * 60_000 })
+  assert.deepEqual(typicalDurations([run, [{ kind: 'stage', stage: 'build', verb: 'start', ts: at(0) }, { kind: 'stage', stage: 'build', verb: 'pass', ts: at(2) }], run]).build, 12 * 60_000)
 })

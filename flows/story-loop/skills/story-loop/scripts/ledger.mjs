@@ -209,3 +209,25 @@ export function summary(entries, handled = {}) {
   } else lines.push('', 'Tokens: no run recorded a transcript yet')
   return lines.join('\n')
 }
+
+// Working time per stage in one run's feed: each start until that stage passes, is skipped,
+// waits, blocks or the run goes back. { stage: ms }. Waiting on the human is not working time.
+export function stageDurations(events) {
+  const open = new Map(), out = {}
+  const close = (id, at) => { if (open.has(id)) { out[id] = (out[id] ?? 0) + Math.max(0, at - open.get(id)); open.delete(id) } }
+  for (const e of events) {
+    if (e.kind !== 'stage' || !e.stage) continue
+    const at = Date.parse(e.ts)
+    if (!Number.isFinite(at)) continue
+    if (e.verb === 'start') open.set(e.stage, at)
+    else if (e.verb === 'back') for (const id of [...open.keys()]) close(id, at)
+    else close(e.stage, at)
+  }
+  return out
+}
+// The median working time of each stage over earlier runs' feeds: what "usually" means on the board.
+export function typicalDurations(feeds) {
+  const by = {}
+  for (const events of feeds) for (const [id, ms] of Object.entries(stageDurations(events))) (by[id] ??= []).push(ms)
+  return Object.fromEntries(Object.entries(by).map(([id, list]) => [id, list.sort((a, b) => a - b)[list.length >> 1]]))
+}

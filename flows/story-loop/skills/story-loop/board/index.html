@@ -1647,10 +1647,23 @@ function stageSub(st) {
   const base = ['passed', 'running'].includes(st.status) ? stageTime(st) : ''
   return st.attempt > 1 && ['passed', 'running', 'waiting', 'blocked'].includes(st.status) ? [base, `attempt ${st.attempt}`].filter(Boolean).join(' \u00b7 ') : base
 }
+// "usually 12m": the median working time of this stage in earlier runs here, once there are three.
+const usually = st => { const t = S.run?.typical, id = Object.keys(S.run?.stages ?? {}).find(k => S.run.stages[k] === st); return t?.runs >= 3 && t.stages[id] ? fmtDur(t.stages[id]) : '' }
+// What is usually left: the typical time of every stage not done yet, less what the current one has run.
+function usuallyLeft() {
+  const t = S.run?.typical
+  if (!(t?.runs >= 3)) return ''
+  let left = 0
+  for (const [id, st] of Object.entries(S.run.stages ?? {})) {
+    if (['passed', 'skipped'].includes(st.status) || id === 'human_review' || !t.stages[id]) continue
+    left += Math.max(0, t.stages[id] - (st.status === 'running' && st.started_at ? since(st.started_at) : 0))
+  }
+  return left > 60_000 ? ` · usually ${fmtDur(left)} to go` : ''
+}
 function stageTime(st) {
   switch (st.status) {
     case 'passed': return st.started_at && st.ended_at ? fmtDur(Date.parse(st.ended_at) - Date.parse(st.started_at)) : 'passed'
-    case 'running': return st.started_at ? fmtDur(since(st.started_at)) : 'running'
+    case 'running': return st.started_at ? `${fmtDur(since(st.started_at))}${usually(st) ? ` · usually ${usually(st)}` : ''}` : 'running'
     case 'waiting': return st.waiting_on === 'human' ? 'needs you' : `waiting on ${st.waiting_on === 'copilot' ? 'Copilot' : st.waiting_on}`
     case 'blocked': return 'blocked'
     case 'skipped': return 'skipped'
@@ -1836,7 +1849,7 @@ function renderState() {
 }
 function tickStage() {
   const cur = currentStage(S.run), st = cur && S.run.stages[cur]
-  $('stage-time').textContent = !cur || awaitingReview(S.run) ? 'working time, stopped' : S.run.paused_since ? `working time · paused, ${label(cur)} is ${st.status}` : st?.started_at ? `${fmtDur(since(st.started_at))} in ${label(cur)}${st.attempt > 1 ? ` · attempt ${st.attempt}` : ''}` : 'working time'
+  $('stage-time').textContent = !cur || awaitingReview(S.run) ? 'working time, stopped' : S.run.paused_since ? `working time · paused, ${label(cur)} is ${st.status}` : st?.started_at ? `${fmtDur(since(st.started_at))} in ${label(cur)}${st.attempt > 1 ? ` · attempt ${st.attempt}` : ''}${usuallyLeft()}` : 'working time'
 }
 
 // ---------- summary cards: the gist at a glance, the detail one click away ----------

@@ -14,7 +14,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { GRAPH, paths, newRun, move, save, emit, readInbox, addNote, deliver, readResults, resultsFile, readSignoff, PATTERNS, catalog, evidenceDir, runDir, staleStages, gateProblems, headCommit, headTree, verifyReport, diffBase, imageProblem, runKey } from '../scripts/loop.mjs'
 import { record, diagDir, readEvents as readDiag } from '../scripts/diag.mjs'
-import { usage, readLedger, readHandled } from '../scripts/ledger.mjs'
+import { usage, readLedger, readHandled, typicalDurations } from '../scripts/ledger.mjs'
 import { recording, stateAt, EXPLAIN, VERBS } from './replay.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -179,12 +179,25 @@ function pauses(events) {
 const questionId = st => createHash('sha256').update(String(st?.reason ?? '')).digest('hex')
 const waitsOnHuman = st => st?.status === 'waiting' && st.waiting_on === 'human'
 // The run as the page sees it: the state file plus which gates do not hold for the code now.
+// How long each stage usually takes here, from the feeds earlier runs left in .start-story/<story>/.
+// ponytail: read once per server start; a run that ends while the board is up counts from its next start.
+let TYPICAL = null
+function typical() {
+  if (TYPICAL) return TYPICAL
+  const feeds = []
+  try {
+    for (const story of readdirSync(P.dir, { withFileTypes: true }).filter(d => d.isDirectory()))
+      for (const f of readdirSync(join(P.dir, story.name)).filter(f => /^events-\d+\.jsonl$/.test(f)))
+        feeds.push(readFileSync(join(P.dir, story.name, f), 'utf8').split('\n').filter(Boolean).flatMap(l => { try { return [JSON.parse(l)] } catch { return [] } }))
+  } catch { /* no earlier runs */ }
+  return (TYPICAL = { runs: feeds.length, stages: feeds.length ? typicalDurations(feeds) : {} })
+}
 function view(run) {
   if (!run) return run
   const stages = Object.fromEntries(Object.entries(run.stages ?? {}).map(([id, st]) => [id, waitsOnHuman(st) ? { ...st, question_id: questionId(st) } : st]))
   // The gate decision publication and the CLI use: which done stages do not hold for the code now, and why.
   const gates = SCRIPTED ? Object.fromEntries((run.stale ?? []).map(id => [id, 'covered older code'])) : gateProblems(ROOT, run)
-  return { ...run, stages, run_key: runKey(run), ended: !SCRIPTED && !existsSync(P.active), ...pauses(readEvents()), stale: Object.keys(gates), gates, head: SCRIPTED ? 'demo' : headCommit(ROOT) }
+  return { ...run, stages, run_key: runKey(run), typical: SCRIPTED ? null : typical(), ended: !SCRIPTED && !existsSync(P.active), ...pauses(readEvents()), stale: Object.keys(gates), gates, head: SCRIPTED ? 'demo' : headCommit(ROOT) }
 }
 // Evidence is served over loopback only; the boundary matters only to a writer able to
 // put a symlink (or a swapped file) into the evidence folder. Only a regular image file
