@@ -231,3 +231,17 @@ test('the quality gate flags a deleted test file and a test file that lost tests
   assert.match(q.stdout + q.stderr, /3 slop signals need a decision/)
   assert.deepEqual(Object.keys(load(r.dir).evidence.quality.flags).sort(), ['spec/a_spec.rb:fewer-assertions', 'spec/a_spec.rb:fewer-tests', 'spec/b_spec.rb:deleted-test'])
 })
+
+test('the blind acceptance tests are recorded once, and a later change to them is a quality signal', () => {
+  const r = repo()
+  mkdirSync(join(r.dir, 'spec'))
+  const sha = r.commit('spec/accept_spec.rb', 'it "shows the shelf" do\n  expect(page).to have_text("Shelf")\nend\n')
+  r.commit('app.rb', 'x = 1\n')
+  withRun(r.dir)
+  assert.match(cli(r.dir, 'put', 'acceptance', JSON.stringify({ commit: sha, files: ['spec/nope_spec.rb'] })).stderr, /is not in/)
+  ok(cli(r.dir, 'put', 'acceptance', JSON.stringify({ commit: sha, files: ['spec/accept_spec.rb'] })))
+  r.commit('spec/accept_spec.rb', 'it "shows the shelf" do\n  expect(page).to have_text("Shel")\nend\n')
+  update(r.dir, run => { run.stages.contract.status = 'passed'; run.stages.build.status = 'passed'; run.stages.quality.status = 'running'; return run })
+  quality(r.dir, '--no-lint', 'test only')
+  assert.ok(load(r.dir).evidence.quality.flags['spec/accept_spec.rb:acceptance-changed'])
+})

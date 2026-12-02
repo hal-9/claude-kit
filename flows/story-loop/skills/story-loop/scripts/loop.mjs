@@ -19,8 +19,8 @@ export const GRAPH = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.m
 export const SCHEMA = 4
 export const LEASE_MS = 15 * 60_000
 const DONE = new Set(['passed', 'skipped'])
-const JSON_KEYS = new Set(['pr', 'tasks', 'findings', 'environment', 'required_checks', 'lane', 'lessons'])
-const PUT_KEYS = new Set(['title', 'branch', 'pr', 'base', 'repo', 'tasks', 'findings', 'browser', 'environment', 'required_checks', 'lane', 'lessons', 'evidence_sharing', 'web_guidance', 'story_url'])
+const JSON_KEYS = new Set(['pr', 'tasks', 'findings', 'environment', 'required_checks', 'lane', 'lessons', 'acceptance'])
+const PUT_KEYS = new Set(['acceptance', 'title', 'branch', 'pr', 'base', 'repo', 'tasks', 'findings', 'browser', 'environment', 'required_checks', 'lane', 'lessons', 'evidence_sharing', 'web_guidance', 'story_url'])
 // Which stages may be skipped, and on whose word. Everything else needs only a reason.
 const SKIP = {
   contract: 'never', build: 'never', second_review: 'never', push: 'never', report: 'never',
@@ -2325,6 +2325,15 @@ function command(root, run, verb, args) {
     if (key === 'required_checks') Array.isArray(value) && value.every(n => typeof n === 'string' && n.trim()) || fail('required_checks is a JSON list of check names, e.g. \'["rspec","lint"]\', or \'[]\' for none')
     if (key === 'lane') { const problem = laneProblem(value); problem && fail(problem) }
     if (key === 'lessons') Array.isArray(value) || fail('lessons is a JSON list, \'[]\' when nothing was corrected')
+    // The blind acceptance tests: written from the Test Steps alone, committed before the build. Later changes to them are a quality signal.
+    if (key === 'acceptance') {
+      value && typeof value.commit === 'string' && Array.isArray(value.files) && value.files.length && value.files.every(f => typeof f === 'string') ||
+        fail('acceptance is {"commit":"<sha of the commit that added them>","files":["spec/…"]}')
+      const git = gitIn(root)
+      try { value = { ...value, commit: git('rev-parse', `${value.commit}^{commit}`) } } catch { fail(`no commit "${value.commit}"`) }
+      for (const f of value.files) { try { git('cat-file', '-e', `${value.commit}:${f}`) } catch { fail(`${f} is not in ${value.commit.slice(0, 7)}`) } }
+      run.acceptance && run.acceptance.commit !== value.commit && fail('the acceptance tests are recorded already; a change to them is a quality signal, not a new record')
+    }
     // The board links the story title to it: a web page only.
     if (key === 'story_url') urlOf(value) || fail('story_url is the story\'s web link (http or https): the Shortcut story\'s app_url or the GitHub issue URL')
     if (key === 'web_guidance') /^human:\s*\S/i.test(String(value)) || fail('web_guidance is set by the hook when the modern-web-guidance skill runs; put it only on the human\'s word: put web_guidance "human: <why it is not used>"')

@@ -18,6 +18,7 @@
 //   deleted-test        a test file deleted
 //   fewer-tests         a test file declares fewer tests than before
 //   fewer-assertions    a test file asserts fewer times than before
+//   acceptance-changed  a blind acceptance test (loop.mjs put acceptance) changed after it was committed
 // The result is this attempt's evidence for the code tree it ran on.
 // ponytail: textual signals, one regex per kind. Structural measures (complexity,
 // duplication) are the repo's linter's job: pass it with --lint.
@@ -112,6 +113,13 @@ function main(argv) {
       if (!isTestFile(names[0]) && !isTestFile(file)) continue
       if (status.startsWith('D')) flags[`${file}:deleted-test`] = { kind: 'deleted-test', file, text: 'test file deleted' }
       else if (/^[MR]/.test(status)) flags = { ...flags, ...weakenedFor(file, git('diff', '-U0', '-M', range, '--', ...new Set(names))) }
+    }
+    // The blind acceptance tests were written from the Test Steps before any code: the build makes them
+    // pass, it does not change them. A change is decided like any signal (a wrong expectation fixed, with why).
+    if (run.acceptance?.commit) {
+      let touched = []
+      try { touched = git('diff', '--name-only', run.acceptance.commit, commit, '--', ...run.acceptance.files).split('\n').filter(Boolean) } catch {}
+      for (const file of touched) flags[`${file}:acceptance-changed`] = { kind: 'acceptance-changed', file, text: `changed since the blind acceptance tests were committed (${run.acceptance.commit.slice(0, 7)})` }
     }
     // Tests are sized by the behaviour they protect, not by a line budget: the lane budgets the code only.
     const size = { files: 0, added: 0, removed: 0, tests: 0 }

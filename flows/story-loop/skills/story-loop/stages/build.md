@@ -42,6 +42,28 @@ from a later stage, the task is only the defects named in the `back` reason.
    the plan. Ask only if a reading of the plan would lead to materially
    different work.
 
+### Blind acceptance tests first (`standard` and `heavy` lanes)
+
+The worker that builds a behaviour also writes its test, and a test written next
+to the code checks what the code does, not what was asked: agents pass a test by
+bending it more often than by fixing the code. So before the first build task,
+one task writes the acceptance tests from the outside:
+
+- a fresh `story-loop:worker-sonnet` (`worker-opus` for a heavy story) gets only
+  the Test Steps verbatim, the seam each one is tested at (a request spec, a
+  component test), the existing test file to copy the style of, and how test
+  data is made. No *How (Proposed)*, no task list, no file names of the
+  implementation;
+- one test per Test Step, through the public interface, failing now for the
+  right reason (the run shown in its report);
+- you review them against the Test Steps only, commit them on their own, and
+  record them: `LOOP put acceptance '{"commit":"<sha>","files":["spec/…"]}'`.
+
+The build tasks then make them pass and add the finer tests at lower layers. A
+later change to an acceptance file is a quality signal (`acceptance-changed`):
+accepted only when the test was wrong about the Test Step, saying how. A story
+with no testable Test Step (copy only) skips this; say so in the task list.
+
 ## 2. Tier
 
 Pick the cheapest tier that gets the task right the first time.
