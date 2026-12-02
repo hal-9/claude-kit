@@ -248,6 +248,28 @@ Any model can conduct; one story-loop was not tested with gets a warning.
 Two gaps: pi has no MCP, so the verifier needs Playwright's CLI (it asks
 first), and pi cannot refuse a model switch, it only warns.
 
+**In Cursor.** story-loop is also a Cursor plugin: the skill, story-loop's
+agents as Cursor subagents, and hooks that hand Cursor's events to the same
+hook, so the push guard, the stop gate, ownership and the board work as in
+Claude Code. Clone this repo and link the folder into Cursor's local plugins,
+then reload the window:
+
+```bash
+ln -s <path to claude-kit>/flows/story-loop ~/.cursor/plugins/local/story-loop
+```
+
+For the Cursor CLI, pass the folder instead:
+`cursor-agent --plugin-dir <path to claude-kit>/flows/story-loop`.
+
+The agents are named by role with a prefix (`story-loop-worker-small`,
+`-worker-medium`, `-worker-large`, `-worker-max`, `-verifier`, `-angle`,
+`-advisor`) and run on the chat's model. Any model can conduct; one
+story-loop was not tested with gets a warning, which the conductor passes on.
+Three gaps: Cursor sends no event when you switch models mid-run, so no
+warning then; its stop hook cannot show the board's address, so the conductor
+gives it; and the ledger's token counts read Claude Code transcripts, so
+Cursor runs show none.
+
 ### 2. Let it check your machine
 
 In the repo you work in:

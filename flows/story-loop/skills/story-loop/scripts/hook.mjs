@@ -95,11 +95,13 @@ const warn = message => console.log(JSON.stringify({ systemMessage: message }))
 // Returns why a delegation is refused during a run, or null. The plugin's own
 // workers carry their model in their definition; anything else must name one.
 export function checkAgent({ subagent_type: type = 'general-purpose', model } = {}, session = '', harness = '') {
-  // pi's agents are named by role, not model: the human picks the models (pi/story-loop.ts).
-  if (harness === 'pi') {
-    const names = Object.values(MODELS.pi.agents)
+  // pi's and Cursor's agents are named by role, not model: the human picks the models
+  // (pi/story-loop.ts, cursor/agents). Cursor's carry a prefix, so a user's own `verifier` is not taken for ours.
+  if (harness === 'pi' || harness === 'cursor') {
+    const p = harness === 'cursor' ? 'story-loop-' : ''
+    const names = Object.values(MODELS.pi.agents).map(name => p + name)
     return names.includes(type) ? null
-      : `story-loop: delegate to story-loop's pi agents (${names.join(', ')}), not "${type}": the verifier is verifier, a review angle angle, a search worker-small, Opus-level work worker-large.`
+      : `story-loop: delegate to story-loop's ${harness === 'pi' ? 'pi' : 'Cursor'} agents (${names.join(', ')}), not "${type}": the verifier is ${p}verifier, a review angle ${p}angle, a search ${p}worker-small, Opus-level work ${p}worker-large.`
   }
   // Codex spawns name no model: the agent's name decides, and its file pins the model.
   if (onCodex(session)) {
