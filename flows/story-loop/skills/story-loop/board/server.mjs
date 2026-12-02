@@ -528,7 +528,9 @@ createServer(async (req, res) => {
       const run = shown()
       if (!run) return text(res, 404, 'no run')
       if (REPLAY) return json(res, { usage: usage(REC.run, REC.events), transcripts: (REC.run.transcripts ?? []).length })
-      return json(res, { usage: DEMO ? DEMO_USAGE : usage(run, readEvents()), transcripts: DEMO ? 2 : (run.transcripts ?? []).length })
+      // What a run here usually spends: the median over the ledger's other runs, so this one can be read against it.
+      const others = DEMO ? [] : readLedger(ROOT).filter(e => e.run !== runKey(run) && e.usage).map(e => Object.values(e.usage.by_stage).reduce((n, b) => n + (b.input ?? 0) + (b.cache_write ?? 0) + (b.cache_read ?? 0) + (b.output ?? 0), 0)).sort((a, b) => a - b)
+      return json(res, { usage: DEMO ? DEMO_USAGE : usage(run, readEvents()), transcripts: DEMO ? 2 : (run.transcripts ?? []).length, usual: others.length ? { median: others[others.length >> 1], runs: others.length } : null })
     }
     // The diagnostic record, only for a run started with --diagnostics.
     if (url.pathname === '/api/log') {

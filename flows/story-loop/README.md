@@ -169,7 +169,30 @@ It opens in your browser when a story starts.
   received and handled it, so nothing is lost if you never paste it.
 - **Honest states:** checks count against the matrix you approved (1 of 20,
   never 1 of 1); evidence from older code is marked stale; a stage that cannot
-  go on says why.
+  go on says why. A lost server shows a banner and nothing can be answered
+  until it is back; an ended run asks nothing.
+- **Only you answer.** Approve, Request changes and notes carry a token only the
+  page the board served has, and the hook keeps every agent off the board's
+  address: an agent cannot sign off in your name. Approve asks once more,
+  naming the branch it lets the run push to.
+- **Find it again:** the tab's icon gets a dot while the run needs you, and
+  **Notify me** turns on a desktop notification for a background tab.
+  `#signoff`, `#walkthrough`, `#findings`, `#checks`, `#lessons`, `#usage` and
+  `#log` open that page directly.
+- **How long, how much:** with three earlier runs in the checkout, a running
+  stage shows how long it usually takes and the clock what is usually left;
+  Usage compares this run's tokens with the usual run, and a browser check can
+  carry a GIF of its journey beside its screenshots.
+
+Share it with a reviewer who is not at your machine:
+
+```bash
+node skills/story-loop/board/server.mjs --root <repo> --export review.html
+```
+
+One self-contained page, read-only: the run, the map and walkthrough with the
+code at the published commit, every screenshot and clip. With `artifact`
+evidence sharing the conductor publishes it and links it in the report.
 
 See it without a story:
 

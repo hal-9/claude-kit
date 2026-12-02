@@ -446,7 +446,7 @@ test('after the retro the board keeps showing the ended run, with what it learne
   assert.deepEqual(learned.lessons.map(l => l.pattern), ['missing-empty-state'])
   assert.equal(learned.patterns.find(p => p.pattern === 'missing-empty-state').runs, 1, 'the ledger counts runs, read from the file')
   const usage = await (await fetch(`${base}/api/usage`)).json()
-  assert.deepEqual(usage, { usage: null, transcripts: 0 }, 'no transcript known: no numbers made up')
+  assert.deepEqual(usage, { usage: null, transcripts: 0, usual: null }, 'no transcript known: no numbers made up')
   const log = await fetch(`${base}/api/log`)
   assert.equal(log.status, 404, 'no log without --diagnostics')
   assert.match(await log.text(), /--diagnostics/)

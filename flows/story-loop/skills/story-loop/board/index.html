@@ -3489,7 +3489,7 @@ async function openUsage() {
   $('dlg-usage').showModal()
   try {
     const r = await fetch('/api/usage'); if (!r.ok) throw new Error(await r.text())
-    const { usage: u, transcripts } = await r.json()
+    const { usage: u, transcripts, usual } = await r.json()
     if (!u) { $('usage-body').replaceChildren(el('p', { class: 'card-note', text: 'No transcript is known for this run yet. The hooks record each session’s transcript as it works.' })); return }
     const models = Object.entries(u.by_model).map(([m, b]) => ({ m, b, cost: costOf(m, b) })).sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0))
     const total = models.reduce((n, x) => n + (x.cost ?? 0), 0), unpriced = models.filter(x => x.cost == null).map(x => x.m)
@@ -3498,6 +3498,8 @@ async function openUsage() {
     $('usage-body').replaceChildren(
       el('div', { class: 'big' }, el('b', { class: 'num', text: fmtUsd(total) }), el('span', { text: ` estimated · ${fmtTok(models.reduce((n, x) => n + tokensOf(x.b), 0))} tokens · ${u.messages} replies from ${transcripts} session${transcripts === 1 ? '' : 's'}` })),
       ...(unpriced.length ? [el('p', { class: 'card-warn', text: `No price known for ${unpriced.join(', ')}; not counted.` })] : []),
+      ...(usual ? (() => { const mine = models.reduce((n, x) => n + tokensOf(x.b), 0), ratio = mine / usual.median
+        return [el('p', { class: ratio > 2 ? 'card-warn' : 'card-note', text: `A run here usually spends ${fmtTok(usual.median)} tokens (median of ${usual.runs}); this one is at ${ratio.toFixed(1)}×.${ratio > 2 ? ' Worth asking the agent what is taking so long.' : ''}` })] })() : []),
       el('section', { class: 'lp-sec' }, el('h3', { text: 'By stage' }), el('div', { class: 'u-bars' }, stages.map(x => el('div', { class: 'u-row' },
         el('span', { class: 'u-name', text: x.id === 'unknown' || x.id === 'parallel' ? 'parallel stages' : x.id === 'setup' ? 'setup' : label(x.id) }),
         el('span', { class: 'u-bar' }, el('i', { style: `width:${(100 * x.t / max).toFixed(1)}%` }), el('i', { class: 'out', style: `width:${(100 * (x.b.output ?? 0) / max).toFixed(1)}%` })),
