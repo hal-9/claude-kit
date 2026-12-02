@@ -89,7 +89,8 @@ export function boardFetch(raw = globalThis.fetch) {
   return async (url, opts = {}) => {
     if (!opts.method || opts.method === 'GET' || opts.headers?.['x-board-token'] !== undefined) return raw(url, opts)
     const origin = new URL(url).origin
-    if (!tokens.has(origin)) tokens.set(origin, (await (await raw(`${origin}/`)).text()).match(/name="board-token" content="(\w+)"/)?.[1] ?? '')
-    return raw(url, { ...opts, headers: { ...opts.headers, 'x-board-token': tokens.get(origin) } })
+    // One read of the page per board, shared: requests sent together still arrive together.
+    if (!tokens.has(origin)) tokens.set(origin, raw(`${origin}/`).then(r => r.text()).then(t => t.match(/name="board-token" content="(\w+)"/)?.[1] ?? ''))
+    return raw(url, { ...opts, headers: { ...opts.headers, 'x-board-token': await tokens.get(origin) } })
   }
 }

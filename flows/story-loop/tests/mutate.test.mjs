@@ -485,3 +485,14 @@ test('a second attempt on other code runs every mutant again: earlier kills are 
   assert.equal(result(second.stdout).carried, 0)
   assert.deepEqual(load(dir).evidence.mutants.carried, [])
 })
+
+test('a test that fails once and passes on the rerun is a flaky test, not a kill', () => {
+  const count = join(mkdtempSync(join(tmpdir(), 'sl-flaky-')), 'count')
+  // Runs: 1 baseline (passes), 2 the first mutant (fails by chance), 3 its confirmation (passes), 4 the second mutant.
+  const flaky = `import { readFileSync, writeFileSync } from 'node:fs'\nlet n = 0\ntry { n = Number(readFileSync(${JSON.stringify(count)}, 'utf8')) } catch {}\nwriteFileSync(${JSON.stringify(count)}, String(n + 1))\nif (n === 1) process.exit(1)\n`
+  const { dir } = fixture('export const big = n => n > 10\n', flaky)
+  withRun(dir, { base: 'base' })
+  const out = result(mutate(dir, '--test', 'node check.mjs', 'calc.mjs').stdout)
+  assert.equal(out.killed, 0)
+  assert.match(mutate(dir, '--explore', '--test', 'node check.mjs', 'calc.mjs').stdout + JSON.stringify(load(dir).evidence.mutants.outcomes), /inconclusive/)
+})

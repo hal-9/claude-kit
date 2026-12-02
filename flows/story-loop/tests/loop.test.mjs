@@ -11,7 +11,7 @@ import {
   load, save, update, withLock, migrate, passProblem, findingsProblem, readInbox, addNote, deliver, staleStages,
   verifyRequest, commentsProblem, mutantsProblem, imageProblem, verifyReport, environmentProblem,
   FRESH, runProblem, laneProblem, qualityProblem, humanReviewProblem, lessonsProblem, verifyCarry, reviewScope, figmaRef, checksProblem,
-  active, findRoot,
+  active, findRoot, gateProblems, isTestFile,
   SCHEMA, REVIEW_SCHEMA,
 } from '../skills/story-loop/scripts/loop.mjs'
 import { readLedger, summary, lessons, usage, ledgerFile, readHandled } from '../skills/story-loop/scripts/ledger.mjs'
@@ -1317,4 +1317,24 @@ test('a duplicate gives its canonical finding the graver severity, so a blocker 
   withRun(dir, { findings: [{ id: 'r1', severity: 'blocker', verdict: 'open' }, { id: 'r2', severity: 'nit', verdict: 'parked', note: 'later' }] })
   assert.equal(cli(dir, 'finding', 'r1', 'duplicate', '--of', 'r2').status, 0)
   assert.equal(load(dir).findings.find(f => f.id === 'r2').severity, 'blocker')
+})
+
+test('a base that does not resolve keeps no gate green, and put keeps names as typed', () => {
+  const { dir } = repo()
+  withRun(dir)
+  assert.match(cli(dir, 'put', 'base', 'release/2.0').stderr, /does not resolve here/)
+  const git = (...a) => spawnSync('git', a, { cwd: dir, encoding: 'utf8' })
+  git('branch', '7.0', 'main')
+  assert.equal(cli(dir, 'put', 'base', '7.0').status, 0)
+  assert.equal(load(dir).base, '7.0')
+  assert.equal(cli(dir, 'put', 'title', '404').status, 0)
+  assert.equal(load(dir).title, '404')
+  const run = { ...load(dir), base: 'gone' }
+  run.stages.quality.status = 'passed'
+  assert.match(gateProblems(dir, run).quality, /does not resolve here/)
+})
+
+test('one test-file rule: spec and test directories at a root or package root, never app code in a folder named tests', () => {
+  for (const f of ['spec/a_spec.rb', 'spec/support/x.rb', 'packages/ui/test/a.js', 'src/__tests__/a.ts', 'app/x.test.tsx', 'test/models/user_test.rb']) assert.ok(isTestFile(f), f)
+  for (const f of ['app/views/tests/show.html.erb', 'app/models/test.rb', 'lib/tests/helper.rb', 'app/controllers/spec/x.rb']) assert.ok(!isTestFile(f), f)
 })

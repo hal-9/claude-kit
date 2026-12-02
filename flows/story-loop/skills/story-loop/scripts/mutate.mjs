@@ -43,7 +43,7 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GRAPH, findRoot, load, emit, update, headTree, opStart, opUpdate, opEnd, diffBase, baseName } from './loop.mjs'
+import { GRAPH, findRoot, load, emit, update, headTree, opStart, opUpdate, opEnd, diffBase, baseName, isTestFile } from './loop.mjs'
 import { record, sanitizeOutput } from './diag.mjs'
 import { acquire, tryAcquire, release } from './lease.mjs'
 import { ADAPTERS, NODE_REPORTER, detectAdapter, parseReport, judge, settle } from './adapters.mjs'
@@ -62,8 +62,7 @@ const OPERATORS = { '.rb': [...COMMON, ...RUBY], '.js': COMMON, '.jsx': COMMON, 
 // How a mutant is checked to still be valid code. Types without one are run, and say so.
 const SYNTAX = { '.js': ['node', '--check'], '.mjs': ['node', '--check'], '.cjs': ['node', '--check'], '.rb': ['ruby', '-c'] }
 const TS_CHECKED = ['.ts', '.tsx', '.jsx']
-const IS_TEST = /(^|\/)(spec|tests?|__tests__)\/|[._](spec|test)\.[a-z]+$/
-export const mutable = file => Boolean(OPERATORS[extname(file)]) && !IS_TEST.test(file)
+export const mutable = file => Boolean(OPERATORS[extname(file)]) && !isTestFile(file)
 export const mutantId = (file, line, to) => `${file}:${line}:${createHash('sha1').update(to).digest('hex').slice(0, 6)}`
 
 // Is the mutated file still valid code? true / false, or null when nothing here can tell.
@@ -302,7 +301,7 @@ async function main(argv) {
   const scope = changed.filter(f => mutable(f) && laneAllows(lane, f))
   // Mutable, but not in this lane's share: recorded as such, never silently missing.
   const laneSkipped = changed.filter(f => mutable(f) && !laneAllows(lane, f))
-  const outside = changed.filter(f => !mutable(f) && !IS_TEST.test(f))
+  const outside = changed.filter(f => !mutable(f) && !isTestFile(f))
   const covered = []
   const unsupported = []
   // The queue, in a stable order, with --max decided before any worktree or test exists.
@@ -423,7 +422,19 @@ async function main(argv) {
           else {
             stats.mutants++
             const exec = await runTests(opt.test, slot, Number(opt.timeout), stats)
-            let judged = judge(exec, adapter, readReport(adapter, exec.report))
+            const first = readReport(adapter, exec.report)
+            let judged = judge(exec, adapter, first)
+            // One failing run can be a flaky test. A kill counts when the mutant fails again, in the same test
+            // (the exit adapter: fails again at all). ponytail: doubles the runs of killed mutants; a per-test
+            // rerun would be cheaper but needs each runner's test filter.
+            if (judged.outcome === 'killed') {
+              stats.mutants++
+              const again = await runTests(opt.test, slot, Number(opt.timeout), stats)
+              const names = new Set((first?.failures ?? []).map(f => f.name))
+              const held = adapter === 'exit' ? again.code !== 0 && again.code !== null
+                : (readReport(adapter, again.report)?.failures ?? []).some(f => names.has(f.name))
+              if (!held) judged = { outcome: 'inconclusive', why: 'the mutant failed a test once but not the same test on a second run: a flaky test, not a kill. Fix or quarantine the flaky test and run again' }
+            }
             // A failure the report cannot pin on the mutant is checked against the unmutated code, in this slot, now.
             if (judged.recheck) {
               writeFileSync(path, original); restored = true

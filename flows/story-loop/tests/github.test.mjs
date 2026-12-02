@@ -271,6 +271,7 @@ test('R1: requirements are empty only when GitHub says so; a named check is miss
 
 test('R1: a list approved for one base says nothing about another', () => {
   const root = published()
+  spawnSync('git', ['branch', 'release'], { cwd: root })
   assert.match(put(published({ repo: null }), 'required_checks', '["lint"]').stderr, /record the repository and the base branch first/)
   assert.match(put(root, 'required_checks', '"lint"').stderr, /JSON list of check names/)
   assert.equal(put(root, 'required_checks', '["lint"]').status, 0)

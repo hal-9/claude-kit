@@ -59,7 +59,8 @@ test('three concurrent one-mutant calls with --jobs 4: one slot and one baseline
   const stats = done.map(d => result(d.out).stats)
   const sum = k => stats.reduce((n, s) => n + s[k], 0)
   // Measured on 0.20.0 with this fixture: 3 mutant runs, 12 baseline runs, 12 test processes at once.
-  assert.deepEqual([sum('mutant_runs'), sum('baseline_runs'), sum('slots')], [3, 3, 3])
+  // Six mutant runs: each kill is confirmed by a second failing run.
+  assert.deepEqual([sum('mutant_runs'), sum('baseline_runs'), sum('slots')], [6, 3, 3])
   assert.ok(peak(probe) <= 4, `peak ${peak(probe)} test processes`)
   const m = load(dir).evidence.mutants
   assert.deepEqual([m.killed, m.valid, [...m.covered].sort()], [3, 3, ['a.mjs', 'b.mjs', 'c.mjs']], 'three calls, one aggregate')

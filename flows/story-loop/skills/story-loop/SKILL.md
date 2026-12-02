@@ -702,7 +702,8 @@ stage passes only when all of it is accounted for:
 
 - **killed** → the report attributes the failure to the mutant: an assertion
   failed, or a test body threw (a runtime error) and the unmutated code passed
-  when run again right after. The kind is kept (`assertion`, `runtime`,
+  when run again right after; and a second run of the mutant fails the same test
+  again (once only is a flaky test: `inconclusive`). The kind is kept (`assertion`, `runtime`,
   `setup`, `exit-code`) and shown in the walkthrough. A failed hook counts only
   the same way: setup can fail because of the code under test.
 - **SURVIVED** → a missing test: have a worker write it and run the mutants

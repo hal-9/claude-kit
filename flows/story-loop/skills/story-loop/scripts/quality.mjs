@@ -20,19 +20,18 @@
 import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GRAPH, findRoot, load, update, emit, gitIn, dirty, headTree, headCommit, baseName, diffBase, opStart, opUpdate, opEnd, qualityProblem, subjectOf } from './loop.mjs'
+import { GRAPH, findRoot, load, update, emit, gitIn, dirty, headTree, headCommit, baseName, diffBase, opStart, opUpdate, opEnd, qualityProblem, subjectOf, isTestFile } from './loop.mjs'
 import { sanitizeOutput } from './diag.mjs'
 import { changedLines } from './mutate.mjs'
 
 const fail = message => { throw new Error(message) }
 // ponytail: a fixed margin for carrying the human's size acceptance to grown code.
 const SIZE_CARRY = 1.25
-const IS_TEST = /(^|\/)(spec|specs|test|tests|__tests__)\/|[._-](spec|test)\.[a-z]+$/i
 const GENERATED = /(^|\/)(package-lock\.json|yarn\.lock|bun\.lockb?|Gemfile\.lock|pnpm-lock\.yaml|schema\.rb|structure\.sql)$|\.snap$|\.min\.(js|css)$/
 const COMMENT = String.raw`(?:#|//|/\*|\*|<!--|-#|--)`
 const SIGNALS = [
   ['lint-disable', /rubocop:(?:disable|todo)|eslint-disable|@ts-(?:ignore|expect-error|nocheck)|stylelint-disable|haml-lint:disable|#\s*noqa\b|#\s*type:\s*ignore/, () => true],
-  ['skipped-test', /\b(?:xit|xdescribe|xcontext|fit|fdescribe|fcontext)\b|\b(?:it|describe|context|test)\.(?:skip|only|todo)\b|^\s*(?:skip|pending)\b/, file => IS_TEST.test(file)],
+  ['skipped-test', /\b(?:xit|xdescribe|xcontext|fit|fdescribe|fcontext)\b|\b(?:it|describe|context|test)\.(?:skip|only|todo)\b|^\s*(?:skip|pending)\b/, file => isTestFile(file)],
   ['workaround-comment', new RegExp(`${COMMENT}.*\\b(?:workaround|hack|for now|temporar(?:y|ily)|quick fix|TODO|FIXME|XXX)\\b`, 'i'), () => true],
 ]
 
@@ -92,7 +91,7 @@ function main(argv) {
       const [added, removed, file] = row.split('\t')
       if (GENERATED.test(file)) continue
       size.files += 1; size.added += Number(added) || 0; size.removed += Number(removed) || 0
-      if (IS_TEST.test(file)) size.tests += (Number(added) || 0) + (Number(removed) || 0)
+      if (isTestFile(file)) size.tests += (Number(added) || 0) + (Number(removed) || 0)
     }
     const code = s => (s?.added ?? 0) + (s?.removed ?? 0) - (s?.tests ?? 0)
     const lane = run.lane?.lane ?? null

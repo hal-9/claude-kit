@@ -89,6 +89,8 @@ async function board(t, dir, offset, env = process.env) {
   const server = spawn('node', [SERVER, '--root', dir, '--port', String(port), '--no-open'], { env, stdio: 'ignore' })
   t.after(() => server.kill())
   await wait(600)
+  // Read the board's token now, so requests a test sends together reach the board together.
+  await fetch(`http://127.0.0.1:${port}/api/none`, { method: 'POST' })
   return { server, base: `http://127.0.0.1:${port}` }
 }
 

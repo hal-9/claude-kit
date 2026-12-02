@@ -19,6 +19,7 @@ export const GRAPH = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.m
 export const SCHEMA = 4
 export const LEASE_MS = 15 * 60_000
 const DONE = new Set(['passed', 'skipped'])
+const JSON_KEYS = new Set(['pr', 'tasks', 'findings', 'environment', 'required_checks', 'lane', 'lessons'])
 const PUT_KEYS = new Set(['title', 'branch', 'pr', 'base', 'repo', 'tasks', 'findings', 'browser', 'environment', 'required_checks', 'lane', 'lessons', 'evidence_sharing', 'web_guidance', 'story_url'])
 // Which stages may be skipped, and on whose word. Everything else needs only a reason.
 const SKIP = {
@@ -619,6 +620,8 @@ export function gateProblem(root, run, id, subject = subjectOf(root, run)) {
   const s = run.stages[id]
   if (s?.status === 'skipped') return null
   if (s?.status !== 'passed') return `${id} has not passed`
+  // An unknown base is not an unchanged one: no diff-scoped evidence can be checked against it.
+  if (!subject.merge_base) return `the run's base "${subject.base ?? run.base}" does not resolve here, so no diff can be checked against it; fetch it (git fetch origin ${subject.base ?? ''}) or record the right base`
   return evidenceProblem(root, run, id, subject)
 }
 // Every gate whose stage is done but whose evidence does not hold for the subject: { stage: reason }.
@@ -889,7 +892,11 @@ export const verifyProblem = (root, run) => verifyReport(root, run).problem
 // its earlier pass when no changed code serves its Test Step; a second review of a
 // small fix confirms the fix instead of reading the whole branch blind again.
 // ponytail: path patterns decide what a test file is; a helper outside them counts as code (reruns more, never less).
-export const isTestFile = f => /(^|\/)(spec|specs|test|tests|__tests__)\/|_spec\.rb$|\.(test|spec)\.[cm]?[jt]sx?$/.test(f)
+// The one test-file rule every gate shares (size, mutants, carry-over): a spec/ or test/
+// directory at the repository root or a package root (packages/x/, apps/x/, engines/x/, …),
+// __tests__ anywhere, or a test file name. app/views/tests/ is application code.
+const TEST_DIR = /^(?:(?:packages|apps|engines|gems|libs?|components|services|modules|plugins)\/[^/]+\/)?(?:spec|specs|test|tests)\//
+export const isTestFile = f => TEST_DIR.test(f) || /(^|\/)__tests__\//.test(f) || /[._-](spec|test)\.[a-z]+$/i.test(f)
 
 // ---- what the signed contract fixes ---------------------------------------------
 // Once the contract passed, what the human signed does not shrink on the agent's word:
@@ -2294,8 +2301,13 @@ function command(root, run, verb, args) {
     const [key, raw, ...why] = args.filter(a => a !== '--replace')
     key === 'reviewer' && fail('a review is recorded with its output: loop.mjs review <reviewer> <file>')
     PUT_KEYS.has(key) || fail(`put takes one of: ${[...PUT_KEYS].join(', ')}`)
+    // Lists and objects are JSON; a name stays the string it was typed as ("7.0" is not 7).
     let value = raw
-    try { value = JSON.parse(raw) } catch { /* a bare string such as a branch name */ }
+    if (JSON_KEYS.has(key)) try { value = JSON.parse(raw) } catch { /* refused below by the key's own check */ }
+    if (key === 'base' && value) {
+      const git = gitIn(root)
+      try { git('rev-parse', '--verify', '--quiet', `${diffBase(git, value)}^{commit}`) } catch { fail(`the base "${value}" does not resolve here (neither origin/${baseName(value)} nor ${value}); fetch it first: git fetch origin ${baseName(value)}`) }
+    }
     if (key === 'environment') { const problem = environmentProblem(value); problem && fail(problem) }
     if (key === 'required_checks') Array.isArray(value) && value.every(n => typeof n === 'string' && n.trim()) || fail('required_checks is a JSON list of check names, e.g. \'["rspec","lint"]\', or \'[]\' for none')
     if (key === 'lane') { const problem = laneProblem(value); problem && fail(problem) }
