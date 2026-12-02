@@ -3486,7 +3486,7 @@ async function openUsage() {
       el('div', { class: 'big' }, el('b', { class: 'num', text: fmtUsd(total) }), el('span', { text: ` estimated · ${fmtTok(models.reduce((n, x) => n + tokensOf(x.b), 0))} tokens · ${u.messages} replies from ${transcripts} session${transcripts === 1 ? '' : 's'}` })),
       ...(unpriced.length ? [el('p', { class: 'card-warn', text: `No price known for ${unpriced.join(', ')}; not counted.` })] : []),
       el('section', { class: 'lp-sec' }, el('h3', { text: 'By stage' }), el('div', { class: 'u-bars' }, stages.map(x => el('div', { class: 'u-row' },
-        el('span', { class: 'u-name', text: x.id === 'unknown' ? 'parallel stages' : x.id === 'setup' ? 'setup' : label(x.id) }),
+        el('span', { class: 'u-name', text: x.id === 'unknown' || x.id === 'parallel' ? 'parallel stages' : x.id === 'setup' ? 'setup' : label(x.id) }),
         el('span', { class: 'u-bar' }, el('i', { style: `width:${(100 * x.t / max).toFixed(1)}%` }), el('i', { class: 'out', style: `width:${(100 * (x.b.output ?? 0) / max).toFixed(1)}%` })),
         el('span', { class: 'u-val num', text: `${fmtTok(x.t)} · ${fmtTok(x.b.output ?? 0)} out` }))))),
       el('section', { class: 'lp-sec' }, el('h3', { text: 'By model' }), el('div', { class: 'u-table-wrap' }, el('table', { class: 'u-table num' },

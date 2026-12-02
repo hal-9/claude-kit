@@ -43,7 +43,8 @@ function transcriptFiles(path) {
 // A message belongs to the one stage that was open (started, not yet passed,
 // skipped or sent back) when it was written; with no stage open, to the stage
 // that ran last. While parallel stages overlap no row says which one spent it,
-// so it goes under `unknown`. The stage moves are the board feed's own events.
+// so it goes under `parallel` (test review, verify and the second review together).
+// The stage moves are the board feed's own events.
 // `null` when no transcript is known.
 export function usage(run, events) {
   const files = [...new Set((run.transcripts ?? []).flatMap(transcriptFiles))]
@@ -56,7 +57,7 @@ export function usage(run, events) {
       if (at > ts) break
       if (verb === 'start') { open.add(id); last = id } else if (verb === 'back') { open.clear() } else if (verb === 'pass' || verb === 'skip') open.delete(id)
     }
-    return open.size > 1 ? 'unknown' : open.size ? [...open][0] : last
+    return open.size > 1 ? 'parallel' : open.size ? [...open][0] : last
   }
   const from = Date.parse(run.started_at)
   const seen = new Map() // one API message is written once per content block, with the same usage
@@ -115,7 +116,8 @@ export function readLedger(root) {
 }
 
 const total = b => (b?.input ?? 0) + (b?.cache_write ?? 0) + (b?.cache_read ?? 0) + (b?.output ?? 0)
-const VERIFICATION = ['quality', 'test_review', 'verify', 'second_review', 'copilot_review', 'fix_comments']
+// `parallel` is test review, verify and the second review running together; `unknown` is its name before 0.24.
+const VERIFICATION = ['quality', 'test_review', 'verify', 'second_review', 'copilot_review', 'fix_comments', 'parallel', 'unknown']
 
 // Patterns whose check has landed, { [pattern]: { at, by } }, kept next to the ledger.
 // A file that exists but cannot be read is an error, never "nothing handled".
@@ -176,6 +178,19 @@ export function summary(entries, handled = {}) {
   }
   lines.push('', 'Tasks by tier (returned at least once / all); a tier that is returned often is a tier too low for that work:',
     ...(Object.keys(tiers).length ? Object.entries(tiers).map(([tier, t]) => `  ${tier.padEnd(8)} ${t.returned} / ${t.returned + t.first_time}`) : ['  none recorded']))
+  // What each reviewer's findings led to: a source whose findings are rarely fixed costs a round of
+  // triage per run for little. Duplicates are left out: their canonical finding answers for them.
+  const sources = {}
+  for (const e of entries) for (const [key, n] of Object.entries(e.findings ?? {})) {
+    const at = key.lastIndexOf(':'), verdict = key.slice(at + 1)
+    const source = key.slice(0, at).toLowerCase().replace(/[-_]+/g, ' ').replace(/^angle\s+/, 'angle ')
+    if (verdict === 'duplicate') continue
+    const t = sources[source] ??= { fixed: 0, all: 0 }
+    t.all += n; if (verdict === 'fixed' || verdict === 'fix_requested') t.fixed += n
+  }
+  const ranked = Object.entries(sources).sort((a, b) => b[1].all - a[1].all)
+  if (ranked.length) lines.push('', 'Findings fixed / found, by source (a source rarely fixed is noise to triage; tighten or drop it):',
+    ...ranked.map(([source, t]) => `  ${source.padEnd(26)} ${String(t.fixed).padStart(3)} / ${String(t.all).padEnd(4)} ${t.all ? `${Math.round(100 * t.fixed / t.all)}%` : ''}`))
   const withUsage = entries.filter(e => e.usage)
   if (withUsage.length) {
     const all = withUsage.reduce((n, e) => n + Object.values(e.usage.by_stage).reduce((m, b) => m + total(b), 0), 0)

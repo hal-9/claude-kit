@@ -1362,3 +1362,9 @@ test('every finding is an object with an id', () => {
   assert.match(cli(dir, 'put', 'findings', '[null]').stderr, /object with an id/)
   assert.match(cli(dir, 'put', 'tasks', '[{"title":"no id"}]').stderr, /object with an id/)
 })
+
+test('the ledger says how often each source\'s findings were fixed, duplicates aside', () => {
+  const out = summary([{ run: 'a', findings: { 'codex:fixed': 3, 'codex:rejected': 1, 'angle-standards:rejected': 9, 'angle standards:fixed': 1, 'angle standards:duplicate': 4 } }])
+  assert.match(out, /codex\s+3 \/ 4\s+75%/)
+  assert.match(out, /angle standards\s+1 \/ 10\s+10%/)
+})

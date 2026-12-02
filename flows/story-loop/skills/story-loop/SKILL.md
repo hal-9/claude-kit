@@ -1573,7 +1573,10 @@ LOOP ledger            # works with or without an active run
 ```
 
 It prints the lessons by how many runs hit them, where runs go back, how often
-each tier is returned, and the share of tokens spent checking the work. Use it
+each tier is returned, how often each source's findings were fixed, and the share
+of tokens spent checking the work. A review angle whose findings are fixed less
+than one time in five over three or more runs is noise: at the retro, propose
+tightening its prompt in `.devloops` (or dropping it), with its numbers. Use it
 at every retro, and before changing this skill, a stage file, a worker prompt
 or the tier table: change what the ledger shows, not what one run felt like.
 When a task is returned, count it on the task (`"returns": 1` in
