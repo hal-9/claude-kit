@@ -189,7 +189,8 @@ test('a verification plan is enforced by the trusted runner, on this tree', () =
   commit('a.txt', 'changed')
   assert.match(gateProblems(dir, load(dir)).build, /ran on older code/)
   // A changed plan is a new revision: earlier records do not count for it.
-  ok(cli(dir, 'verification', 'set', '[{"id":"unit","command":"false","version":2}]'))
+  assert.match(cli(dir, 'verification', 'set', '[{"id":"unit","command":"false","version":2}]').stderr, /contract is signed; dropping or changing required checks \(unit\) needs the human's word/)
+  ok(cli(dir, 'verification', 'set', '[{"id":"unit","command":"false","version":2}]', 'human: run the stricter suite'))
   assert.equal(cli(dir, 'verification', 'run', 'unit').status, 1)
   assert.match(gateProblems(dir, load(dir)).build, /failed on this code/)
 })

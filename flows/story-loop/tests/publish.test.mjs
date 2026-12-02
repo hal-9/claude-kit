@@ -118,6 +118,9 @@ test('H03: a commit made after the reviews is refused before anything reaches th
   withRun(fresh.dir)
   update(fresh.dir, r => { r.stages.contract.status = 'running'; return r })
   assert.equal(publish(fresh.dir), fresh.git('rev-parse', 'HEAD'))
+  // Once the branch exists, the contract push publishes nothing new: an ended run restarted with init sits at the contract.
+  fresh.commit()
+  assert.throws(() => publish(fresh.dir), /already exists on the remote.*nothing was pushed/)
 })
 
 test('H05: with separate fetch and push URLs, the push URL is what gets pushed to and read back', () => {

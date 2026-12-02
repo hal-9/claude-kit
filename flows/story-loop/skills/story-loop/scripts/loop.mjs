@@ -9,7 +9,7 @@ import {
 } from 'node:fs'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { basename, dirname, join, resolve, sep } from 'node:path'
+import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bind, record, toggle, exportBundle, diagDir, readEvents, readManifest, scrub, sanitizeOutput } from './diag.mjs'
 import { appendLedger, readLedger, summary as ledgerSummary, lessons as ledgerLessons, ledgerFile, readHandled, markHandled } from './ledger.mjs'
@@ -890,6 +890,34 @@ export const verifyProblem = (root, run) => verifyReport(root, run).problem
 // small fix confirms the fix instead of reading the whole branch blind again.
 // ponytail: path patterns decide what a test file is; a helper outside them counts as code (reruns more, never less).
 export const isTestFile = f => /(^|\/)(spec|specs|test|tests|__tests__)\/|_spec\.rb$|\.(test|spec)\.[cm]?[jt]sx?$/.test(f)
+
+// ---- what the signed contract fixes ---------------------------------------------
+// Once the contract passed, what the human signed does not shrink on the agent's word:
+// dropping a check, a required suite or changing the lane needs their recorded words.
+const signedOff = run => run.stages?.contract?.status === 'passed'
+export function unsignedChange(run, what, reason) {
+  if (!signedOff(run) || /^human:\s*\S/i.test(reason ?? '')) return null
+  return `the contract is signed; ${what} needs the human's word: add "human: <their words>" as the last argument`
+}
+// Source files the mutants could run on in this diff (the lane's types; test files are not mutated).
+const MUTABLE = ['.rb', '.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs']
+export function mutableFiles(root, run) {
+  const exts = GRAPH.lanes[run.lane?.lane]?.mutants?.exts ?? MUTABLE
+  const git = gitIn(root)
+  let files = []
+  try { files = git('diff', '--name-only', '--diff-filter=AMR', `${diffBase(git, run.base)}...HEAD`).split('\n').filter(Boolean) } catch { return null }
+  return files.filter(f => exts.includes(extname(f)) && MUTABLE.includes(extname(f)) && !isTestFile(f))
+}
+// A skip that would hide evidence already on record, or work the gate can still do.
+export function skipProblem(root, run, stage, reason) {
+  if (stage === 'test_review' && !/^human:/i.test(reason ?? '')) {
+    const files = mutableFiles(root, run)
+    if (files === null) return 'the diff against the base cannot be read, so nothing says there is nothing to mutate; run the mutants, or skip on the human\'s word'
+    if (files.length) return `the diff changes source files the mutants run on (${files.slice(0, 4).join(', ')}${files.length > 4 ? ', …' : ''}); run them. A skip is for a diff with nothing to mutate, or on the human's word`
+  }
+  if (stage === 'copilot_review' && run.copilot?.review) return 'a Copilot review is on record; pass the stage and settle its comments in fix comments'
+  return null
+}
 // Only test files changed since `commit`: what the browser saw and the reviewer read is still the code.
 // Lets test review commit tests while verify and the second review run on the same code.
 export function testsOnlySince(root, commit) {
@@ -2103,12 +2131,14 @@ function command(root, run, verb, args) {
   }
   // The trusted runner for the contract's verification plan.
   if (verb === 'verification') {
-    const [sub, arg] = args
+    const [sub, arg, ...why] = args
     if (sub === 'set') {
       let checks
       try { checks = JSON.parse(arg) } catch { fail('usage: loop.mjs verification set \'[{"id":"unit","command":"<command>","version":1}]\'') }
       const problem = verificationPlanProblem(checks); problem && fail(problem)
       const next = update(root, r => {
+        const weakened = (r.verification?.checks ?? []).filter(c => !checks.some(n => n.id === c.id && n.command === c.command && n.optional === c.optional)).map(c => c.id)
+        if (weakened.length) { const problem = unsignedChange(r, `dropping or changing required checks (${weakened.join(', ')})`, why.join(' ')); problem && fail(problem) }
         const changed = JSON.stringify(r.verification?.checks ?? null) !== JSON.stringify(checks)
         return changed ? { ...r, verification: { checks, revision: (r.verification?.revision ?? 0) + 1, records: {}, set_at: new Date().toISOString() } } : undefined
       })
@@ -2207,8 +2237,8 @@ function command(root, run, verb, args) {
     return console.log(`${key} accepted`)
   }
   if (verb === 'checks') {
-    const [sub, raw] = args
-    sub === 'set' && raw || fail('usage: loop.mjs checks set \'[{"id":"1-desktop","step":1,"case":"desktop"}, …]\'')
+    const [sub, raw, ...why] = args
+    sub === 'set' && raw || fail('usage: loop.mjs checks set \'[{"id":"1-desktop","step":1,"case":"desktop"}, …]\' ["human: <their words>"]')
     let checks
     try { checks = JSON.parse(raw) } catch { fail('checks must be JSON') }
     const problem = checksProblem(checks)
@@ -2216,6 +2246,8 @@ function command(root, run, verb, args) {
     const next = update(root, r => {
       const at = ids().indexOf(current(r) ?? ids().at(-1))
       at > ids().indexOf('verify') && fail('verify already passed on the old list; go back to build first')
+      const dropped = (r.checks ?? []).map(c => c.id).filter(id => !checks.some(c => c.id === id))
+      if (dropped.length) { const problem = unsignedChange(r, `dropping approved checks (${dropped.join(', ')})`, why.join(' ')); problem && fail(problem) }
       const out = { ...r, checks, checks_revision: (r.checks_revision ?? 0) + 1 }
       return reopenVerify(out, 'the approved check list changed')
     })
@@ -2228,6 +2260,16 @@ function command(root, run, verb, args) {
     const [id, verdict, ...rest] = args.filter((a, i) => !a.startsWith('--') && !args[i - 1]?.startsWith('--'))
     id && verdict || fail('usage: loop.mjs finding <id> <open|fix_requested|fixed|rejected|parked> "<note>" [--commit <sha>] [--severity <s>] | finding <id> duplicate --of <canonical>')
     VERDICTS.includes(verdict) || fail(`verdict is one of: ${VERDICTS.join(', ')}`)
+    // A fix is a commit on this branch, not on the base: one that does not exist, or that the base already has, fixed nothing here.
+    if (verdict === 'fixed' && opt('commit')) {
+      const git = gitIn(root)
+      try { git('cat-file', '-e', `${opt('commit')}^{commit}`) } catch { fail(`no commit "${opt('commit')}" in this repository`) }
+      try { git('merge-base', '--is-ancestor', opt('commit'), 'HEAD') } catch { fail(`${opt('commit')} is not in this branch's history; name the commit that fixed it`) }
+      let onBase = true
+      try { git('merge-base', '--is-ancestor', opt('commit'), diffBase(git, run.base)) } catch { onBase = false }
+      onBase && fail(`${opt('commit')} is already on the base branch; it is not this change's fix`)
+      args[args.indexOf('--commit') + 1] = git('rev-parse', `${opt('commit')}^{commit}`)
+    }
     update(root, r => {
       const f = (r.findings ?? []).find(x => x.id === id) ?? fail(`no finding "${id}"; add new ones with loop.mjs put findings`)
       const next = { ...f, verdict, ...(rest.length ? { note: rest.join(' ') } : {}), ...(opt('commit') ? { commit: opt('commit') } : {}), ...(opt('severity') ? { severity: opt('severity') } : {}) }
@@ -2237,6 +2279,10 @@ function command(root, run, verb, args) {
         const canonical = r.findings.find(x => x.id === of && x.id !== id) ?? fail(`no other finding "${of}"`)
         canonical.verdict === 'duplicate' && fail(`${of} is a duplicate itself; name the canonical finding`)
         next.duplicate_of = of
+        // The canonical answers for the repeat, so it carries the graver of the two severities.
+        const rank = sev => SEVERITY.indexOf(sev)
+        if (rank(next.severity) >= 0 && (rank(canonical.severity) < 0 || rank(next.severity) < rank(canonical.severity)))
+          r = { ...r, findings: r.findings.map(x => x.id === of ? { ...x, severity: next.severity } : x) }
       } else delete next.duplicate_of
       return { ...r, findings: r.findings.map(x => x.id === id ? next : x) }
     })
@@ -2245,7 +2291,7 @@ function command(root, run, verb, args) {
   }
   if (verb === 'put') {
     const replace = args.includes('--replace')
-    const [key, raw] = args.filter(a => a !== '--replace')
+    const [key, raw, ...why] = args.filter(a => a !== '--replace')
     key === 'reviewer' && fail('a review is recorded with its output: loop.mjs review <reviewer> <file>')
     PUT_KEYS.has(key) || fail(`put takes one of: ${[...PUT_KEYS].join(', ')}`)
     let value = raw
@@ -2263,6 +2309,7 @@ function command(root, run, verb, args) {
       key === 'branch' && r.branch && r.branch !== value && r.pushed &&
         fail(`the story branch is "${r.branch}" and was published; it does not change mid-run`)
       key === 'repo' && r.repo && r.repo !== value && fail(`this run belongs to ${r.repo}; the repository does not change mid-run`)
+      if (key === 'lane' && r.lane?.lane && r.lane.lane !== value?.lane) { const problem = unsignedChange(r, `moving the story from the ${r.lane.lane} lane to ${value?.lane}`, why.join(' ')); problem && fail(problem) }
       if (key === 'tasks' || key === 'findings') {
         Array.isArray(value) || fail(`${key} is a JSON list`)
         const ids = new Set(value.map(x => x?.id))
@@ -2307,6 +2354,7 @@ function command(root, run, verb, args) {
   let before
   const next = update(root, r => {
     before = r.stages[stage]
+    if (verb === 'skip') { const problem = skipProblem(root, r, stage, reason); problem && fail(`${stage} cannot be skipped: ${problem}`) }
     if (verb === 'pass') {
       const report = stage === 'verify' ? verifyReport(root, r) : null
       const problem = passProblem(root, r, stage)

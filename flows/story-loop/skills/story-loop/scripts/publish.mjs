@@ -91,6 +91,11 @@ export function publish(root) {
   const said = (outcome, more = {}) => record(root, 'publish', { outcome, repo: remoteRepo(url), destination: redact(url), ref, commit: sha, elapsed_ms: Date.now() - started, ...more })
   // The target is on record before the first write to the remote.
   const before = (() => { try { return remoteSha() } catch { return undefined } })()
+  // The contract push only opens the story branch for the draft PR. Once the branch exists,
+  // code reaches it from the push stage, behind the gates (an ended run started again with
+  // init is at the contract, and must not publish what its reviews never passed).
+  ctx.stage === 'contract' && before && before !== sha &&
+    fail(`the story branch already exists on the remote at ${before.slice(0, 7)}; the contract push only opens it. Reviewed code is published in the push stage; nothing was pushed`)
   set({ state: 'attempted', stage: ctx.stage, sha, branch, ref, repo: remoteRepo(url), remote_url: urls[0], remote_before: before ?? null, at: new Date().toISOString() })
   // An earlier attempt may have landed after its answer was lost: then there is nothing to push.
   if (before !== sha) {

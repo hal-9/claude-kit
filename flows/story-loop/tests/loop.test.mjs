@@ -1167,12 +1167,16 @@ test('between the contract and the human review the loop waits on the human only
 })
 
 test('one finding changes without restating the list, and a partial list never drops recorded ones', () => {
-  const { dir } = repo()
+  const { dir, commit } = repo()
+  const fix = commit('b.txt', 'fix')
   withRun(dir, { findings: [{ id: 'r1', severity: 'major', verdict: 'open' }, { id: 'r2', severity: 'minor', verdict: 'open' }] })
   assert.match(cli(dir, 'put', 'findings', '[{"id":"r1","severity":"major","verdict":"fixed","commit":"abc"}]').stderr, /leaves out recorded findings \(r2\)/)
   assert.equal(cli(dir, 'finding', 'r2', 'parked', 'a scope question for the human').status, 0)
-  assert.equal(cli(dir, 'finding', 'r1', 'fixed', '--commit', 'abc1234').status, 0)
-  assert.deepEqual(load(dir).findings.map(f => [f.id, f.verdict, f.note ?? f.commit]), [['r1', 'fixed', 'abc1234'], ['r2', 'parked', 'a scope question for the human']])
+  // A fix is a commit on this branch: not one that does not exist, nor one the base already has.
+  assert.match(cli(dir, 'finding', 'r1', 'fixed', '--commit', 'deadbeef').stderr, /no commit "deadbeef"/)
+  assert.match(cli(dir, 'finding', 'r1', 'fixed', '--commit', 'main').stderr, /already on the base branch/)
+  assert.equal(cli(dir, 'finding', 'r1', 'fixed', '--commit', fix).status, 0)
+  assert.deepEqual(load(dir).findings.map(f => [f.id, f.verdict, f.note ?? f.commit]), [['r1', 'fixed', fix], ['r2', 'parked', 'a scope question for the human']])
   assert.match(cli(dir, 'finding', 'r9', 'fixed').stderr, /no finding "r9"/)
   assert.equal(cli(dir, 'put', 'findings', '[]', '--replace').status, 0)
   // tasks carry the build round they were recorded in
@@ -1282,4 +1286,35 @@ test('the contract passes only on a sign-off that was put to the human and match
 test('waiting on the human at the contract records which sign-off version they were asked about', () => {
   const run = move(move({ ...newRun('sc-1'), signoff: { revision: 3 } }, 'start', 'contract'), 'wait', 'contract', 'human', 'sign-off, version 3')
   assert.equal(run.signoff.asked, 3)
+})
+
+test('after the sign-off, the contract does not shrink on the agent\'s word', () => {
+  const { dir } = repo()
+  withRun(dir, { checks: [{ id: '1-desktop', step: 1, case: 'desktop' }, { id: '1-mobile', step: 1, case: 'mobile' }] })
+  update(dir, r => { r.stages.contract.status = 'passed'; return r })
+  const one = '[{"id":"1-desktop","step":1,"case":"desktop"}]'
+  assert.match(cli(dir, 'checks', 'set', one).stderr, /dropping approved checks \(1-mobile\) needs the human's word/)
+  assert.equal(cli(dir, 'checks', 'set', one, 'human: mobile is out of scope').status, 0)
+  assert.match(cli(dir, 'put', 'lane', JSON.stringify({ ...LANE, lane: 'light' })).stderr, /from the standard lane to light/)
+  assert.equal(cli(dir, 'put', 'lane', JSON.stringify({ ...LANE, lane: 'light' }), 'human: it is copy only').status, 0)
+})
+
+test('a skip that hides work on record, or work the gate can still do, is refused', () => {
+  const { dir, commit } = repo()
+  commit('app.js', 'export const f = () => 1\n')
+  withRun(dir)
+  update(dir, r => { for (const id of ['contract', 'build', 'quality']) r.stages[id].status = 'passed'; return r })
+  assert.match(cli(dir, 'skip', 'test_review', 'noisy').stderr, /changes source files the mutants run on \(app\.js\)/)
+  assert.equal(cli(dir, 'skip', 'test_review', 'human: they will review the tests themselves').status, 0)
+  const copilot = repo()
+  withRun(copilot.dir, { copilot: { review: { id: 9 } } })
+  update(copilot.dir, r => { for (const id of ['contract', 'build', 'quality', 'test_review', 'verify', 'second_review', 'push']) r.stages[id].status = 'passed'; return r })
+  assert.match(cli(copilot.dir, 'skip', 'copilot_review', 'x').stderr, /Copilot review is on record/)
+})
+
+test('a duplicate gives its canonical finding the graver severity, so a blocker cannot be parked through it', () => {
+  const { dir } = repo()
+  withRun(dir, { findings: [{ id: 'r1', severity: 'blocker', verdict: 'open' }, { id: 'r2', severity: 'nit', verdict: 'parked', note: 'later' }] })
+  assert.equal(cli(dir, 'finding', 'r1', 'duplicate', '--of', 'r2').status, 0)
+  assert.equal(load(dir).findings.find(f => f.id === 'r2').severity, 'blocker')
 })

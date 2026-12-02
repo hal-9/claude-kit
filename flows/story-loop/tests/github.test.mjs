@@ -45,7 +45,7 @@ const runs = (list, times = 9) => ({ match: 'commits/.*/(check-runs|statuses)', 
 const jsonl = rows => rows.map(r => JSON.stringify(r)).join('\n') + '\n'
 function published(patch = {}) {
   const { dir: root } = repo()
-  withRun(root, { pushed: { state: 'confirmed', sha: SHA }, ...patch })
+  withRun(root, { pushed: { state: 'confirmed', stage: 'push', sha: SHA }, ...patch })
   return root
 }
 const requested = (minutesAgo = 0) => ({ copilot: { state: 'requested', head: SHA, requested_at: new Date(Date.now() - minutesAgo * 60_000).toISOString() } })
@@ -424,7 +424,7 @@ test('H11: checks of a head that moved, or of another base or branch, are never 
 test('H14: a report that could not be posted stays "attempted" and does not pass the report gate', () => {
   const { dir: root, git } = repo()
   const head = git('rev-parse', 'HEAD')
-  withRun(root, { pushed: { state: 'confirmed', sha: head }, ci: { sha: head, state: 'pass', required: [] } })
+  withRun(root, { pushed: { state: 'confirmed', stage: 'push', sha: head }, ci: { sha: head, state: 'pass', required: [] } })
   update(root, r => { for (const s of Object.values(r.stages)) s.status = 'passed'; r.stages.copilot_review.status = 'skipped'; r.stages.report.status = 'running'; return greenEvidence(r, root) })
   const body = join(root, 'body.md'); writeFileSync(body, 'x')
   rules([view({ headRefOid: head }), { match: '^api user', stdout: 'bot\n', times: 9 }, { match: 'issues/7/comments', stdout: '', times: 9 },
@@ -648,4 +648,12 @@ test('an any-source requirement needs every producer of that name green; neutral
   // a check run reported for another commit is refused
   rules([view(), policy, noRules, { match: 'commits/.*/(check-runs|statuses)', stdout: jsonl([{ type: 'check', name: 'rspec', app_id: 1, status: 'completed', conclusion: 'success', id: 1, head_sha: 'b'.repeat(40) }]), times: 9 }])
   assert.throws(() => gh.ci(root), /not the head/)
+})
+
+test('the report is never posted from the contract\'s draft push', () => {
+  const root = published({ pushed: { state: 'confirmed', stage: 'contract', sha: SHA } })
+  const body = join(root, 'body.md'); writeFileSync(body, 'x')
+  rules([])
+  assert.throws(() => gh.report(root, body), /contract's draft push/)
+  assert.equal(calls().length, 0)
 })

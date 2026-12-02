@@ -90,7 +90,7 @@ test('several reviewers naming one defect stay fully accounted for after dedupli
     ok(cli(dir, 'finding', repeat, 'duplicate', '--of', canonical))
     ok(cli(dir, 'finding', nit, 'rejected', 'style, out of scope'))
     assert.match(passProblem(dir, load(dir), 'second_review'), new RegExp(`${canonical} is open`), 'the duplicate defers to its canonical finding')
-    ok(cli(dir, 'finding', canonical, 'fixed', 'owner check added', '--commit', 'abc1234'))
+    ok(cli(dir, 'finding', canonical, 'fixed', 'owner check added', '--commit', 'HEAD'))
     const sources = load(dir).findings.flatMap(f => f.sources).sort()
     return { before: before.replace(/r\d+/g, 'r?'), sources, after: passProblem(dir, load(dir), 'second_review') }
   })

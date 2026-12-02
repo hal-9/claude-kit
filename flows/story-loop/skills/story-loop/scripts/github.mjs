@@ -450,6 +450,8 @@ export function report(root, bodyFile, attach = []) {
   const run = load(root)
   const ctx = begin(root, run, 'report', 'report')
   const head = run.pushed?.state === 'confirmed' ? run.pushed.sha : fail('nothing published')
+  // The report speaks for reviewed code: the push stage's publication, not the contract's draft push.
+  run.pushed.stage === 'push' || fail('the published commit is the contract\'s draft push, not reviewed code; the report is posted after the push stage')
   const repo = repoOf(run)
   // The report speaks for one commit; if the PR moved on, it would describe code nobody checked.
   const live = prHead(root, run)

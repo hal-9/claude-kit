@@ -510,7 +510,11 @@ sign-off, not a surprise in verify.
 
 The check list is the denominator of verify: the verifier reports every id
 exactly once. It can change until verify passes (`LOOP checks set` again, when
-the human agrees); after that only by going back to build. A change while
+the human agrees); after that only by going back to build. Once the contract is
+signed, dropping a check needs their words as the last argument
+(`LOOP checks set '<list>' "human: <their words>"`); so do dropping or changing a
+required suite (`LOOP verification set`) and moving the story to another lane
+(`LOOP put lane '<lane>' "human: …"`). A change while
 verify is running needs `LOOP start verify` again: results written for the old
 list do not count for the new one, even where the ids are the same.
 
@@ -775,7 +779,9 @@ data integrity, and regression tests for a real bug (a review finding
 included).
 
 The stage passes only with at least one valid mutant and no inconclusive
-runs; with nothing to mutate (only templates, say), skip it with the reason.
+runs; with nothing to mutate (only templates, say), skip it with the reason. The
+script refuses that skip while the diff changes a file the mutants run on, unless
+the reason is the human's (`human: …`).
 Changed tests → commit, run the mutants again (the evidence must cover the
 committed tree). A missing test that needs production code to change →
 `LOOP back test_review build "<what>"`.
@@ -1182,7 +1188,9 @@ build round fixes exactly those, and quality, test review, verify and this revie
 
 The script refuses a pass while
 a finding is `open` or `fix_requested`, lacks a severity, is `fixed` without a
-commit, or is rejected or parked without a note →
+commit, or is rejected or parked without a note (`LOOP finding <id> fixed --commit`
+takes only a commit in this branch's history and not on the base; a duplicate hands
+its canonical finding the graver severity) →
 `LOOP pass second_review "<n fixed · n rejected · n parked>"`.
 
 ## 7 · push
