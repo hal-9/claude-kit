@@ -582,7 +582,10 @@ as complexity come from them. It records, for this exact code tree:
   `skipped-test` (skipped, pending or focused), `workaround-comment` (a comment
   that explains a shortcut instead of removing it: "for now", "hack", TODO),
   and `size` (the diff's code, test files not counted, is over the lane's
-  budget).
+  budget); and from what the diff takes out of the tests: `deleted-test`,
+  `fewer-tests` and `fewer-assertions` (a test file that lost more tests or
+  assertions than it gained). A folded redundant test is accepted naming the test
+  that still protects the behaviour; a weakened test is restored.
 
 Each signal has an id (`file:line:kind`, or `size`). Remove it (a worker fixes
 the root cause; then `LOOP back quality build "<what>"` if code changes, commit,

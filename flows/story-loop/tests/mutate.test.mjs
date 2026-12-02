@@ -27,11 +27,21 @@ const mutate = (dir, ...args) => spawnSync('node', [SCRIPT, '--adapter', 'exit',
 const result = stdout => JSON.parse(stdout.match(/RESULT (.*)/)[1])
 
 test('mutantsFor breaks one thing per variant and leaves comments alone', () => {
-  assert.deepEqual(mutantsFor('  return a >= 10 && b', '.js'), ['  return a > 10 && b', '  return a >= 10 || b', '  return a >= 11 && b'])
+  assert.deepEqual(mutantsFor('  return a >= 10 && b', '.js'), ['  return a > 10 && b', '  return a >= 10 || b', '  return a >= 11 && b', '  return undefined'])
   assert.deepEqual(mutantsFor('if (a === b) x()', '.js'), ['if (a !== b) x()'])
   assert.ok(mutantsFor('  return nil unless user.present?', '.rb').includes('  return nil if user.present?'))
   assert.deepEqual(mutantsFor('  # if x == 1', '.rb'), [])
   assert.deepEqual(mutantsFor('x == 1', '.haml'), [])
+})
+
+test('a call no test checks is deleted, a returned value replaced, a condition negated, arithmetic swapped', () => {
+  assert.deepEqual(mutantsFor('    authorize! :manage, order', '.rb'), ['    nil'])
+  assert.deepEqual(mutantsFor('    order.update!(params)', '.rb'), ['    nil'])
+  assert.deepEqual(mutantsFor('    return user', '.rb'), ['    return nil'])
+  assert.deepEqual(mutantsFor('    total = price * qty', '.rb'), ['    total = price / qty'])
+  assert.deepEqual(mutantsFor('  await sendMail(user);', '.js'), ['  '])
+  assert.deepEqual(mutantsFor('  if (user.admin) {', '.js'), ['  if (!(user.admin)) {'])
+  for (const line of ['    items.each do |x|', '    end', '    x = y', '    @user = User.find(id)']) assert.deepEqual(mutantsFor(line, '.rb'), [], line)
 })
 
 test('changedLines reads new-file line numbers from a -U0 diff', () => {

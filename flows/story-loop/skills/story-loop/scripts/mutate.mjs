@@ -58,7 +58,24 @@ const RUBY = [
   [/\bif\b/, 'unless'], [/\bunless\b/, 'if'], [/\.present\?/, '.blank?'], [/\.blank\?/, '.present?'],
   [/\.any\?/, '.none?'], [/\.none\?/, '.any?'], [/\.empty\?/, '.any?'],
 ]
-const OPERATORS = { '.rb': [...COMMON, ...RUBY], '.js': COMMON, '.jsx': COMMON, '.ts': COMMON, '.tsx': COMMON, '.mjs': COMMON, '.cjs': COMMON }
+// Arithmetic: a price times a quantity had no mutant before.
+const ARITHMETIC = [[/ \+ (?!=)/, ' - '], [/ - (?!=)/, ' + '], [/ \* (?!=)/, ' / '], [/ \/ (?!=)/, ' * ']]
+// Whole-line operators, the ones that matter most where a comparison is absent: a call whose effect
+// no test checks (an authorization, a save, a send) is deleted, a returned value is replaced, an
+// if condition is negated. Each returns the mutated line or null.
+const balanced = text => { let depth = 0; for (const c of text) { depth += c === '(' ? 1 : c === ')' ? -1 : 0; if (depth < 0) return false } return depth === 0 }
+const JS_LINE = [
+  line => /^\s*(?:await\s+)?(?:this\.)?[\w$]+(?:\??\.[\w$]+)*\(.*\);?\s*$/.test(line) && !/^\s*(?:return|if|for|while|switch|catch|function|super)\b/.test(line) ? line.replace(/\S.*$/, '') : null,
+  line => { const m = line.match(/^(\s*return\s+)(?!undefined\b|null\b)(.+?)(;?\s*)$/); return m && m[2] !== ';' ? `${m[1]}undefined${m[3]}` : null },
+  line => { const m = line.match(/^(\s*(?:\}\s*else\s+)?if\s*)\((.+)\)(\s*\{?\s*)$/); return m && balanced(m[2]) ? `${m[1]}(!(${m[2]}))${m[3]}` : null },
+]
+const RUBY_KEYWORD = /^\s*(?:end|else|elsif|when|in|begin|rescue|ensure|return|def|class|module|if|unless|while|until|case|do|yield|super|private|protected|public|require\w*|include|extend|attr_\w+|then|raise|next|break)\b/
+const RUBY_LINE = [
+  line => /^\s*[a-z_@][\w.:@]*[!?]?(?:\(.*\)|\s+[^=\s].*)?\s*$/.test(line) && !RUBY_KEYWORD.test(line) && !/(?:^|[^=!<>])=(?![=~>])|\bdo\b(?:\s*\|.*\|)?\s*$|\{\s*(?:\|.*\|)?\s*$/.test(line) && /[!?(]|\s\S/.test(line.trim()) ? line.replace(/\S.*$/, 'nil') : null,
+  line => { const m = line.match(/^(\s*return\s+)(?!nil\b)(\S.*?)\s*$/); return m ? `${m[1]}nil` : null },
+]
+const OPERATORS = { '.rb': [...COMMON, ...RUBY, ...ARITHMETIC], '.js': [...COMMON, ...ARITHMETIC], '.jsx': [...COMMON, ...ARITHMETIC], '.ts': [...COMMON, ...ARITHMETIC], '.tsx': [...COMMON, ...ARITHMETIC], '.mjs': [...COMMON, ...ARITHMETIC], '.cjs': [...COMMON, ...ARITHMETIC] }
+const LINE_OPERATORS = { '.rb': RUBY_LINE, '.js': JS_LINE, '.jsx': JS_LINE, '.ts': JS_LINE, '.tsx': JS_LINE, '.mjs': JS_LINE, '.cjs': JS_LINE }
 // How a mutant is checked to still be valid code. Types without one are run, and say so.
 const SYNTAX = { '.js': ['node', '--check'], '.mjs': ['node', '--check'], '.cjs': ['node', '--check'], '.rb': ['ruby', '-c'] }
 const TS_CHECKED = ['.ts', '.tsx', '.jsx']
@@ -112,6 +129,10 @@ export function mutantsFor(line, ext) {
   for (const [pattern, replacement] of OPERATORS[ext] ?? []) {
     const mutated = line.replace(pattern, replacement)
     if (mutated !== line && !out.includes(mutated)) out.push(mutated)
+  }
+  for (const op of LINE_OPERATORS[ext] ?? []) {
+    const mutated = op(line)
+    if (mutated !== null && mutated !== line && !out.includes(mutated)) out.push(mutated)
   }
   return out
 }

@@ -14,6 +14,10 @@
 //   skipped-test        a test skipped, pending or focused
 //   workaround-comment  a comment that explains a shortcut instead of removing it
 //   size                the diff's code (test files not counted) is larger than the lane the human signed off
+// and from what the diff takes out of the tests (a weakened test passes as easily as a fixed one):
+//   deleted-test        a test file deleted
+//   fewer-tests         a test file declares fewer tests than before
+//   fewer-assertions    a test file asserts fewer times than before
 // The result is this attempt's evidence for the code tree it ran on.
 // ponytail: textual signals, one regex per kind. Structural measures (complexity,
 // duplication) are the repo's linter's job: pass it with --lint.
@@ -34,6 +38,21 @@ const SIGNALS = [
   ['skipped-test', /\b(?:xit|xdescribe|xcontext|fit|fdescribe|fcontext)\b|\b(?:it|describe|context|test)\.(?:skip|only|todo)\b|^\s*(?:skip|pending)\b/, file => isTestFile(file)],
   ['workaround-comment', new RegExp(`${COMMENT}.*\\b(?:workaround|hack|for now|temporar(?:y|ily)|quick fix|TODO|FIXME|XXX)\\b`, 'i'), () => true],
 ]
+
+// Net loss of tests and assertions in one test file's -U0 diff: a changed assertion is one out and
+// one in, so only what the file loses counts. { "<file>:<kind>": { kind, file, text } }.
+const TEST_DECL = /^\s*(?:it|test|specify|scenario|example)\s*[(\s'"`]|^\s*def\s+test_|^\s*(?:it|test)\.each\b/
+const ASSERTION = /\b(?:expect|assert\w*|refute\w*|should(?:_not)?)\s*[(.\s{]|\.to(?:_not)?\s*[(\s]|\.(?:toBe|toEqual|toMatch|toHaveBeenCalled\w*|toThrow)\b/
+export function weakenedFor(file, diff) {
+  const lines = diff.split('\n').filter(l => /^[+-](?![+-]{2} )/.test(l))
+  const net = re => lines.filter(l => l[0] === '-' && re.test(l.slice(1))).length - lines.filter(l => l[0] === '+' && re.test(l.slice(1))).length
+  const first = re => lines.find(l => l[0] === '-' && re.test(l.slice(1)))?.slice(1).trim().slice(0, 160)
+  const flags = {}
+  const tests = net(TEST_DECL), asserts = net(ASSERTION)
+  if (tests > 0) flags[`${file}:fewer-tests`] = { kind: 'fewer-tests', file, text: `${tests} test${tests === 1 ? '' : 's'} fewer, e.g. ${first(TEST_DECL)}` }
+  if (asserts > 0) flags[`${file}:fewer-assertions`] = { kind: 'fewer-assertions', file, text: `${asserts} assertion${asserts === 1 ? '' : 's'} fewer, e.g. ${first(ASSERTION)}` }
+  return flags
+}
 
 // The signals in one file's added lines: { "<file>:<line>:<kind>": { kind, file, line, text } }.
 export function signalsFor(file, lines) {
@@ -84,6 +103,15 @@ function main(argv) {
       if (source.includes('\0')) continue // a binary file has no lines to read
       const lines = source.split('\n').map((text, i) => [i + 1, text]).filter(([n]) => wanted.has(n))
       flags = { ...flags, ...signalsFor(file, lines) }
+    }
+    // What the diff takes out of the tests. Folding a redundant test into another is fine and
+    // is accepted with the test that still protects the behaviour; a quietly dropped one is not.
+    for (const row of git('diff', '--name-status', '-M', range).split('\n').filter(Boolean)) {
+      const [status, ...names] = row.split('\t')
+      const file = names.at(-1)
+      if (!isTestFile(names[0]) && !isTestFile(file)) continue
+      if (status.startsWith('D')) flags[`${file}:deleted-test`] = { kind: 'deleted-test', file, text: 'test file deleted' }
+      else if (/^[MR]/.test(status)) flags = { ...flags, ...weakenedFor(file, git('diff', '-U0', '-M', range, '--', ...new Set(names))) }
     }
     // Tests are sized by the behaviour they protect, not by a line budget: the lane budgets the code only.
     const size = { files: 0, added: 0, removed: 0, tests: 0 }
