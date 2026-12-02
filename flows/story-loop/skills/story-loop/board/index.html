@@ -1011,6 +1011,11 @@ details.history .h-ev { display: block; font-size: 13px; color: var(--ink-3); }
   .needs li .aside, .needs li .answer, .needs li .answer-sent { grid-column: 1; }
 }
 
+/* The server went away: say so, and nothing can be answered until it is back. */
+.offline-bar { position: sticky; top: 0; z-index: 30; padding: 10px 16px; text-align: center; font-size: 14px; background: var(--warn-soft); color: var(--ink); border-bottom: 1px solid var(--line-2); }
+body.offline .attention, body.offline #so-bar { opacity: .55; }
+/* A tab left open in the background spends nothing on motion. */
+body.tab-hidden *, body.tab-hidden *::before, body.tab-hidden *::after { animation-play-state: paused !important; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
 }
@@ -1232,9 +1237,10 @@ body[data-mood="warn"]::after { opacity: 1; }
 <div class="page">
   <div class="top">
     <div class="brand"><b>story-loop</b><span class="tag" id="demo" hidden>Demo replay</span></div>
-    <div class="top-right"><button type="button" class="top-btn" id="open-usage" hidden>Usage</button><button type="button" class="top-btn" id="open-log" hidden>Log</button><span class="session" id="session" hidden></span><span class="conn" id="conn" data-state="off">Connecting</span></div>
+    <div class="top-right"><button type="button" class="top-btn" id="open-usage" hidden>Usage</button><button type="button" class="top-btn" id="open-log" hidden>Log</button><button type="button" class="top-btn" id="notify" hidden title="A desktop notification when the run needs you while this tab is in the background">Notify me</button><span class="session" id="session" hidden></span><span class="conn" id="conn" data-state="off">Connecting</span></div>
   </div>
 
+  <div class="offline-bar" id="offline" role="alert" hidden>The board lost its server; reconnecting. Answers wait until it is back.</div>
   <header class="story-head" id="head" hidden>
     <dl class="meta" id="meta"></dl>
     <div>
@@ -2175,7 +2181,9 @@ function renderHead() {
   $('meta').replaceChildren(...meta.map(([k, v]) => el('div', null, k ? el('dt', { text: k }) : null, el('dd', null, v))))
   showElapsed(run)
   const cur = currentStage(run)
-  document.title = `${needsYou().length ? 'Needs you · ' : ''}${run.story ?? 'story-loop'} · ${cur ? label(cur) : 'done'}`
+  const blocking = needsYou().filter(i => !i.soft)
+  document.title = `${blocking.length ? 'Needs you · ' : ''}${run.story ?? 'story-loop'} · ${cur ? label(cur) : 'done'}`
+  badge(blocking)
 }
 
 // The clock counts the loop working: it stands still while a stage waits or is blocked,
@@ -2210,7 +2218,7 @@ function needsYou() {
   if (!run) return out
   for (const s of S.graph.stages) {
     const st = run.stages?.[s.id]
-    if (st?.status === 'waiting' && st.waiting_on === 'human') out.push({ kind: `${s.label} needs you`, what: cap(st.reason || s.hint), stage: s.id, question: st.reason ?? null, run: run.run_key, attempt: st.attempt ?? 1, question_id: st.question_id })
+    if (st?.status === 'waiting' && st.waiting_on === 'human' && !run.ended) out.push({ kind: `${s.label} needs you`, what: cap(st.reason || s.hint), stage: s.id, question: st.reason ?? null, run: run.run_key, attempt: st.attempt ?? 1, question_id: st.question_id })
     if (st?.status === 'blocked') {
       const gate = STOP_GATE.test(st.reason ?? '')
       out.push({ kind: `${s.label} is blocked`, what: cap(blockSummary(st.reason)) || 'No reason given.',
@@ -2225,10 +2233,12 @@ function needsYou() {
   if (['timeout', 'failed'].includes(run.copilot?.state)) out.push({ kind: 'Copilot needs you',
     what: run.copilot.state === 'timeout' ? 'Copilot did not review in time. Request it again on the PR or tell the agent to go on without it.' : 'Requesting the Copilot review failed.',
     aside: run.copilot.error })
-  for (const f of run.findings ?? []) if (f.verdict === 'parked') out.push({ kind: 'Parked finding', what: f.text, aside: [f.file && baseName(f.file), f.note].filter(Boolean).join(' · ') })
+  // A parked finding is the reviewer's call at review, not something holding the run: listed, but no "Needs you".
+  for (const f of run.findings ?? []) if (f.verdict === 'parked') out.push({ kind: 'Parked finding', soft: true, what: f.text, aside: [f.file && baseName(f.file), f.note].filter(Boolean).join(' · ') })
   return out
 }
 let attentionKey = ''
+const DRAFTS = {}
 // The answer already sent for this exact question, if any (it stays in the inbox until handled).
 const answerFor = item => (S.inbox ?? []).find(n => n.kind === 'answer' && n.stage === item.stage && (n.question ?? null) === item.question && n.status !== 'done')
 // Yes sends the go-ahead; No asks what to do instead. Either reaches the agent through its
@@ -2238,7 +2248,9 @@ function answerControls(item) {
   if (sent) return el('p', { class: 'answer-sent', role: 'status' }, el('b', { text: sent.verdict === 'yes' ? 'Sent: yes. ' : 'Sent: no. ' }),
     sent.status === 'queued' ? 'Waiting for the agent to pick it up.' : 'The agent has it.')
   const status = el('span', { class: 'answer-status', role: 'status' })
-  const why = el('textarea', { rows: '2', placeholder: 'What should the agent do instead?', 'aria-label': `What to do instead: ${item.kind}` })
+  const draftKey = item.question_id ?? `${item.stage}:${item.question}`
+  const why = el('textarea', { rows: '2', placeholder: 'What should the agent do instead?', 'aria-label': `What to do instead: ${item.kind}`, oninput: e => { DRAFTS[draftKey] = e.target.value } })
+  why.value = DRAFTS[draftKey] ?? ''
   const send = async (verdict, button) => {
     if (verdict === 'no' && !why.value.trim()) { status.textContent = 'Say what to do instead.'; why.focus(); return }
     button.disabled = true; status.textContent = 'Sending…'
@@ -2256,6 +2268,8 @@ function answerControls(item) {
   const row = el('div', { class: 'answer-row' },
     el('button', { type: 'button', class: 'primary', onclick: e => send('yes', e.currentTarget) }, 'Yes, go ahead'),
     el('button', { type: 'button', onclick: () => { row.hidden = true; denyBox.hidden = false; why.focus() } }, 'No…'))
+  // A "No…" being written stays open and keeps its text when the list is drawn again.
+  if (why.value) { row.hidden = true; denyBox.hidden = false }
   return el('div', { class: 'answer' }, row, denyBox, status)
 }
 // The sign-off is answered on its own page, where the plan is; here is only the way in.
@@ -3312,9 +3326,11 @@ function soDecision(d, i, changedChip) {
   return card
 }
 // Approve is a plain yes; Request changes sends every "Change" note and the general one as one no.
+const soBarKey = () => { const item = signoffItem(), sent = item && answerFor(item); return JSON.stringify([SO.rev, item?.question_id ?? null, sent?.verdict ?? null, sent?.status ?? null, S.run?.stages?.contract?.status]) }
 function renderSignoffBar() {
   const bar = $('so-bar'), s = SO.data?.signoff, item = signoffItem()
   if (!s) return
+  SO.barKey = soBarKey()
   const row = (...kids) => el('div', { class: 'row' }, kids)
   const count = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`
   const pr = S.run?.pr && S.run?.repo ? el('a', { class: 'ext', href: `https://github.com/${S.run.repo}/pull/${S.run.pr}`, target: '_blank', rel: 'noopener noreferrer', text: 'the full description on the PR' }) : null
@@ -3347,7 +3363,14 @@ function renderSignoffBar() {
     if (!text) { status.textContent = 'Say what should change.'; say.focus(); return }
     send('no', text, e.currentTarget)
   } }, say.hidden ? 'Request changes' : 'Send changes to the agent')
-  const approve = el('button', { type: 'button', class: 'primary', disabled: !!blocked, title: blocked, onclick: e => send('yes', undefined, e.currentTarget) }, 'Approve')
+  // Approving grants pushes to the story branch: one more click says so before it is sent.
+  let armed = null
+  const approve = el('button', { type: 'button', class: 'primary', disabled: !!blocked, title: blocked, onclick: e => {
+    const b = e.currentTarget
+    if (!armed) { b.textContent = `Confirm: approve and allow pushes to ${s.branch}`; armed = setTimeout(() => { armed = null; b.textContent = 'Approve' }, 8000); return }
+    clearTimeout(armed); armed = null
+    send('yes', undefined, b)
+  } }, 'Approve')
   bar.replaceChildren(say, row(
     el('p', { class: 'say' }, ds.length ? el('b', { text: `${oks} of ${count(ds.length, 'decision')} confirmed. ` }) : null,
       'Approving also lets this run commit and push to ', el('code', { text: s.branch }), S.run?.repo ? ` in ${S.run.repo}` : '', ', and nowhere else.', pr ? [' The rest is in ', pr, '.'] : null),
@@ -3359,7 +3382,7 @@ function syncSignoff() {
   if (!S.run?.signoff) { if ($('so').open) $('so').close(); return }
   const key = `${S.run.run_key}:${rev}`
   if (item && !answerFor(item) && !SO.opened.has(key) && !document.querySelector('dialog[open]')) { SO.opened.add(key); return openSignoff() }
-  if ($('so').open) SO.rev === rev ? renderSignoffBar() : openSignoff()
+  if ($('so').open) SO.rev === rev ? (soBarKey() !== SO.barKey && renderSignoffBar()) : openSignoff()
 }
 
 // ---------- the learning loop: what earlier runs taught, and what this one adds ----------
@@ -3553,14 +3576,52 @@ function onSnapshot(m) {
   S.finished = false; S.allPass = undefined
   renderRun(); renderWorkers(); renderFeed(); renderReplay()
   requestAnimationFrame(() => drawEdges(false))
+  if (!S.booted) openFromHash()
   S.booted = true
 }
+// ---------- presence: offline, the tab's icon, a notification, deep links ----------
+function online(on) {
+  document.body.classList.toggle('offline', !on)
+  $('offline').hidden = on
+  for (const id of ['attention', 'so-bar']) $(id).inert = !on
+}
+let blockingBefore = 0
+function badge(items) {
+  const n = items.length
+  let icon = document.querySelector('link[rel="icon"]')
+  if (!icon) { icon = document.createElement('link'); icon.rel = 'icon'; document.head.append(icon) }
+  const dot = n ? '<circle cx="24" cy="8" r="7" fill="%23f5a524"/>' : ''
+  icon.href = `data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="3" y="6" width="22" height="22" rx="6" fill="%238b8bf5"/>${dot}</svg>`
+  if (n > blockingBefore && document.hidden && window.Notification?.permission === 'granted' && S.booted)
+    new Notification(`story-loop ${S.run?.story ?? ''} needs you`, { body: items[0].what, tag: 'story-loop' })
+  blockingBefore = n
+}
+if (window.Notification && Notification.permission === 'default') {
+  $('notify').hidden = false
+  $('notify').addEventListener('click', async () => { await Notification.requestPermission(); $('notify').hidden = Notification.permission !== 'default' })
+}
+document.addEventListener('visibilitychange', () => document.body.classList.toggle('tab-hidden', document.hidden))
+// #signoff, #walkthrough, #findings, #checks, #lessons, #usage, #log open that page; the address follows what is open.
+const ROUTES = { signoff: ['so', () => openSignoff()], walkthrough: ['wt', () => openWalkthrough()], findings: ['dlg-findings', () => openFindings()], checks: ['dlg-checks', () => openChecks()],
+  lessons: ['dlg-learned', () => { renderLearned(); $('dlg-learned').showModal() }], usage: ['dlg-usage', () => openUsage()], log: ['dlg-log', () => openLog()] }
+function openFromHash() {
+  const route = ROUTES[location.hash.slice(1)]
+  if (route && !document.querySelector('dialog[open]')) route[1]()
+}
+for (const [name, [id]] of Object.entries(ROUTES)) {
+  new MutationObserver(() => {
+    if ($(id).open) history.replaceState(null, '', `#${name}`)
+    else if (location.hash === `#${name}`) history.replaceState(null, '', location.pathname)
+  }).observe($(id), { attributes: true, attributeFilter: ['open'] })
+}
+window.addEventListener('hashchange', openFromHash)
 function connect() {
   const es = new EventSource('/events')
   let gone = false
-  es.onopen = () => { $('conn').dataset.state = 'on'; $('conn').textContent = 'Live' }
-  es.onerror = () => { $('conn').dataset.state = 'off'; $('conn').textContent = 'Reconnecting' }
+  es.onopen = () => { $('conn').dataset.state = 'on'; $('conn').textContent = 'Live'; online(true) }
+  es.onerror = () => { $('conn').dataset.state = 'off'; $('conn').textContent = 'Reconnecting'; online(false) }
   es.onmessage = e => {
+    $('conn').title = `Last update ${new Date().toLocaleTimeString()}`
     let m
     try { m = JSON.parse(e.data) } catch { return }
     if (gone) return
