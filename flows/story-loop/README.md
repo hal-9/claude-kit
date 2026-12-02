@@ -215,6 +215,16 @@ plugin-defined agents with a fixed model; and `claude -p --tools` for the
 board's explainer. On an older version some of these do nothing, silently:
 the run still works, with weaker guards.
 
+**In T3 Code or Orca.** Both are front ends that run the agent CLI you
+already have; story-loop follows the agent, not the app. With Claude Code or
+Codex underneath it works as in a terminal: Orca runs the real CLI, and T3
+Code starts Claude with your user, project and local settings, so the plugin,
+its agents and its hooks load. One catch in T3 Code: a custom Claude home (or
+a different `CLAUDE_CONFIG_DIR`) drops your user settings, and story-loop with
+them. Leave that setting empty, or enable story-loop in that home's
+`settings.json` too. In Orca each agent has its own worktree, so two agents on
+the same story start two separate runs.
+
 ### 2. Let it check your machine
 
 In the repo you work in:
