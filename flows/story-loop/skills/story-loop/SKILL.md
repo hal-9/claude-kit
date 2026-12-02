@@ -607,10 +607,19 @@ anything, `QUALITY --explore --lint '<command>'`. The base is the run's: a
 
 ## Side by side: test review, verify, second review
 
-Once quality passes, `LOOP status` marks three stages with `>`: start all
-three at once, each as its own work — the mutants in the background, the
-browser verifier and the second reviewer (with its angles) as agents — and
-pass each when its evidence is in. They read the same committed code; a
+Once quality passes, `LOOP status` marks three stages with `>`.
+
+**In the first round, the review goes first.** The second review is what sends
+most runs back to build (5 of 7 rounds in the ledger so far), and a round back
+throws away the mutants' and the browser's work. So on attempt 1 start only the
+second review (with its angles); start test review and verify once its triage
+sends nothing back. From the second round on, the review is a delta: start all
+three at once. A story in the `light` lane may start all three at once from the
+start: its rounds are cheap.
+
+Each is its own work — the mutants in the background, the browser verifier and
+the second reviewer (with its angles) as agents — and passes when its evidence
+is in. They read the same committed code; a
 commit that only adds or changes tests (test review killing a survivor) leaves
 the browser's passes and the recorded review standing. Uncommitted test files
 do not block verify or the review either. Push waits for all three. Any of
