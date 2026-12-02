@@ -592,16 +592,18 @@ function ledgerWith(runs) {
   const { dir: root } = repo()
   const file = ledgerFile(root)
   mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, runs.map(([run, story, pattern]) => JSON.stringify({ run, story, repo: 'acme/app', pr: 7,
-    lessons: [{ id: 'l1', pattern, check: 'lint', proposal: `rule from ${story}` }] })).join('\n') + '\n')
+  writeFileSync(file, runs.map(([run, story, pattern, check = 'lint']) => JSON.stringify({ run, story, repo: 'acme/app', pr: 7,
+    lessons: [{ id: 'l1', pattern, check, proposal: `rule from ${story}` }] })).join('\n') + '\n')
   return root
 }
 const TITLE = 'story-loop check: hardcoded-path'
 
-test('a pattern seen in one run is not filed; at two runs the draft names every run and its proposal', () => {
-  const once = ledgerWith([['a', 'sc-1', 'hardcoded-path'], ['b', 'sc-2', 'other']])
+test('a judgement-call pattern seen in one run is not filed, a machine check is; at two runs the draft names every run and its proposal', () => {
+  const once = ledgerWith([['a', 'sc-1', 'hardcoded-path', 'review'], ['b', 'sc-2', 'other']])
   rules([])
-  assert.throws(() => gh.promote(once, 'hardcoded-path'), /seen in 1 run; an issue is filed once it recurs/)
+  assert.throws(() => gh.promote(once, 'hardcoded-path'), /seen in 1 run; an issue is filed at the first run for a lint\/type\/test\/api check/)
+  rules([{ match: 'issue list -R acme/app --state all', stdout: '[]' }])
+  assert.match(gh.promote(ledgerWith([['a', 'sc-1', 'hardcoded-path', 'lint']]), 'hardcoded-path', { dryRun: true }).body, /a machine can catch it/)
   const twice = ledgerWith([['a', 'sc-1', 'hardcoded-path'], ['a', 'sc-1', 'hardcoded-path'], ['b', 'sc-2', 'hardcoded-path']])
   rules([{ match: 'issue list -R acme/app --state all', stdout: '[]' }])
   const draft = gh.promote(twice, 'hardcoded-path', { dryRun: true })

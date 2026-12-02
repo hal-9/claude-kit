@@ -1520,7 +1520,8 @@ correction has no lesson — writes the run's line to the ledger. Then run
 in two or more runs, and the tiers that keep being returned.
 
 A pattern in two or more runs is a check worth building now, as a GitHub issue
-of its own that a later run can take (`/story-loop gh-<n>`). For each one, run
+of its own that a later run can take (`/story-loop gh-<n>`); so is a `lint`, `type`,
+`test` or `api` lesson at its first run, since a machine check is cheap to build. For each one, run
 `GH promote <pattern> --dry-run`: `exists: <url>` means it is already filed
 (open, or closed without being done), so give the link; `handled` means its
 issue was closed as completed, and the pattern is now marked handled; otherwise

@@ -503,7 +503,12 @@ export function report(root, bodyFile, attach = []) {
 // ponytail: GitHub's search can lag a few seconds behind a create; a retry inside that window could file twice.
 export function promote(root, pattern, { dryRun = false } = {}) {
   const hits = readLedger(root).filter(e => (e.lessons ?? []).some(l => l.pattern === pattern))
-  hits.length >= 2 || fail(`${pattern} was seen in ${hits.length} run${hits.length === 1 ? '' : 's'}; an issue is filed once it recurs (two or more)`)
+  // A check a machine runs is cheap to build and stops the second occurrence: it is filed at the first.
+  // A judgement call (review, prose) waits until it recurs, so the issue list holds what keeps happening.
+  const MACHINE = ['lint', 'type', 'test', 'api']
+  const machine = hits.length > 0 && hits.every(e => e.lessons.filter(l => l.pattern === pattern).every(l => MACHINE.includes(l.check)))
+  hits.length >= 2 || (machine && hits.length === 1) ||
+    fail(`${pattern} was seen in ${hits.length} run${hits.length === 1 ? '' : 's'}; an issue is filed at the first run for a ${MACHINE.join('/')} check, otherwise once it recurs (two or more)`)
   const repo = hits.at(-1).repo ?? fail('the ledger names no repository for these runs')
   const title = `story-loop check: ${pattern}`
   const found = JSON.parse(gh(['issue', 'list', '-R', repo, '--state', 'all', '--search', `"${title}" in:title`, '--json', 'title,url,state,stateReason,closedAt', '--limit', '50'], root))
@@ -516,7 +521,8 @@ export function promote(root, pattern, { dryRun = false } = {}) {
   if (found) return { state: 'exists', title, url: found.url }
   const seen = hits.flatMap(e => e.lessons.filter(l => l.pattern === pattern).map(l => ({ ...l, story: e.story, pr: e.pr })))
   const body = [
-    `The same kind of mistake was corrected in ${hits.length} story-loop runs. Build the check that catches it, so no reviewer has to.`,
+    hits.length === 1 ? 'A story-loop run was corrected for this, and a machine can catch it. Build the check now, before it comes back.'
+      : `The same kind of mistake was corrected in ${hits.length} story-loop runs. Build the check that catches it, so no reviewer has to.`,
     '', `**Pattern:** \`${pattern}\``, `**Check:** ${[...new Set(seen.map(l => l.check))].join(', ')}`, '', '**Seen in, with what each retro proposed:**',
     ...seen.map(l => `- ${l.story}${l.pr ? ` (PR #${l.pr})` : ''}: ${l.proposal ?? l.note ?? 'no proposal'}`),
     '', '_Filed by the story-loop retro (`github.mjs promote`)._',
