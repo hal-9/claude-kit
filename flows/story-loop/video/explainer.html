@@ -134,7 +134,7 @@ body { font: 24px/1.35 var(--sans); color: var(--ink); -webkit-font-smoothing: a
 #pulse { width: 18px; height: 18px; margin: -9px 0 0 -9px; border-radius: 50%; background: var(--accent); }
 #ringb { width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 50%; border: 3px solid var(--accent); }
 
-/* learn: human review and retro */
+/* learn and human review */
 .cmt, .les { display: flex; align-items: center; gap: 14px; margin-top: 20px; font-size: 25px; }
 .cmt > span:nth-child(2), .les > span:first-child { flex: 1; }
 
@@ -142,7 +142,6 @@ body { font: 24px/1.35 var(--sans); color: var(--ink); -webkit-font-smoothing: a
 .frame { left: 80px; top: 70px; width: 1120px; height: 520px; }
 .callout { padding: 6px 16px; border-radius: 10px; background: var(--accent); color: oklch(17% 0.02 268); font-size: 24px; font-weight: 700; white-space: nowrap; }
 .hl { border: 3px solid var(--accent); border-radius: 10px; }
-.band { background: oklch(70% 0.15 268 / 0.16); border-radius: 8px; }
 #note { left: 330px; top: 220px; width: 620px; padding: 24px 28px; }
 #note .h { font-size: 24px; font-weight: 650; margin-bottom: 14px; }
 #note .txt { font-size: 28px; min-height: 76px; padding: 12px 16px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--bg); }
@@ -214,8 +213,13 @@ body { font: 24px/1.35 var(--sans); color: var(--ink); -webkit-font-smoothing: a
     <div class="abs" id="gate"><div class="lock" id="glock"></div><span id="gatetext">Build waits</span></div>
     <div class="abs" id="gaps"><span class="chip warn">2 open questions</span></div>
     <div class="abs" id="gapsok" style="left:760px;top:250px"><span class="chip ok">questions answered</span></div>
-    <div class="abs" id="stamp">&#10003; Signed off by you</div>
+    <div class="abs card chrome frame" id="soframe">
+      <div class="top"><i></i><i></i><i></i><span class="url">127.0.0.1:4317</span></div>
+      <div class="view"><img id="img-signoff" src="shots/board-signoff.png" alt=""></div>
+    </div>
+    <div class="abs" id="stamp">&#10003; Approved by you</div>
     <div class="abs" id="lane" style="left:760px;top:450px"><span class="chip accent">lane &middot; standard</span></div>
+    <div class="abs" id="pitfalls" style="left:760px;top:510px"><span class="chip">checked against 3 known pitfalls</span></div>
   </section>
 
   <!-- 4 build -->
@@ -236,7 +240,7 @@ body { font: 24px/1.35 var(--sans); color: var(--ink); -webkit-font-smoothing: a
       <div class="abs card mt" id="q2" style="top:350px"><span class="t">142 lines of code, lane budget 600</span><span class="chip ok">in budget</span></div>
     </div>
     <div class="abs" id="halfA" style="inset:0">
-      <div class="abs muted" id="mlabel" style="left:150px;top:80px;font-size:24px;font-weight:600">Break one line on purpose</div>
+      <div class="abs muted" id="mlabel" style="left:150px;top:80px;font-size:24px;font-weight:600">Test review: break one line on purpose</div>
       <div class="abs" id="mline">if genres.size <span class="op"><span class="old">&gt;</span><span class="new">&gt;=</span></span> 0</div>
       <div class="abs card mt" id="mt0" style="top:270px"><span class="t">lists genres for a shelf</span><span class="chip ok">killed</span></div>
       <div class="abs card mt" id="mt1" style="top:370px"><span class="t">shelf without genres</span><span class="chip warn">survived &rarr; missing test</span></div>
@@ -262,6 +266,8 @@ body { font: 24px/1.35 var(--sans); color: var(--ink); -webkit-font-smoothing: a
     <svg class="g" id="rsvg" viewBox="0 0 1280 720"><path id="rback" fill="none" stroke="oklch(70% 0.15 268)" stroke-width="3" stroke-linecap="round"/></svg>
     <div class="abs card who" id="codex" style="top:300px">Second model</div>
     <div class="abs card who" id="copilot" style="top:430px">Copilot</div>
+    <div class="abs" id="pushed" style="left:90px;top:220px"><span class="chip accent">pushed 3f9c2a7 &rarr; story branch</span></div>
+    <div class="abs" id="cigreen" style="left:90px;top:510px"><span class="chip ok">required CI green</span></div>
     <div class="abs bin" id="bin0" style="left:390px"><div class="h" style="color:var(--ok)">fixed</div></div>
     <div class="abs bin" id="bin1" style="left:650px"><div class="h muted">rejected</div></div>
     <div class="abs bin" id="bin2" style="left:910px"><div class="h" style="color:var(--warn)">parked for you</div></div>
@@ -273,21 +279,38 @@ body { font: 24px/1.35 var(--sans); color: var(--ink); -webkit-font-smoothing: a
     <div class="abs" id="ringb"></div>
   </section>
 
-  <!-- 7 learn: human review, merge, retro -->
+  <!-- 7 learn: report, retro, ledger -->
   <section class="scene" id="s-learn">
-    <div class="abs card" id="prcard" style="left:110px;top:110px;width:520px;padding:24px 28px">
-      <div class="mono muted" style="font-size:22px">PR #482 &middot; your review</div>
-      <div class="cmt" id="cm0"><span class="you">you</span><span>Rename this helper</span><span class="chip ok" id="cm0ok">fixed</span></div>
-      <div class="cmt" id="cm1"><span class="you">you</span><span>Why not in the model?</span><span class="chip" id="cm1ok">answered</span></div>
+    <div class="abs card" id="report" style="left:90px;top:110px;width:500px;padding:24px 28px">
+      <div class="mono muted" style="font-size:22px">PR #482 &middot; story-loop report</div>
+      <div class="les" id="r0"><span>Needs you: 1 parked question</span><span class="chip warn">first</span></div>
+      <div class="les" id="r1"><span>Browser checks</span><span class="chip ok">4 of 4</span></div>
+      <div class="les" id="r2"><span>Mutants killed</span><span class="chip ok">15 of 15</span></div>
+      <div class="les" id="r3"><span>Required CI</span><span class="chip ok">green</span></div>
     </div>
-    <div class="abs" id="merged" style="left:110px;top:360px"><span class="chip accent">merged by you</span></div>
-    <div class="abs card" id="retro" style="left:670px;top:110px;width:520px;padding:24px 28px">
+    <div class="abs card" id="retro" style="left:650px;top:110px;width:540px;padding:24px 28px">
       <div style="font-size:27px;font-weight:650">Retro</div>
-      <div class="les" id="l0"><span>N+1 on genres</span><span class="chip ok">a test</span></div>
-      <div class="les" id="l1"><span>Unclear helper name</span><span class="chip ok">a reviewer rule</span></div>
-      <div class="les" id="l2"><span>A skipped test</span><span class="chip ok">a lint rule</span></div>
+      <div class="les" id="l0"><span class="mono" style="flex:none;color:var(--warn)">2&times;</span><span>N+1 in a helper</span><span class="chip ok">a test</span></div>
+      <div class="les" id="l1"><span class="mono muted" style="flex:none">1&times;</span><span>Stale etag</span><span class="chip ok">a review rule</span></div>
       <div class="muted" id="ledgerline" style="font-size:22px;margin-top:20px">Kept in the ledger, counted across runs</div>
     </div>
+    <div class="abs" id="issue" style="left:650px;top:400px"><span class="chip warn">2&times; &rarr; GitHub issue: build the check</span></div>
+    <div class="abs" id="nextc" style="left:650px;top:470px"><span class="chip accent">&rarr; known pitfalls for the next contract</span></div>
+  </section>
+
+  <!-- 8 human review, a follow-up of the ended run -->
+  <section class="scene" id="s-human">
+    <div class="abs" id="ended" style="left:260px;top:96px"><span class="chip ok">run ended &middot; checkout free for the next story</span></div>
+    <div class="abs card term" id="term2" style="left:260px;top:160px">
+      <div class="top"><i></i><i></i><i></i></div>
+      <div class="line"><b>&gt; </b><span id="typed4"></span><span class="caret" id="caret4"></span></div>
+    </div>
+    <div class="abs card" id="prcard" style="left:260px;top:340px;width:760px;padding:24px 28px">
+      <div class="mono muted" style="font-size:22px">PR #482 &middot; human review</div>
+      <div class="cmt" id="cm0"><span class="you">reviewer</span><span>Rename this helper</span><span class="chip ok" id="cm0ok">fixed</span></div>
+      <div class="cmt" id="cm1"><span class="you">reviewer</span><span>Why not in the model?</span><span class="chip" id="cm1ok">answered</span></div>
+    </div>
+    <div class="abs" id="merged" style="left:800px;top:356px"><span class="chip accent">merged by a human</span></div>
   </section>
 
   <!-- 8 board -->
@@ -296,27 +319,26 @@ body { font: 24px/1.35 var(--sans); color: var(--ink); -webkit-font-smoothing: a
       <div class="top"><i></i><i></i><i></i><span class="url">127.0.0.1:4317</span></div>
       <div class="view">
         <img id="img-build" src="shots/board-build.png" alt="">
-        <img id="img-columns" src="shots/board-columns.png" alt="">
-        <img id="img-tested" src="shots/board-tested.png" alt="">
+        <img id="img-end" src="shots/board-end.png" alt="">
       </div>
     </div>
-    <div class="abs callout" id="co0" style="right:110px;top:530px">The stages</div>
-    <div class="abs callout" id="co1" style="right:110px;top:530px">Who is working on what</div>
-    <div class="abs callout" id="co2" style="right:110px;top:530px">What was tested</div>
+    <div class="abs callout" id="co0" style="right:110px;top:530px">Stages and workers</div>
+    <div class="abs callout" id="co1" style="right:110px;top:530px">Findings and checks</div>
+    <div class="abs callout" id="co2" style="right:110px;top:530px">What the run learned</div>
   </section>
 
-  <!-- 8 understand -->
+  <!-- 10 understand -->
   <section class="scene" id="s-understand">
     <div class="abs card chrome frame">
       <div class="top"><i></i><i></i><i></i><span class="url">127.0.0.1:4317</span></div>
       <div class="view" id="uview">
-        <img id="img-explain" src="shots/board-explain.png" alt="">
-        <div class="abs band" id="pb0"></div><div class="abs band" id="pb1"></div><div class="abs band" id="pb2"></div>
+        <img id="img-map" src="shots/board-map.png" alt="">
+        <img id="img-walk" src="shots/board-walk.png" alt="">
         <div class="abs hl" id="hb0"></div><div class="abs hl" id="hb1"></div><div class="abs hl" id="hb2"></div>
       </div>
     </div>
     <div class="abs card" id="note">
-      <div class="h">Tell the agent to act</div>
+      <div class="h">Ask or change</div>
       <div class="txt"><span id="typed2"></span><span class="caret" id="caret2" style="height:30px;width:14px"></span></div>
     </div>
     <div class="abs card who" id="agent">Agent</div>
@@ -385,7 +407,7 @@ const typed = (text, lt, a, b) => text.slice(0, Math.round(prog(lt, a, b, lin) *
 const blink = t => (Math.floor(t * 2.2) % 2 ? 0 : 1)
 
 // ---- stage dots
-const STAGES = ['Contract', 'Build', 'Quality gate', 'Test review', 'Browser verify', 'Second review', 'Push', 'Copilot review', 'Fix comments', 'Report', 'Human review', 'Retro']
+const STAGES = ['Contract', 'Build', 'Quality gate', 'Test review', 'Browser verify', 'Second review', 'Push', 'Copilot review', 'Fix comments', 'Report', 'Retro', 'Human review']
 const STEP = 880 / (STAGES.length - 1)
 const dx = i => 200 + i * STEP
 const dotsEl = $('dots')
@@ -399,16 +421,20 @@ function stageAt(t) {
   const at = (id, i = 0) => SC[id].captions[i]?.start ?? SC[id].start
   const S = name => STAGES.indexOf(name), last = STAGES.length - 1
   const on = name => [S(name), S(name)]
+  // test review, browser verify and the second review run side by side: all three lit together
+  const side = name => [S(name), S('Test review'), [S('Test review'), S('Browser verify'), S('Second review')]]
   if (t < SC.build.start) return on('Contract')
   if (t < SC.prove.start) return on('Build')
   if (t < at('prove', 2)) return on('Quality gate')
-  if (t < at('prove', 3)) return on('Test review')
-  if (t < SC.reviews.start) return on('Browser verify')
-  if (t < at('reviews', 1)) return on('Second review')
-  if (t < at('reviews', 2)) return on('Copilot review')
+  if (t < at('prove', 4)) return side('Test review')
+  if (t < SC.reviews.start) return side('Browser verify')
+  if (t < at('reviews', 1)) return side('Second review')
+  if (t < at('reviews', 2)) return on('Push')
+  if (t < at('reviews', 3)) return on('Copilot review')
   if (t < SC.learn.start) return on('Fix comments')
-  if (t < at('learn', 2)) return on('Human review')
-  if (t < SC.board.start) return on('Retro')
+  if (t < at('learn', 1)) return on('Report')
+  if (t < SC.human.start) return on('Retro')
+  if (t < SC.board.start) return [S('Human review'), last]
   if (t >= at('limits', 1) && t < at('limits', 2)) return [S('Push'), last]
   if (t >= at('limits', 3) && t < SC.start.start) return [S('Human review'), last]
   return [-1, last]
@@ -418,8 +444,8 @@ function renderDots(t) {
   dotsEl.style.opacity = String(o)
   dotsEl.style.visibility = o > 0 ? 'visible' : 'hidden'
   if (o <= 0) return
-  const [on, done] = stageAt(t)
-  dotEls.forEach((d, i) => { d.className = `d${i === on ? ' on' : i < done ? ' done' : ''}` })
+  const [on, done, lit = [on]] = stageAt(t)
+  dotEls.forEach((d, i) => { d.className = `d${lit.includes(i) ? ' on' : i < done ? ' done' : ''}` })
   fillEl.style.width = `${Math.max(0, Math.max(done, on) * STEP)}px`
   ringEl.style.opacity = on < 0 ? '0' : '1'
   lblEl.style.opacity = on < 0 ? '0' : '1'
@@ -465,11 +491,19 @@ R.command = (lt, d) => {
   rise($('draft'), lt, 4.0)
 }
 
+// the last sentence shows the sign-off page; the stamp lands when it is said
 R.contract = (lt) => {
+  const c3 = cap('contract', 3), end = SC.contract.captions[3].end - SC.contract.start
+  const page = prog(lt, c3 - 0.1, c3 + 0.3, lin)
+  $('s-contract').querySelectorAll('#doc, #gate, #gaps, #gapsok, #lane, #pitfalls').forEach(el => { el.style.visibility = page > 0.99 ? 'hidden' : 'visible' })
+  put($('soframe'), page, 0, (1 - prog(lt, c3 - 0.1, c3 + 0.5)) * 14)
+  // as wide as the plan, bottom on the plan's bottom: no empty margin, no footer bar
+  const P = RG.plan, plan = [P[0], P[3] - wideH(P), P[2], P[3]]
+  applyCam($('img-signoff'), camAt(lt, [[0, RG.goals], [mix(c3, end, 0.35), plan, 1.6]]))
   rise($('doc'), lt, 0, 0.5)
   for (let i = 0; i < 4; i++) rise($(`sec${i}`), lt, cap('contract', 1) - 0.6 + i * 0.75, 0.5, 10)
   rise($('gate'), lt, 0.6)
-  const signed = cap('contract', 2) + 0.2
+  const signed = end - 0.5
   const open = prog(lt, signed + 0.5, signed + 1.0)
   $('glock').style.setProperty('--open', String(open))
   $('glock').classList.toggle('accent', open > 0.5)
@@ -480,6 +514,7 @@ R.contract = (lt) => {
   put($('stamp'), k, 0, 0, mix(1.12, 1, k))
   // "proposes a lane" comes about two thirds into the second sentence
   rise($('lane'), lt, mix(cap('contract', 1), cap('contract', 2), 0.62))
+  rise($('pitfalls'), lt, cap('contract', 2) + 0.3)
 }
 
 R.build = (lt) => {
@@ -501,7 +536,7 @@ R.build = (lt) => {
 const show = (id, o) => { $(id).style.opacity = String(o); $(id).style.visibility = o > 0 ? 'visible' : 'hidden' }
 R.prove = (lt) => {
   // three parts: the quality gate, then mutants, then the browser
-  const toA = cap('prove', 2) - 0.1, swap = cap('prove', 3) - 0.1
+  const toA = cap('prove', 2) - 0.1, swap = cap('prove', 4) - 0.1
   const Q = 1 - prog(lt, toA - 0.4, toA, lin)
   const A = prog(lt, toA, toA + 0.45, lin) * (1 - prog(lt, swap - 0.4, swap, lin)), B = prog(lt, swap, swap + 0.45, lin)
   show('halfQ', Q); show('halfA', A); show('halfB', B)
@@ -512,8 +547,8 @@ R.prove = (lt) => {
     put($('q1bad'), 1 - fixed); put($('q1ok'), fixed)
   }
   if (A > 0) {
-    const m = cap('prove', 2)
-    rise($('mlabel'), lt, m)
+    rise($('mlabel'), lt, cap('prove', 2))
+    const m = cap('prove', 3)
     rise($('mline'), lt, m + 0.1)
     const flip = prog(lt, m + 0.6, m + 1.1)
     put($('mline').querySelector('.old'), 1 - flip, 0, -flip * 14)
@@ -551,15 +586,17 @@ const BIN_X = [390, 650, 910]
 const FINDINGS = [
   { from: 'codex', bin: 0, slot: 0, at: () => 0.9 },
   { from: 'codex', bin: 1, slot: 0, at: () => 1.9 },
-  { from: 'copilot', bin: 2, slot: 0, at: () => cap('reviews', 1) + 0.7 },
-  { from: 'copilot', bin: 0, slot: 1, at: () => cap('reviews', 1) + 1.6 },
+  { from: 'copilot', bin: 2, slot: 0, at: () => cap('reviews', 2) + 0.7 },
+  { from: 'copilot', bin: 0, slot: 1, at: () => cap('reviews', 2) + 1.6 },
 ]
 R.reviews = (lt) => {
   rise($('codex'), lt, 0.2)
-  rise($('copilot'), lt, cap('reviews', 1))
+  rise($('copilot'), lt, cap('reviews', 2))
+  put($('pushed'), win(lt, cap('reviews', 1), cap('reviews', 3) + 0.5))
+  rise($('cigreen'), lt, cap('reviews', 2) + 2.2)
   for (let i = 0; i < 3; i++) rise($(`bin${i}`), lt, 0.4 + i * 0.15, 0.5, 10)
   // the "fixed" finding that goes back through the loop
-  const back0 = cap('reviews', 2) + 0.3
+  const back0 = cap('reviews', 3) + 0.3
   FINDINGS.forEach((f, i) => {
     const el = $(`f${i}`), t0 = f.at()
     const k = prog(lt, t0, t0 + 1.2, eio)
@@ -587,75 +624,88 @@ R.reviews = (lt) => {
   put($('ringb'), ring > 0 ? 1 - ring * 0.6 : 0, 0, 0, mix(0.6, 1.3, ring))
   $('buildlbl').style.opacity = String(win(lt, back0 + 1.6, back0 + 4.2))
   // parked bin turns to the developer
-  const parked = prog(lt, cap('reviews', 3), cap('reviews', 3) + 0.6)
+  const parked = prog(lt, cap('reviews', 4), cap('reviews', 4) + 0.6)
   $('bin2').style.borderColor = parked > 0.5 ? 'var(--warn)' : ''
   $('bin2').style.borderStyle = parked > 0.5 ? 'solid' : ''
   $('bin2').style.background = `oklch(80% 0.14 75 / ${0.1 * parked})`
 }
 
 R.learn = (lt) => {
-  const c1 = cap('learn', 1), c2 = cap('learn', 2)
-  rise($('prcard'), lt, 0.2, 0.5)
-  rise($('cm0'), lt, 0.8, 0.5, 10)
-  rise($('cm1'), lt, 1.4, 0.5, 10)
-  rise($('cm0ok'), lt, c1 + 0.4, 0.4, 6)
-  rise($('cm1ok'), lt, c1 + 1.0, 0.4, 6)
-  rise($('merged'), lt, c2 + 0.2)
-  rise($('retro'), lt, c2 + 0.8, 0.5)
-  for (let i = 0; i < 3; i++) rise($(`l${i}`), lt, c2 + 1.6 + i * 0.7, 0.5, 10)
-  rise($('ledgerline'), lt, c2 + 4.0)
+  const c1 = cap('learn', 1), c2 = cap('learn', 2), c3 = cap('learn', 3)
+  rise($('report'), lt, 0.2, 0.5)
+  for (let i = 0; i < 4; i++) rise($(`r${i}`), lt, 0.8 + i * 0.5, 0.5, 10)
+  rise($('retro'), lt, c1, 0.5)
+  for (let i = 0; i < 2; i++) rise($(`l${i}`), lt, c1 + 0.8 + i * 0.8, 0.5, 10)
+  rise($('ledgerline'), lt, c1 + 2.6)
+  rise($('issue'), lt, c2 + 0.3)
+  rise($('nextc'), lt, c3 + 0.2)
+}
+
+R.human = (lt) => {
+  const c1 = cap('human', 1), c2 = cap('human', 2)
+  rise($('ended'), lt, 0.3)
+  rise($('term2'), lt, c1 - 0.2, 0.5)
+  $('typed4').textContent = typed('/story-loop review SC-12345', lt, c1 + 0.3, c1 + 1.9)
+  $('caret4').style.opacity = String(lt < c1 + 1.9 ? 1 : blink(lt))
+  rise($('prcard'), lt, c2 - 0.3, 0.5)
+  rise($('cm0'), lt, c2, 0.5, 10)
+  rise($('cm1'), lt, c2 + 0.4, 0.5, 10)
+  rise($('cm0ok'), lt, c2 + 1.2, 0.4, 6)
+  rise($('cm1ok'), lt, c2 + 1.7, 0.4, 6)
+  rise($('merged'), lt, c2 + 2.8)
 }
 
 // camera over a 1120x700 screenshot inside a 1120x480 viewport
 const VW = 1120, VH = 480, IW = 1120, IH = 700
-function cam(r) {
+function cam(r, IH = 700) {
   const s = Math.min(VW / ((r[2] - r[0]) * IW), VH / ((r[3] - r[1]) * IH))
   let tx = VW / 2 - (r[0] + r[2]) / 2 * IW * s, ty = VH / 2 - (r[1] + r[3]) / 2 * IH * s
   tx = clamp(tx, VW - IW * s, 0); ty = clamp(ty, VH - IH * s, 0)
   return { s, tx, ty }
 }
+// the height (as a fraction of the shot) that fills the viewport at region r's width
+const wideH = r => (r[2] - r[0]) * IW * VH / VW / IH
 const lerpR = (a, b, k) => a.map((v, i) => mix(v, b[i], k))
-function camAt(lt, keys) {
+function camAt(lt, keys, ih) {
   let cur = keys[0][1]
   for (let i = 1; i < keys.length; i++) { const [t0, rr, dur = 1.2] = keys[i]; if (lt >= t0) cur = lerpR(cur, rr, prog(lt, t0, t0 + dur, eio)) }
-  return cam(cur)
+  return cam(cur, ih)
 }
 const applyCam = (img, c) => { img.style.transform = `translate(${c.tx}px, ${c.ty}px) scale(${c.s})` }
 
+// board-end.png is the whole page, taller than the viewport
+const END_H = IW * RG.endAspect
+$('img-end').style.height = `${END_H}px`
 R.board = (lt) => {
   const c1 = cap('board', 1), c2 = cap('board', 2), c3 = cap('board', 3)
-  // regions.js is measured from the board when the shots are taken; show the top of a tall region, drifting down a little
-  const top = (r, h, down = 0) => [r[0], r[1] + down, r[2], r[1] + down + h]
-  applyCam($('img-build'), camAt(lt, [[0, [0, 0, 1, 0.69]], [0.2, [0.01, 0.02, 0.99, 0.7], 2.0], [c1 - 0.2, RG.stages, 0.8]]))
-  applyCam($('img-columns'), camAt(lt, [[0, top(RG.columns, 0.5)], [c2 + 0.2, top(RG.columns, 0.5, 0.06), 2]]))
-  applyCam($('img-tested'), camAt(lt, [[0, top(RG.tested, 0.45)], [c3 + 0.2, top(RG.tested, 0.45, 0.04), 2]]))
-  const sw1 = prog(lt, c2 - 0.2, c2 + 0.2, lin), sw2 = prog(lt, c3 - 0.2, c3 + 0.2, lin)
-  $('img-build').style.opacity = String(1 - sw1)
-  $('img-columns').style.opacity = String(sw1 * (1 - sw2))
-  $('img-tested').style.opacity = String(sw2)
+  applyCam($('img-build'), camAt(lt, [[0, [0, 0, 1, 0.69]], [0.2, [0.01, 0.02, 0.99, 0.7], 2.0], [c1 - 0.2, RG.stages, 0.8], [c1 + 1.3, RG.working, 1.0]]))
+  applyCam($('img-end'), camAt(lt, [[0, RG.cards], [c3 - 0.3, RG.learned, 0.8]], END_H))
+  const sw = prog(lt, c2 - 0.2, c2 + 0.2, lin)
+  $('img-build').style.opacity = String(1 - sw)
+  $('img-end').style.opacity = String(sw)
   put($('co0'), win(lt, c1 + 0.1, c2 - 0.05, 0.25))
   put($('co1'), win(lt, c2 + 0.1, c3 - 0.05, 0.25))
-  put($('co2'), win(lt, c3 + 0.1, 9, 0.25))
+  put($('co2'), win(lt, c3 + 0.1, 99, 0.25))
 }
 
-// board-explain.png: buttons and paragraphs in image fractions, from regions.js
-const BTN = RG.buttons, PAR = RG.paras
+// board-walk.png: a change with its notes; the chips say what proves each note
 R.understand = (lt) => {
-  const e = RG.explain
-  const c = camAt(lt, [[0, [e[0] - 0.03, e[1] - 0.06, e[2] + 0.03, e[3] + 0.06]], [0.2, e, 3.5]])
-  applyCam($('img-explain'), c)
+  const c1 = cap('understand', 1), c2 = cap('understand', 2), tell = cap('understand', 3)
+  const w = RG.walk
+  // zoom from the whole change onto its notes column when the chips are named
+  const notes = [Math.max(w[0], RG.chips[0][0] - 0.33), RG.chips[0][1] - 0.06, w[2], RG.chips.at(-1)[3] + 0.12]
+  const m = RG.map
+  applyCam($('img-map'), camAt(lt, [[0, [0, 0, 1, wideH([0, 0, 1])]], [0.2, [m[0], m[1], m[2], m[1] + wideH(m)], c2 - 0.4]]))
+  const c = camAt(lt, [[0, [w[0] - 0.03, w[1] - 0.04, w[2] + 0.02, w[3] + 0.04]], [c2, w, 1.5], [c2 + 2.6, notes, 1.2]])
+  applyCam($('img-walk'), c)
   const box = (el, r, pad) => {
     el.style.left = `${c.tx + r[0] * IW * c.s - pad}px`; el.style.top = `${c.ty + r[1] * IH * c.s - pad}px`
     el.style.width = `${(r[2] - r[0]) * IW * c.s + pad * 2}px`; el.style.height = `${(r[3] - r[1]) * IH * c.s + pad * 2}px`
   }
-  const tell = cap('understand', 5)
-  for (let i = 0; i < 3; i++) {
-    const a = cap('understand', 2 + i)
-    const on = win(lt, a, i === 2 ? tell : cap('understand', 3 + i) + 0.15, 0.2)
-    box($(`hb${i}`), BTN[i], 4); box($(`pb${i}`), PAR[i], 4)
-    put($(`hb${i}`), on); put($(`pb${i}`), on)
-  }
-  $('img-explain').style.opacity = String(mix(1, 0.3, prog(lt, tell, tell + 0.5, lin)))
+  RG.chips.forEach((r, i) => { box($(`hb${i}`), r, 4); put($(`hb${i}`), win(lt, c2 + 3.0 + i * 0.6, tell - 0.1, 0.2)) })
+  const mw = prog(lt, c2 - 0.2, c2 + 0.2, lin)
+  $('img-map').style.opacity = String(1 - mw)
+  $('img-walk').style.opacity = String(mw * mix(1, 0.3, prog(lt, tell, tell + 0.5, lin)))
   const n = prog(lt, tell + 0.2, tell + 0.8)
   const fly = prog(lt, tell + 2.6, tell + 3.4, eio)
   put($('note'), n * (1 - prog(lt, tell + 3.1, tell + 3.4, lin)), mix(0, 560, fly), mix(14 * (1 - n), 20, fly), mix(1, 0.15, fly))

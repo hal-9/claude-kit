@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { checkCommand, checkAgent, guidanceProblem, commandDirs, boardProblem, stateProblem } from '../skills/story-loop/scripts/hook.mjs'
+import { checkCommand, checkAgent, checkTool, workerProblem, guidanceProblem, partDirs, boardProblem, stateProblem } from '../skills/story-loop/scripts/hook.mjs'
 import { newRun, save, load, move, readInbox, writeInbox, LEASE_MS } from '../skills/story-loop/scripts/loop.mjs'
 import { B } from './helpers.mjs'
 
@@ -373,13 +373,13 @@ test('the board feed never keeps a secret from a command, with or without diagno
   assert.match(tools[1].text, /^GH_TOKEN=\[redacted\] gh pr view 7/)
 })
 
-test('commandDirs reads where a command acts: cd in order, git -C, and gives up on what it cannot read', () => {
-  assert.deepEqual(commandDirs('git status', '/r'), [])
-  assert.deepEqual(commandDirs('cd ~/kit && git status', '/r'), [join(homedir(), 'kit')])
-  assert.deepEqual(commandDirs('cd a; cd b && git -C ../c log', '/r'), ['/r/a', '/r/a/b', '/r/a/c'])
-  assert.deepEqual(commandDirs('cd "/x y" && ls', '/r'), ['/x y'])
+test('partDirs reads where each command acts: a cd moves the ones after it, git -C only its own, unreadable is null', () => {
+  assert.deepEqual(partDirs('git status', '/r'), [['git status', '/r']])
+  assert.deepEqual(partDirs('cd ~/kit && git status', '/r').map(([, d]) => d), [join(homedir(), 'kit'), join(homedir(), 'kit')])
+  assert.deepEqual(partDirs('cd a; cd b && git -C ../c log; ls', '/r').map(([, d]) => d), ['/r/a', '/r/a/b', '/r/a/c', '/r/a/b'])
+  assert.deepEqual(partDirs('git push origin HEAD && cd /tmp', '/r').map(([, d]) => d), ['/r', '/tmp'])
   for (const cmd of ['cd $HOME && ls', 'cd - && ls', 'git -C "$D" log', 'cd `pwd` && ls'])
-    assert.equal(commandDirs(cmd, '/r'), null, cmd)
+    assert.ok(partDirs(cmd, '/r').some(([, d]) => d === null), cmd)
 })
 
 test('a push into another repository is not the run\'s; one into the run\'s checkout, or anywhere unreadable, is refused', () => {
@@ -394,6 +394,43 @@ test('a push into another repository is not the run\'s; one into the run\'s chec
   assert.equal(fire(root, bash(`cd ${other} && cd ${root} && git${push}`)).status, 2, 'mixed targets keep the guard')
   assert.equal(fire(root, bash(`cd $HOME && git${push}`)).status, 2, 'an unreadable target keeps the guard')
   assert.equal(fire(root, bash(`git${push}`)).status, 2)
+  // A cd or git -C that only touches another repository leaves the push in this one guarded.
+  assert.equal(fire(root, bash(`git${push} && cd ${other}`)).status, 2)
+  assert.equal(fire(root, bash(`git -C ${other} pull; git${push}`)).status, 2)
+  assert.equal(fire(root, bash(`(cd ${other} && ls) && git${push}`)).status, 2)
+  assert.equal(fire(root, bash(`git \\\n  push origin main`)).status, 2, 'a line continuation is one command')
+  assert.equal(fire(root, bash(`cd ${other} && gh pr merge 7 -R acme/app`)).status, 2, 'a merge acts on GitHub, wherever it is typed')
+  // A Claude Code worktree nested in the run's checkout is guarded by the run around it.
+  const nested = join(root, '.claude', 'worktrees', 'w1')
+  mkdirSync(nested, { recursive: true }); writeFileSync(join(nested, '.git'), 'gitdir: x')
+  assert.equal(fire(nested, bash(`git${push}`)).status, 2)
+})
+
+test('the plain spellings of pushing, merging, approving and retargeting are refused; text that only names them is not', () => {
+  for (const cmd of ['GIT_SSH_COMMAND=x git push', '/usr/bin/git push', 'git -c user.name="A B" push origin HEAD', 'git subtree push --prefix dist origin gh-pages',
+    'gh pr -R acme/app merge 7', 'gh pr update-branch 7', 'gh api -X POST repos/acme/app/merges -f base=main', 'gh api -X PUT repos/o/r/pulls/7/update-branch',
+    'gh pr review 7 --approve', 'gh pr edit 7 --base develop', 'gh pr close 7 --delete-branch', 'gh pr create --title x --body y', 'git commit --no-verify -m x'])
+    assert.ok(checkCommand(cmd), cmd)
+  for (const cmd of ['git commit -m "docs: never git push by hand, use the publisher"', 'grep -rn "git push" docs/', 'git log --oneline --grep="git push"',
+    "cat > docs/release.md <<'EOF'\nRun git push origin main after the tag.\ngit push origin main\nEOF", 'gh pr comment 7 --body "do not gh pr merge this before QA"',
+    'gh api repos/acme/app/pulls/7/merge', 'gh pr list --search "is:pr ready-for-qa"', 'echo "gh pr ready is refused"', 'gh pr view 7 --json mergeable',
+    'gh pr create --draft --title x --body y', 'gh pr review 7 --comment -b ok', 'gh pr edit 7 --add-reviewer @copilot'])
+    assert.equal(checkCommand(cmd), null, cmd)
+})
+
+test('GitHub tools that write around the publisher are refused, and a worker makes none of the conductor\'s moves', () => {
+  for (const tool of ['mcp__github__merge_pull_request', 'mcp__github__push_files', 'mcp__plugin_engineering_github__create_or_update_file']) assert.ok(checkTool(tool), tool)
+  assert.ok(checkTool('mcp__github__create_pull_request_review', { event: 'APPROVE' }))
+  assert.equal(checkTool('mcp__github__get_pull_request'), null)
+  for (const command of ['node /x/scripts/publish.mjs', 'node /x/scripts/loop.mjs pass build "done"', 'node /x/scripts/github.mjs ready', 'git commit -am wip',
+    'node /x/scripts/loop.mjs skip verify "human: said so"'])
+    assert.ok(workerProblem('Bash', { command }), command)
+  assert.ok(workerProblem('Agent', { subagent_type: 'story-loop:worker-haiku' }))
+  for (const command of ['bin/rspec spec/models', 'node /x/scripts/mutate.mjs --explore a.js', 'node /x/scripts/loop.mjs status', 'git diff'])
+    assert.equal(workerProblem('Bash', { command }), null, command)
+  const root = runDirWith(owned())
+  assert.equal(fire(root, { ...bash('node /x/scripts/publish.mjs'), agent_id: 'w1', agent_type: 'story-loop:worker-opus' }).status, 2)
+  assert.equal(fire(root, { hook_event_name: 'PreToolUse', tool_name: 'mcp__github__merge_pull_request', tool_input: {} }).status, 2)
 })
 
 // ---- Codex CLI: same events, its own tool names (payload shapes captured from codex-cli 0.166) ----
@@ -497,4 +534,8 @@ test('a worker whose result came back no longer holds the stop gate open', () =>
   const root = runDirWith({ ...owned(), live_workers: { a1: Date.now() } })
   fire(root, { hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_response: { agentId: 'a1', status: 'completed' } })
   assert.deepEqual(load(root).live_workers, {})
+})
+
+test('an agent type named like an object property is not a story-loop agent', () => {
+  for (const type of ['constructor', 'toString', '__proto__', 'story-loop:hasOwnProperty']) assert.ok(checkAgent({ subagent_type: type }), type)
 })

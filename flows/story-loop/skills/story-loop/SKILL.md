@@ -1657,11 +1657,15 @@ human's answers about the test user, Copilot and the test environment.
 
 ## What the guards do and do not stop
 
-The hooks and scripts stop accidents and the plain spellings: a raw push,
-a merge or `gh pr ready`, a pass without evidence, a stale or partial check
+The hooks and scripts stop accidents and the plain spellings: a raw push
+(in this checkout, or a worktree nested in it), a merge, `gh pr ready`, an approval, a
+change of the PR's base, closing it, a non-draft `gh pr create`, `--no-verify`, the
+GitHub MCP tools that push or merge, a worker recording, committing or publishing, a pass without evidence, a stale or partial check
 list, a second conductor, a lost write, a corrupt state file (outward commands
 wait for `LOOP recover`), an edit, shell write or delete of the run state (`active.json`, the notes, `git clean -x`, `git stash --all`, `rm -r .start-story`), a stop on unreadable state, an agent calling or opening the board (the human's
 answers there carry a token only the page the board served has). They read command text, so a deliberately disguised
-command (`sh -c "$(…)"`) or a write through another tool can get past them,
+command (`sh -c "$(…)"`) or a write through another tool can get past them; a
+`git reset --hard` or a checkout of another branch is not refused (the gates notice
+the changed code),
 and a `human:` reason is the agent's word, not proof. The firm boundary is
 on GitHub: branch protection and required reviews on the base branch.

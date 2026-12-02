@@ -6,6 +6,7 @@
 //   Background music: put a track at video/music.mp3 (git-ignored), or MUSIC=<file>.
 //   MUSIC_DB=-24 node build.mjs mix                  (quieter music, no re-render)
 //   MUSIC_START=22 starts the track 22 seconds in (both can live in video/.env).
+//   MUSIC_LOOP_START / MUSIC_LOOP_END / MUSIC_XFADE set the loop seam (see mix()).
 //   VOICE="Ava (Premium)" node build.mjs voice    (any voice from: say -v '?')
 // Playwright is taken from the directory you run this in (a repo that has it
 // in node_modules), or from PLAYWRIGHT_FROM.
@@ -106,7 +107,7 @@ async function voice() {
 async function shots() {
   const port = 4391
   const VIEW = { width: 1440, height: 900 }
-  const server = spawn('node', [join(HERE, '../skills/story-loop/board/server.mjs'), '--demo', '--port', String(port)], { stdio: 'ignore' })
+  const server = spawn('node', [join(HERE, '../skills/story-loop/board/server.mjs'), '--demo', '--port', String(port), '--no-open'], { stdio: 'ignore' })
   let browser
   // Everything after the spawn sits inside try: a failed launch must not leave the server running.
   try {
@@ -115,53 +116,71 @@ async function shots() {
     await sleep(800)
     await page.goto(`http://127.0.0.1:${port}`)
     if (!(await page.getByText('Second review').count())) throw new Error(`port ${port} is serving another board; stop whatever listens there`)
-    const shot = name => page.screenshot({ path: join(SHOTS, `${name}.png`) })
-    // A box in viewport fractions [x0, y0, x1, y1], padded by `pad` pixels.
-    const frac = ({ x, y, width, height }, pad = 0) =>
-      [(x - pad) / VIEW.width, (y - pad) / VIEW.height, (x + width + pad) / VIEW.width, (y + height + pad) / VIEW.height].map(v => Math.round(v * 1000) / 1000)
+    const shot = (name, full = false) => page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: full })
+    // A box in fractions [x0, y0, x1, y1] of a page W x H, padded by `pad` pixels and clipped to it.
+    const frac = ({ x, y, width, height }, pad = 0, W = VIEW.width, H = VIEW.height) =>
+      [(x - pad) / W, (y - pad) / H, (x + width + pad) / W, (y + height + pad) / H].map(v => Math.round(clamp01(v) * 1000) / 1000)
+    const clamp01 = v => Math.min(1, Math.max(0, v))
     const union = boxes => {
       const x0 = Math.min(...boxes.map(b => b.x)), y0 = Math.min(...boxes.map(b => b.y))
       return { x: x0, y: y0, width: Math.max(...boxes.map(b => b.x + b.width)) - x0, height: Math.max(...boxes.map(b => b.y + b.height)) - y0 }
     }
     const boxOf = locator => locator.boundingBox().then(b => { if (!b) throw new Error(`not on the board: ${locator}`); return b })
-    // The board's header is sticky: 110px keeps a heading clear of it.
-    const atTop = async (locator, offset = 110) => { await locator.evaluate((el, o) => scrollTo(0, el.getBoundingClientRect().top + scrollY - o), offset); await sleep(700) }
+    // A box in page coordinates (for a full-page shot), not viewport ones.
+    const pageBox = sel => page.evaluate(q => { const r = document.querySelector(q).getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, width: r.width, height: r.height } }, sel)
     const regions = {}
 
-    await sleep(9_000); await shot('board-build')           // workers building
+    // While the workers build: the stage graph and who is working on what.
+    await sleep(9_000); await shot('board-build')
     regions.stages = frac(union(await Promise.all((await page.getByRole('button', { name: /show what this stage ended with/ }).all()).map(boxOf))), 36)
-    await sleep(25_000); await shot('board-back')           // the second review sent work back
-    await sleep(24_000); await shot('board-waiting')        // waiting on Copilot, needs you
+    regions.working = frac(await boxOf(page.locator('#sec-working')), 24)
 
-    const working = page.getByRole('heading', { name: /^Working now/ })
-    await atTop(working); await shot('board-columns')
-    const evidence = await boxOf(page.getByRole('heading', { name: /^Evidence/ }))
-    const w = await boxOf(working)
-    // The left column runs from its heading to just before "Understand this change".
-    const column = (await boxOf(page.getByRole('heading', { name: /^Understand this change/ }))).x - 40 - w.x
-    regions.columns = frac({ x: w.x, y: w.y, width: column, height: Math.min(evidence.y, VIEW.height) - w.y - 16 }, 20)
-
-    const tested = page.getByRole('heading', { name: /^Tested in the browser/ })
-    await atTop(tested); await shot('board-tested')
-    const t = await boxOf(tested)
-    regions.tested = frac({ x: t.x, y: t.y, width: column, height: 540 }, 20)
-
-    await page.getByRole('button', { name: 'Explain this: sidebar_helper.rb' }).evaluate(b => b.click())
+    // The ended run, whole page: "Over to review", the cards, the learning loop.
+    await sleep(64_000)
+    await page.getByText('Over to review.').waitFor({ timeout: 30_000 })
     await sleep(1500)
-    await atTop(page.getByRole('button', { name: /All files/ }))
-    await shot('board-explain')
-    const detail = await page.evaluate(() => {
-      const box = el => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } }
-      const visible = el => el.getBoundingClientRect().height > 0
-      const button = text => box([...document.querySelectorAll('button')].find(b => visible(b) && b.textContent.trim() === text))
-      const para = lead => box([...document.querySelectorAll('strong, b')].find(s => visible(s) && s.textContent.trim() === lead).parentElement)
-      return { buttons: ['Explain this', 'Why here?', 'How it connects'].map(button), paras: ['What it does.', 'Why here.', 'How it connects.'].map(para) }
-    })
-    regions.buttons = detail.buttons.map(b => frac(b, 0))
-    regions.paras = detail.paras.map(b => frac(b, 6))
-    regions.explain = frac(union([...detail.buttons, ...detail.paras]), 24)
+    await shot('board-end', true)
+    const H = await page.evaluate(() => document.documentElement.scrollHeight)
+    regions.endAspect = Math.round(H / VIEW.width * 1000) / 1000
+    const endFrac = async (sel, pad) => frac(await pageBox(sel), pad, VIEW.width, H)
+    const handoff = await page.getByRole('heading', { name: 'Over to your colleague' }).evaluate(h => { const r = h.parentElement.getBoundingClientRect(); return { x: r.x + scrollX, y: r.y + scrollY, width: r.width, height: r.height } })
+    regions.handoff = frac(handoff, 24, VIEW.width, H)
+    regions.cards = frac(union([await pageBox('#card-findings'), await pageBox('#card-checks')]), 24, VIEW.width, H)
+    regions.learned = await endFrac('#card-learned', 24)
+    regions.change = await endFrac('#card-change', 24)
+
+    // The sign-off page: goals, the planned map, the hard decisions.
+    await page.getByRole('button', { name: 'The signed plan' }).click()
+    await page.locator('#so-main .so-top').first().waitFor({ timeout: 20_000 })
+    await sleep(1200)
+    await shot('board-signoff')
+    regions.goals = frac(union([await boxOf(page.locator('#so .so-top')), await boxOf(page.locator('#so .so-sec').first())]), 24)
+    // the planned map, down to where the footer bar covers it
+    const plan = await boxOf(page.locator('#so .so-sec').nth(1)), bar = await boxOf(page.locator('#so-bar'))
+    regions.plan = frac({ ...plan, height: Math.min(plan.y + plan.height, bar.y - 24) - plan.y }, 24)
+    await page.keyboard.press('Escape')
+    await sleep(500)
+
+    // The walkthrough opens with the map of how the change was built.
+    await page.getByRole('button', { name: 'Walk through this change' }).click()
+    await sleep(1500)
+    await page.locator('#wt-map').evaluate(el => el.scrollIntoView({ block: 'start' }))
+    await sleep(700)
+    await shot('board-map')
+    regions.map = frac(await boxOf(page.locator('#wt-map')), 16)
+
+    // Then a change with proven and risky notes.
+    const target = page.locator('#wt .wt-x', { hasText: 'reading_lists_controller.rb' }).first()
+    await target.evaluate(el => el.scrollIntoView({ block: 'start' }))
+    await sleep(700)
+    await shot('board-walk')
+    regions.walk = frac(await boxOf(target), 16)
+    regions.chips = await target.evaluate(el => [...el.querySelectorAll('.seg-notes .chip')].slice(0, 3).map(c => { const r = c.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } }))
+    regions.chips = regions.chips.map(b => frac(b, 3))
+
+
     writeFileSync(join(HERE, 'regions.js'), `window.REGIONS = ${JSON.stringify(regions, null, 2)}\n`)
-    console.log(`shots: 6 screenshots in ${SHOTS}, regions in regions.js`)
+    console.log(`shots: 5 screenshots in ${SHOTS}, regions in regions.js`)
   } finally {
     await browser?.close()
     server.kill()
@@ -180,7 +199,7 @@ async function render() {
   const frames = Math.ceil(total * FPS)
   const silent = join(OUT, 'silent.mp4')
   const ffmpeg = spawn('ffmpeg', ['-y', '-v', 'error', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-',
-    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '21', '-preset', 'slow', '-vf', 'scale=1920:1080:flags=lanczos', silent], { stdio: ['pipe', 'inherit', 'inherit'] })
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '26', '-preset', 'slow', '-vf', 'scale=1920:1080:flags=lanczos', silent], { stdio: ['pipe', 'inherit', 'inherit'] })
   for (let i = 0; i < frames; i++) {
     await page.evaluate(t => window.seek(t), i / FPS)
     const frame = await page.screenshot({ type: 'jpeg', quality: 93 })
@@ -201,22 +220,38 @@ function mix() {
   const final = join(OUT, 'story-loop.mp4')
   const music = process.env.MUSIC || join(HERE, 'music.mp3')
   const length = Number(sh('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', silent]))
-  const encode = ['-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k', '-t', String(length), '-movflags', '+faststart', final]
+  const encode = ['-c:v', 'copy', '-c:a', 'aac', '-b:a', '80k', '-t', String(length), '-movflags', '+faststart', final]
   if (!existsSync(music)) {
     sh('ffmpeg', ['-y', '-v', 'error', '-i', silent, '-i', join(OUT, 'voice.wav'), '-map', '0:v', '-map', '1:a', ...encode])
     return console.log(`mix: ${final}, voice only`)
   }
-  // The music loops if it is shorter than the film, sits well under the voice,
-  // dips further while someone speaks, and fades in and out.
+  // The music sits well under the voice, dips further while someone speaks, and
+  // fades in and out. If it is shorter than the film it loops: the first pass runs
+  // from MUSIC_START to MUSIC_LOOP_END, every later pass from MUSIC_LOOP_START, and
+  // each pass overlaps the next by MUSIC_XFADE seconds with an equal-power crossfade.
+  // For a seam on the beat, MUSIC_LOOP_END - MUSIC_XFADE and MUSIC_LOOP_START must be
+  // the same point in the bar (pick them where the rhythm of the two spots matches).
   const level = process.env.MUSIC_DB || '-21'
+  const num = (key, fallback) => Number(process.env[key] ?? fallback)
+  const first = num('MUSIC_START', 0), xfade = num('MUSIC_XFADE', 4)
+  const end = num('MUSIC_LOOP_END', sh('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', music]))
+  const from = num('MUSIC_LOOP_START', first)
+  const passes = 1 + Math.max(0, Math.ceil((length + 1 - (end - first)) / (end - from - xfade)))
+  const cut = (i, a) => `[s${i}]atrim=start=${a}:end=${end},asetpts=PTS-STARTPTS[p${i}]`
+  const loop = [
+    `[2:a]asplit=${passes}${Array.from({ length: passes }, (_, i) => `[s${i}]`).join('')}`,
+    ...Array.from({ length: passes }, (_, i) => cut(i, i ? from : first)),
+    ...Array.from({ length: passes - 1 }, (_, i) => `[${i ? `x${i}` : 'p0'}][p${i + 1}]acrossfade=d=${xfade}:c1=qsin:c2=qsin[x${i + 1}]`),
+  ]
   const graph = [
-    `[2:a]aloop=loop=-1:size=2e9,atrim=0:${length},volume=${level}dB,afade=t=in:d=2,afade=t=out:st=${(length - 3).toFixed(2)}:d=3[bed]`,
+    ...loop,
+    `[${passes > 1 ? `x${passes - 1}` : 'p0'}]atrim=0:${length},volume=${level}dB,afade=t=in:d=2,afade=t=out:st=${(length - 3).toFixed(2)}:d=3[bed]`,
     `[1:a]apad,atrim=0:${length},asplit[voice][key]`,
     `[bed][key]sidechaincompress=threshold=0.03:ratio=4:attack=40:release=600[ducked]`,
     `[voice][ducked]amix=inputs=2:normalize=0[a]`,
   ].join(';')
-  sh('ffmpeg', ['-y', '-v', 'error', '-i', silent, '-i', join(OUT, 'voice.wav'), '-ss', process.env.MUSIC_START || '0', '-i', music, '-filter_complex', graph, '-map', '0:v', '-map', '[a]', ...encode])
-  console.log(`mix: ${final}, voice over music at ${level} dB`)
+  sh('ffmpeg', ['-y', '-v', 'error', '-i', silent, '-i', join(OUT, 'voice.wav'), '-i', music, '-filter_complex', graph, '-map', '0:v', '-map', '[a]', ...encode])
+  console.log(`mix: ${final}, voice over music at ${level} dB, ${passes} pass${passes > 1 ? 'es' : ''} of the music`)
 }
 
 if (wants('voice')) await voice()

@@ -2,262 +2,294 @@ window.SCENES = [
   {
     "id": "hook",
     "start": 0,
-    "duration": 9.09,
+    "duration": 9.28,
     "captions": [
       {
         "text": "Agents can write a whole feature while you get coffee.",
         "start": 0,
-        "end": 3.12
+        "end": 3.19
       },
       {
         "text": "The hard part is knowing whether to trust it.",
-        "start": 3.12,
-        "end": 5.72
+        "start": 3.19,
+        "end": 5.84
       },
       {
         "text": "And still understanding your own code afterwards.",
-        "start": 5.72,
-        "end": 8.54
+        "start": 5.84,
+        "end": 8.73
       }
     ]
   },
   {
     "id": "command",
-    "start": 9.09,
-    "duration": 9.93,
+    "start": 9.28,
+    "duration": 10.49,
     "captions": [
       {
-        "text": "Story loop takes one Shortcut story, or a GitHub issue, and one command, and carries it all the way to a reviewed pull request, ready for you to merge.",
-        "start": 9.09,
-        "end": 18.47
+        "text": "Story loop takes one Shortcut story, or a GitHub issue, and one command, and carries it all the way to a reviewed pull request, ready for a human to merge.",
+        "start": 9.28,
+        "end": 19.22
       }
     ]
   },
   {
     "id": "contract",
-    "start": 19.02,
-    "duration": 12.16,
+    "start": 19.77,
+    "duration": 21.45,
     "captions": [
       {
         "text": "It starts with a contract.",
-        "start": 19.02,
-        "end": 20.7
+        "start": 19.77,
+        "end": 21.28
       },
       {
         "text": "The agent drafts the plan and the test steps, asks about the gaps, and proposes a lane, how careful this change has to be.",
-        "start": 20.7,
-        "end": 28.57
+        "start": 21.28,
+        "end": 28.36
       },
       {
-        "text": "Nothing is built until you sign.",
-        "start": 28.57,
-        "end": 30.63
+        "text": "It checks the plan against the mistakes earlier runs made.",
+        "start": 28.36,
+        "end": 31.73
+      },
+      {
+        "text": "Nothing is built until you approve it, on one page of the board, with the goals, the planned map, and every hard decision next to what it was chosen over.",
+        "start": 31.73,
+        "end": 40.67
       }
     ]
   },
   {
     "id": "build",
-    "start": 31.18,
-    "duration": 8.21,
+    "start": 41.22,
+    "duration": 8.49,
     "captions": [
       {
         "text": "Then it builds.",
-        "start": 31.18,
-        "end": 32.13
+        "start": 41.22,
+        "end": 42.2
       },
       {
         "text": "The plan is split into tasks, and worker agents of different strengths write the code, one test at a time.",
-        "start": 32.13,
-        "end": 38.84
+        "start": 42.2,
+        "end": 49.16
       }
     ]
   },
   {
     "id": "prove",
-    "start": 39.39,
-    "duration": 17.83,
+    "start": 49.71,
+    "duration": 19.31,
     "captions": [
       {
         "text": "Now the work has to prove itself.",
-        "start": 39.39,
-        "end": 41.53
+        "start": 49.71,
+        "end": 51.86
       },
       {
         "text": "A quality gate runs the linters, and looks for shortcuts.",
-        "start": 41.53,
-        "end": 45.24
+        "start": 51.86,
+        "end": 55.57
+      },
+      {
+        "text": "Then three checks run side by side.",
+        "start": 55.57,
+        "end": 57.85
       },
       {
         "text": "Every changed line is broken on purpose, to see if a test notices.",
-        "start": 45.24,
-        "end": 49.52
+        "start": 57.85,
+        "end": 62.15
       },
       {
-        "text": "Then a second agent, that never saw the code, checks each test step in a real browser, and keeps a screenshot.",
-        "start": 49.52,
-        "end": 56.67
+        "text": "An agent that never saw the code checks each test step in a real browser, and keeps a screenshot.",
+        "start": 62.15,
+        "end": 68.47
       }
     ]
   },
   {
     "id": "reviews",
-    "start": 57.22,
-    "duration": 17.31,
+    "start": 69.02,
+    "duration": 20.38,
     "captions": [
       {
-        "text": "Then a second model, ideally from another company, tries to tear it apart, and holds it to your repo's own standards.",
-        "start": 57.22,
-        "end": 64.97
+        "text": "And a second model, ideally from another company, tries to tear it apart, against your repo's own standards.",
+        "start": 69.02,
+        "end": 76.3
       },
       {
-        "text": "After the push, GitHub Copilot reviews it again.",
-        "start": 64.97,
-        "end": 68.15
+        "text": "Only the checked commit is pushed.",
+        "start": 76.3,
+        "end": 78.6
+      },
+      {
+        "text": "Then GitHub Copilot reviews it, and the required CI has to pass.",
+        "start": 78.6,
+        "end": 82.91
       },
       {
         "text": "Clear defects are fixed, and go back through the loop.",
-        "start": 68.15,
-        "end": 71.73
+        "start": 82.91,
+        "end": 86.56
       },
       {
         "text": "Open questions are parked for you.",
-        "start": 71.73,
-        "end": 73.98
+        "start": 86.56,
+        "end": 88.85
       }
     ]
   },
   {
     "id": "learn",
-    "start": 74.53,
-    "duration": 11.23,
+    "start": 89.4,
+    "duration": 16.99,
     "captions": [
       {
-        "text": "Then it waits for your review.",
-        "start": 74.53,
-        "end": 76.28
+        "text": "Then it posts a report on the pull request, with what needs you first.",
+        "start": 89.4,
+        "end": 93.6
       },
       {
-        "text": "Your comments are settled like any other finding.",
-        "start": 76.28,
-        "end": 79.14
+        "text": "A retro turns every correction into a lesson, and names the check that would catch it next time.",
+        "start": 93.6,
+        "end": 99.36
       },
       {
-        "text": "And once you merge, a retro turns every correction into a lesson, and a check that catches it next time.",
-        "start": 79.14,
-        "end": 85.21
+        "text": "A lesson that keeps coming back becomes a GitHub issue.",
+        "start": 99.36,
+        "end": 102.66
+      },
+      {
+        "text": "And the next contract is checked against all of them.",
+        "start": 102.66,
+        "end": 105.84
+      }
+    ]
+  },
+  {
+    "id": "human",
+    "start": 106.39,
+    "duration": 12.53,
+    "captions": [
+      {
+        "text": "Then the run ends, and the checkout is free for the next story.",
+        "start": 106.39,
+        "end": 110.22
+      },
+      {
+        "text": "When reviewers comment, run story loop review, in any session.",
+        "start": 110.22,
+        "end": 113.99
+      },
+      {
+        "text": "Their comments are settled like any other finding, until a human merges.",
+        "start": 113.99,
+        "end": 118.37
       }
     ]
   },
   {
     "id": "board",
-    "start": 85.76,
-    "duration": 6.73,
+    "start": 118.92,
+    "duration": 9.61,
     "captions": [
       {
         "text": "You follow all of it on a live board.",
-        "start": 85.76,
-        "end": 88.27
+        "start": 118.92,
+        "end": 121.21
       },
       {
-        "text": "The stages.",
-        "start": 88.27,
-        "end": 89.02
+        "text": "The stages, and who is working on what.",
+        "start": 121.21,
+        "end": 123.63
       },
       {
-        "text": "Who is working on what.",
-        "start": 89.02,
-        "end": 90.58
+        "text": "The review findings, and what was tested.",
+        "start": 123.63,
+        "end": 126.18
       },
       {
-        "text": "And what was tested.",
-        "start": 90.58,
-        "end": 91.94
+        "text": "And what the run has learned.",
+        "start": 126.18,
+        "end": 127.98
       }
     ]
   },
   {
     "id": "understand",
-    "start": 92.49,
-    "duration": 12.62,
+    "start": 128.53,
+    "duration": 21.91,
     "captions": [
       {
         "text": "And you stay in touch with the code.",
-        "start": 92.49,
-        "end": 95
+        "start": 128.53,
+        "end": 130.68
       },
       {
-        "text": "For every changed file, you can ask:",
-        "start": 95,
-        "end": 97.52
+        "text": "The walkthrough opens with a map of how the change was built, its parts, the patterns they follow, and anything that drifted from the plan you signed.",
+        "start": 130.68,
+        "end": 139.66
       },
       {
-        "text": "explain this.",
-        "start": 97.52,
-        "end": 98.42
-      },
-      {
-        "text": "Why here?",
-        "start": 98.42,
-        "end": 99.05
-      },
-      {
-        "text": "How does it connect?",
-        "start": 99.05,
-        "end": 100.45
+        "text": "Then one chapter per test step, and every note says whether a test proves it, or it is only the agent's reading.",
+        "start": 139.66,
+        "end": 146.36
       },
       {
         "text": "If you disagree, tell the agent, and it picks up your note.",
-        "start": 100.45,
-        "end": 104.56
+        "start": 146.36,
+        "end": 149.89
       }
     ]
   },
   {
     "id": "limits",
-    "start": 105.11,
-    "duration": 8.91,
+    "start": 150.44,
+    "duration": 8.44,
     "captions": [
       {
         "text": "Some things it will never do.",
-        "start": 105.11,
-        "end": 107.18
+        "start": 150.44,
+        "end": 152.4
       },
       {
         "text": "It pushes only to the story branch.",
-        "start": 107.18,
-        "end": 109.68
+        "start": 152.4,
+        "end": 154.76
       },
       {
         "text": "It never merges.",
-        "start": 109.68,
-        "end": 110.83
+        "start": 154.76,
+        "end": 155.84
       },
       {
         "text": "A human approves, and a human merges.",
-        "start": 110.83,
-        "end": 113.47
+        "start": 155.84,
+        "end": 158.33
       }
     ]
   },
   {
     "id": "start",
-    "start": 114.02,
-    "duration": 8.91,
+    "start": 158.88,
+    "duration": 9,
     "captions": [
       {
         "text": "To begin, run story loop setup.",
-        "start": 114.02,
-        "end": 115.91
+        "start": 158.88,
+        "end": 160.79
       },
       {
         "text": "It checks your machine, and walks you through anything that is missing.",
-        "start": 115.91,
-        "end": 120.24
+        "start": 160.79,
+        "end": 165.17
       },
       {
         "text": "Then pick a small story, and watch.",
-        "start": 120.24,
-        "end": 122.38
+        "start": 165.17,
+        "end": 167.33
       }
     ]
   }

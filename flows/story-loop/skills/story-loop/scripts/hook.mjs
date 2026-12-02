@@ -33,33 +33,102 @@ const OUTWARD = /\bgit\b[^\n;&|]*\spush\b|\bgh\b[^\n;&|]*\b(pr|api|issue|release
 const LOOP_WRITE = /\bnode\b[^\n;&|]*loop\.mjs["']?\s+(start|pass|skip|block|wait|back|put|checks|note|end|review|mutant|quality|finding)\b|\bnode\b[^\n;&|]*\b(publish|github|mutate|quality)\.mjs/
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 
-// The directories a shell command acts in: each `cd <dir>` (in order) and `git -C <dir>`.
-// [] when it names none; null when one cannot be read from the spelling ($VAR, `cd -`, globs).
-export function commandDirs(command, cwd) {
-  const dirs = []
-  let here = cwd
-  for (const m of command.matchAll(/(?:^|[;&|(]\s*)cd\s+("[^"]*"|'[^']*'|[^\s;&|)]+)|\bgit\s+-C\s+("[^"]*"|'[^']*'|\S+)/g)) {
-    const raw = (m[1] ?? m[2]).replace(/^(["'])(.*)\1$/, '$2')
-    if (/[$`*?]/.test(raw) || raw === '-') return null
-    const dir = resolve(here, raw.replace(/^~(?=\/|$)/, homedir()))
-    if (m[1] !== undefined) here = dir
-    dirs.push(dir)
+// A shell command split into its simple commands (at ; && || | and newlines), quotes and
+// heredoc bodies kept whole, so a commit message or a heredoc that says "git push" is text.
+export function splitCommand(command) {
+  const parts = []
+  let cur = '', quote = null
+  const body = command.replace(/\\\n/g, ' ').replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2\s*(?=\n|$)/g, m => m.split('\n')[0])
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i]
+    if (quote) { cur += c; if (c === quote && body[i - 1] !== '\\') quote = null; continue }
+    if (c === '"' || c === "'") { quote = c; cur += c; continue }
+    if (c === ';' || c === '\n' || c === '|' || c === '&') { if (cur.trim()) parts.push(cur.trim()); cur = ''; continue }
+    cur += c
   }
-  return dirs
+  if (cur.trim()) parts.push(cur.trim())
+  return parts
 }
 
-// Returns the reason a shell command is refused during a run, or null.
+// What may start a simple command before the program itself: a subshell or group, env
+// assignments, wrappers, a path to the binary.
+const CMD = String.raw`^[({\s]*(?:(?:[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|\S*)|env|sudo|command|exec|time|nohup)\s+)*(?:\S*\/)?`
+const GIT_OPTS = String.raw`(?:\s+(?:-[cC]|--git-dir|--work-tree|--namespace|--exec-path|--config-env)(?:\s+|=)(?:[^\s"']|"[^"]*"|'[^']*')+|\s+-{1,2}[\w-]+(?:=\S+)?)*`
+const GH_OPTS = String.raw`(?:\s+(?:-R|--repo)(?:\s+|=)\S+)*`
+const PUSH = new RegExp(CMD + String.raw`git\b` + GIT_OPTS + String.raw`\s+(?:subtree\s+)?push\b`)
+const NO_VERIFY = new RegExp(CMD + String.raw`git\b` + GIT_OPTS + String.raw`\s+(?:commit|push|merge)\b.*\s--no-verify\b`)
+const GH_PR = verbs => new RegExp(CMD + String.raw`gh\b` + GH_OPTS + String.raw`\s+pr\b` + GH_OPTS + String.raw`\s+(?:${verbs})\b`)
+const MERGE = GH_PR('merge|ready|update-branch')
+const API = new RegExp(CMD + String.raw`gh\s+api\b.*(?:\/merges?\b|\/update-branch\b|mergePullRequest|markPullRequestReadyForReview|enablePullRequestAutoMerge|updatePullRequestBranch)`)
+const API_WRITE = /\s(?:-X|--method)\s*(?:PUT|POST|PATCH|DELETE)\b|\s-[fF]\s|\s--(?:raw-)?field\b|\s--input\b|graphql/i
+
+// Returns the reason one simple command is refused during a run, or null.
 // ponytail: this reads the command's spelling, so it stops accidents and the
-// plain spellings, not a determined `sh -c "$(...)"` or an MCP write. Pushes
-// are refused outright and go through publish.mjs; the real boundary is branch
-// protection on GitHub.
+// plain spellings, not a determined `sh -c "$(...)"`. Pushes are refused
+// outright and go through publish.mjs; the real boundary is branch protection on GitHub.
 export function checkCommand(command) {
-  if (/\bgh\b[^\n;&|]*\bpr\s+(merge|ready)\b/.test(command) ||
-      /\bgh\s+api\b[^\n;&|]*(\/merge\b|mergePullRequest|markPullRequestReadyForReview|enablePullRequestAutoMerge)/.test(command))
-    return 'story-loop never merges; a human does that on GitHub. The PR leaves draft only through github.mjs ready, after the push.'
-  if (/\bgit\b(?:\s+(?:-[cC]|--git-dir|--work-tree|--namespace|--exec-path|--config-env)(?:\s+|=)\S+|\s+-{1,2}[\w-]+(?:=\S+)?)*\s+push\b/.test(command))
-    return `story-loop: pushes go through the publisher, which pushes the checked commit to the story branch only: node "${join(HERE, 'publish.mjs')}"`
+  for (const part of splitCommand(command)) {
+    if (MERGE.test(part) || (API.test(part) && (API_WRITE.test(part) || !/\/merge\s*$/.test(part))))
+      return 'story-loop never merges; a human does that on GitHub. The PR leaves draft only through github.mjs ready, after the push.'
+    if (PUSH.test(part))
+      return `story-loop: pushes go through the publisher, which pushes the checked commit to the story branch only: node "${join(HERE, 'publish.mjs')}"`
+    if (GH_PR('review').test(part) && /\s(?:-a|--approve)\b/.test(part)) return 'story-loop never approves a PR; another developer does.'
+    if (GH_PR('edit').test(part) && /\s(?:-B|--base)\b/.test(part)) return 'story-loop: the PR\'s base is the run\'s (loop.mjs put base, with the human); it is not changed on GitHub behind the run.'
+    if (GH_PR('close|reopen').test(part)) return 'story-loop does not close or reopen the PR; that is the human\'s call.'
+    if (GH_PR('create').test(part) && !/\s(?:-d|--draft)\b/.test(part)) return 'story-loop opens the PR as a draft (gh pr create --draft); it leaves draft only through github.mjs ready, after the push.'
+    if (NO_VERIFY.test(part)) return 'story-loop: commits follow the repo\'s hooks; fix what they refuse instead of --no-verify.'
+  }
   return null
+}
+
+// A tool that writes to GitHub around the publisher and the GitHub helper.
+export function checkTool(tool, ti = {}) {
+  if (/^mcp__.*github.*__(merge_pull_request|push_files|create_or_update_file|delete_file|update_pull_request_branch)$/i.test(tool))
+    return 'story-loop: pushes go through publish.mjs and merges are a human\'s; this GitHub tool writes around them.'
+  if (/^mcp__.*github.*__create_pull_request_review$/i.test(tool) && /approve/i.test(String(ti.event ?? ''))) return 'story-loop never approves a PR; another developer does.'
+  return null
+}
+
+// What a worker may not do: the conductor's moves. It runs tests and the loop's measuring
+// tools when its brief says so; it never records a gate, commits, publishes or starts agents.
+const WORKER_LOOP = /\bnode\b[^\n;&|]*\b(?:loop\.mjs["']?\s+(?:start|pass|skip|block|wait|back|put|checks|note|end|review|mutant|quality|finding|signoff|walkthrough|verification|angles|reopen|acquire|handled|followup|init)\b|publish\.mjs|github\.mjs)/
+export function workerProblem(tool, ti = {}) {
+  if (tool === 'Agent' || tool === 'Task') return 'story-loop: a worker does not start agents; report back and the conductor delegates.'
+  if (tool !== 'Bash') return null
+  const command = String(ti.command ?? '')
+  if (WORKER_LOOP.test(command)) return 'story-loop: recording the run, committing and publishing are the conductor\'s; report what you did and the conductor records it.'
+  if (splitCommand(command).some(part => new RegExp(CMD + String.raw`git\b` + GIT_OPTS + String.raw`\s+commit\b`).test(part))) return 'story-loop: workers do not commit; the conductor commits accepted work.'
+  return null
+}
+
+// Where each simple command of a shell command runs: a `cd` moves the ones after it, a
+// `git -C` only its own. null where it cannot be read ($VAR, `cd -`, globs).
+export function partDirs(command, cwd) {
+  let here = cwd
+  const outer = [] // a `( … )` subshell's cd ends with it
+  return splitCommand(command).map(part => {
+    if (part.startsWith('(')) outer.push(here)
+    const leave = () => { if (/\)\s*$/.test(part) && outer.length) here = outer.pop() }
+    const cd = part.match(/^[({\s]*cd\s+("[^"]*"|'[^']*'|[^\s;&|)]+)/)
+    const gitC = part.match(/\bgit\s+-C\s+("[^"]*"|'[^']*'|\S+)/)
+    const target = raw => {
+      const r = raw.replace(/^(["'])(.*)\1$/, '$2')
+      return /[$`*?]/.test(r) || r === '-' ? null : resolve(here ?? cwd, r.replace(/^~(?=\/|$)/, homedir()))
+    }
+    if (cd) { here = here === null ? null : target(cd[1]); const at = here; leave(); return [part, at] }
+    const at = gitC ? (here === null ? null : target(gitC[1])) : here
+    leave()
+    return [part, at]
+  })
+}
+
+// The run that guards a directory: its checkout's, or, from a Claude Code worktree nested in
+// it (.claude/worktrees/<name>, where isolated workers run), the checkout around it.
+export function guardRoot(dir) {
+  const root = findRoot(dir)
+  if (root) return root
+  const nested = dir.match(/^(.*?)\/\.claude\/worktrees\/[^/]+/)
+  return nested ? findRoot(nested[1]) : null
 }
 
 // The board is where the human answers. An agent that reaches it (a curl, a page in the
@@ -145,7 +214,8 @@ export function checkAgent({ subagent_type: type = 'general-purpose', model } = 
         `If Codex does not know them, install them: node "${join(HERE, 'codex-agents.mjs')}"`
   }
   const allowed = MODELS.delegates
-  const profile = PROFILES[type.replace(/^story-loop:/, '')]
+  const name = type.replace(/^story-loop:/, '')
+  const profile = Object.hasOwn(PROFILES, name) ? PROFILES[name] : undefined
   if (model && !allowed.includes(model) && model !== profile)
     return `story-loop: work is delegated to ${allowed.join(', ')} only, not "${model}". ${cap(MODELS.advisor)} judgment goes through story-loop:advisor-${MODELS.advisor}.`
   if (profile) return model && model !== profile
@@ -271,9 +341,10 @@ function main() {
   // A shell command is guarded by the run of the checkout it acts in, not the session's: a push
   // that cds into another repository is not this run's. Any doubt keeps the session's checkout.
   const cwd = input.cwd || process.cwd()
-  const dirs = event === 'PreToolUse' && input.tool_name === 'Bash' ? commandDirs(command, cwd) : null
-  const roots = new Set(dirs?.map(dir => findRoot(dir)))
-  const root = dirs?.length && roots.size === 1 ? [...roots][0] : findRoot(cwd)
+  const parts = event === 'PreToolUse' && input.tool_name === 'Bash' ? partDirs(command, cwd) : []
+  // The run guarding a refused command is the one of the checkout it acts in; any doubt keeps the session's.
+  const refusedIn = parts.filter(([part]) => checkCommand(part)).map(([, dir]) => guardRoot(dir ?? cwd))
+  const root = refusedIn.find(Boolean) ?? guardRoot(cwd)
   if (root) DENIED = { root, tool: input.tool_name ?? null, tool_use_id: input.tool_use_id ?? null }
   if (event === 'PreToolUse' && input.tool_name === 'Bash' && !input.agent_id && /loop\.mjs["']?\s+(init|followup|start)\b/.test(command)) {
     const model = knownModel(input.session_id)
@@ -337,8 +408,11 @@ function main() {
       if (bystander) return
       const onBoard = boardProblem(tool, ti, boardUrl(root), Boolean(input.agent_id)) ?? stateProblem(tool, ti)
       if (onBoard) deny(onBoard)
+      const outward = checkTool(tool, ti) ?? (input.agent_id ? workerProblem(tool, ti) : null)
+      if (outward) deny(outward)
       if (tool === 'Bash') {
-        const refused = checkCommand(command)
+        // A push in another repository is not the run's; a merge or approval acts on GitHub, wherever it is typed.
+        const [, refused] = parts.map(([part, dir]) => [!PUSH.test(part) || dir === null || guardRoot(dir) === root, checkCommand(part)]).find(([here, why]) => here && why) ?? []
         if (refused) deny(refused)
         if (!input.agent_id && /loop\.mjs["']?\s+acquire\b/.test(command)) return acquire(root, input.session_id, command)
         if (LOOP_WRITE.test(command) && (state === 'live' || state === 'expired'))
