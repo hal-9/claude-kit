@@ -1673,7 +1673,7 @@ export function passStamp(root, stage, run) {
 
 // ---- CLI ---------------------------------------------------------------------
 
-function status(run, root = null) {
+export function status(run, root = null) {
   const cur = current(run)
   // The same decision publication and the board use, for every gate whose stage is done.
   let gates = {}

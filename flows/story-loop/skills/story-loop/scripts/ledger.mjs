@@ -61,11 +61,14 @@ export function usage(run, events) {
   }
   const from = Date.parse(run.started_at)
   const seen = new Map() // one API message is written once per content block, with the same usage
+  const top = new Set(run.transcripts ?? [])
+  let first = null // the conductor's first call: what the session carries before the run adds anything
   for (const file of files) for (const row of jsonl(file)) {
     const u = row.message?.usage
     const ts = Date.parse(row.timestamp)
     if (row.type !== 'assistant' || !u || !(ts >= from)) continue
     seen.set(row.message.id ?? `${file}:${row.uuid}`, { ts, model: row.message.model ?? 'unknown', u })
+    if (top.has(file) && (!first || ts < first.ts)) first = { ts, context: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) }
   }
   const by_stage = {}
   const by_model = {}
@@ -75,7 +78,7 @@ export function usage(run, events) {
     b.cache_read += u.cache_read_input_tokens ?? 0; b.output += u.output_tokens ?? 0
   }
   for (const { ts, model, u } of seen.values()) { add(by_stage, stageAt(ts), u); add(by_model, model, u) }
-  return { messages: seen.size, by_stage, by_model }
+  return { messages: seen.size, by_stage, by_model, first_context: first?.context ?? null }
 }
 
 // What one run adds to the ledger. Counts only; no code, no findings text beyond the lessons.
@@ -197,6 +200,12 @@ export function summary(entries, handled = {}) {
     const verification = withUsage.reduce((n, e) => n + VERIFICATION.reduce((m, id) => m + total(e.usage.by_stage[id]), 0), 0)
     lines.push('', `Tokens (${withUsage.length} run${withUsage.length === 1 ? '' : 's'} with a transcript): ${Math.round(all / withUsage.length).toLocaleString('en')} per run, ` +
       `${all ? Math.round(100 * verification / all) : 0}% in the stages that check the work`)
+    // Every call of the run pays for what the session started with: plugins, MCP tools, CLAUDE.md.
+    const firsts = withUsage.map(e => e.usage.first_context).filter(Number.isFinite)
+    if (firsts.length) {
+      const median = firsts.sort((a, b) => a - b)[firsts.length >> 1]
+      lines.push(`Context at the conductor's first call: ${Math.round(median / 1000)}k tokens (median)${median > 60_000 ? '; above 60k every call pays for it: switch off plugins and MCP servers the run does not use' : ''}`)
+    }
   } else lines.push('', 'Tokens: no run recorded a transcript yet')
   return lines.join('\n')
 }

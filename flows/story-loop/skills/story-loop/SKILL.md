@@ -1250,13 +1250,13 @@ review, rely on that and end the turn. Otherwise run `GH copilot-wait` in the
 background and end the turn; it polls every page of reviews for a submitted
 Copilot review of exactly the published commit, retries rate limits and
 provider errors with backoff, stops on auth or malformed answers, and exits 3
-after 30 minutes (`--minutes` to change). On your next turn run it again: it
+after 15 minutes (`--minutes` to change; Copilot usually answers within ten). On your next turn run it again: it
 resumes from the recorded request.
 
 - Exit 0 → `LOOP start copilot_review`, `LOOP pass copilot_review "<n comments>"`
   (the script checks the recorded review is of the published commit).
 - Exit 3 → `LOOP skip copilot_review "<what it printed>"`: Copilot did not answer
-  in 30 minutes, or answered that it could not review; the report says so. No stop.
+  in 15 minutes, or answered that it could not review; the report says so. No stop.
 - Exit 4 → the wait belonged to an earlier attempt, an earlier request or
   another run; its result was kept under `stale/` and changed nothing. Look
   at `LOOP status` and carry on from the stage it shows.

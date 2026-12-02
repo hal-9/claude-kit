@@ -539,3 +539,12 @@ test('a worker whose result came back no longer holds the stop gate open', () =>
 test('an agent type named like an object property is not a story-loop agent', () => {
   for (const type of ['constructor', 'toString', '__proto__', 'story-loop:hasOwnProperty']) assert.ok(checkAgent({ subagent_type: type }), type)
 })
+
+test('after a compaction the conductor gets the run back from the state', () => {
+  const root = runDirWith(owned())
+  const out = fire(root, { hook_event_name: 'SessionStart', source: 'compact' })
+  const context = JSON.parse(out.stdout).hookSpecificOutput.additionalContext
+  assert.match(context, /compacted in the middle of run sc-1/)
+  assert.match(context, /contract/)
+  assert.equal(fire(root, { hook_event_name: 'SessionStart', source: 'resume' }).stdout, '')
+})

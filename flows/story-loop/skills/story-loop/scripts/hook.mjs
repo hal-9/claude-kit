@@ -11,7 +11,7 @@ import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GRAPH, LEASE_MS, findRoot, load, update, emit as emitRaw, stopReason, liveWorkers, liveHelpers, deliver, current, ownerState, gitIn, boardUrl, boardLine } from './loop.mjs'
+import { GRAPH, LEASE_MS, findRoot, load, update, emit as emitRaw, stopReason, liveWorkers, liveHelpers, deliver, current, ownerState, gitIn, boardUrl, boardLine, status } from './loop.mjs'
 import { bind, record, redact, scrub, commandSummary } from './diag.mjs'
 
 // The board feed is written whether or not diagnostics are on: everything it keeps is scrubbed first.
@@ -382,6 +382,12 @@ function main() {
     return
   }
   if (event === 'SessionStart') {
+    // A compaction summarises the conversation, the skill's rules and the run's ids with it:
+    // the conductor gets the run back from the state, which is what it trusts anyway.
+    if (ours && input.source === 'compact' && current(run)) return console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext:
+      `story-loop: your context was compacted in the middle of run ${run.story}. Before anything else: if the story-loop skill's text is no longer above, load it again with the Skill tool (story-loop:story-loop), ` +
+      'read the stage file of the current stage again, run `loop.mjs inbox`, and go on from the state below, not from the summary. ' +
+      `Request ids, attempts and evidence are in the state; never re-derive them from memory.\n\n${status(run, root)}` } }))
     if (ours || !current(run)) return
     const who = state === 'unowned' ? 'no session owns it yet' : `session ${run.owner.session} owns it (${state === 'live' ? 'still active' : 'lease expired'})`
     return console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext:

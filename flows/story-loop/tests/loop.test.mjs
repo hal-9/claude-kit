@@ -1368,3 +1368,13 @@ test('the ledger says how often each source\'s findings were fixed, duplicates a
   assert.match(out, /codex\s+3 \/ 4\s+75%/)
   assert.match(out, /angle standards\s+1 \/ 10\s+10%/)
 })
+
+test('the ledger keeps what the session carried at the conductor\'s first call', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sl-usage-'))
+  const main = join(dir, 's.jsonl')
+  const row = (id, ts, ctx) => JSON.stringify({ type: 'assistant', timestamp: ts, message: { id, model: 'm', usage: { input_tokens: 1, cache_read_input_tokens: ctx, cache_creation_input_tokens: 0, output_tokens: 1 } } })
+  writeFileSync(main, [row('b', '2026-01-01T00:02:00Z', 200_000), row('a', '2026-01-01T00:01:00Z', 90_000)].join('\n') + '\n')
+  const u = usage({ started_at: '2026-01-01T00:00:00Z', transcripts: [main] }, [])
+  assert.equal(u.first_context, 90_001)
+  assert.match(summary([{ run: 'r', usage: u }]), /first call: 90k tokens \(median\); above 60k/)
+})

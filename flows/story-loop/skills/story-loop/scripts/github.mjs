@@ -3,7 +3,7 @@
 // reconciles instead of repeating them.
 //   node github.mjs ready                        mark the PR ready for review at the published commit
 //   node github.mjs copilot-request              ask Copilot to review the published commit
-//   node github.mjs copilot-wait [--minutes 30]  wait for that review (bounded); exit 3 on timeout
+//   node github.mjs copilot-wait [--minutes 15]  wait for that review (bounded); exit 3 on timeout
 //   node github.mjs comments                     the Copilot review's top-level comments, one JSON per line
 //   node github.mjs human-comments               what human reviewers wrote, one JSON per line, and the PR's state
 //   node github.mjs ci                           required checks on the PR head; exit 0 only when they pass
@@ -161,7 +161,7 @@ export function findReview(reviews, head) {
 // A wait that never ends is worse than one that is refused: both numbers are positive and finite.
 const positive = (value, name) => Number.isFinite(value) && value > 0 ? value : fail(`--${name} needs a positive number, got "${value}"`)
 
-export async function copilotWait(root, { minutes = 30, interval = 60 } = {}) {
+export async function copilotWait(root, { minutes = 15, interval = 60 } = {}) {
   positive(minutes, 'minutes'); positive(interval, 'interval')
   const run = load(root)
   const head = run.copilot?.head ?? fail('no Copilot review requested (github.mjs copilot-request)')
@@ -539,7 +539,7 @@ async function main([cmd, ...args]) {
     case 'ready': return console.log(ready(root))
     case 'copilot-request': return console.log(copilotRequest(root))
     case 'copilot-wait': {
-      const review = await copilotWait(root, { minutes: Number(opt('minutes') ?? 30), interval: Number(opt('interval') ?? 60) })
+      const review = await copilotWait(root, { minutes: Number(opt('minutes') ?? 15), interval: Number(opt('interval') ?? 60) })
       return console.log(`Copilot reviewed ${review.commit_id.slice(0, 7)} (review ${review.id})`)
     }
     case 'comments': return comments(root).forEach(c => console.log(JSON.stringify(c)))
