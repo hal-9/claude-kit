@@ -348,7 +348,7 @@ test('overlapping stages each get their own time; elapsed, worker time and backg
   assert.deepEqual(tokens, { w1: 500, unknown: 70 })
 })
 
-test('ledger tokens spent while parallel stages overlap go under unknown, not the stage started last', () => {
+test('ledger tokens spent while parallel stages overlap go under parallel, not the stage started last', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sl-usage-'))
   const transcript = join(dir, 's1.jsonl')
   const row = (id, ts, output) => JSON.stringify({ type: 'assistant', timestamp: ts, message: { id, model: 'opus', usage: { output_tokens: output } } })
@@ -357,6 +357,6 @@ test('ledger tokens spent while parallel stages overlap go under unknown, not th
   const events = [ev(0, 'start', 'test_review'), ev(10, 'start', 'quality'), ev(20, 'pass', 'test_review'), ev(30, 'pass', 'quality')]
   const u = usage({ started_at: '2026-01-01T01:00:00Z', transcripts: [transcript] }, events)
   assert.equal(u.by_stage.test_review.output, 1)
-  assert.equal(u.by_stage.unknown.output, 10)
+  assert.equal(u.by_stage.parallel.output, 10)
   assert.equal(u.by_stage.quality.output, 1100, 'alone again, then the last stage that ran')
 })
