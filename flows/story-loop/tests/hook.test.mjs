@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { checkCommand, checkAgent, guidanceProblem, commandDirs } from '../skills/story-loop/scripts/hook.mjs'
+import { checkCommand, checkAgent, guidanceProblem, commandDirs, boardProblem } from '../skills/story-loop/scripts/hook.mjs'
 import { newRun, save, load, move, readInbox, writeInbox, LEASE_MS } from '../skills/story-loop/scripts/loop.mjs'
 import { B } from './helpers.mjs'
 
@@ -452,4 +452,15 @@ test('Codex: work is delegated to the Codex story-loop agents by name', () => {
   const root = runDirWith(owned())
   assert.equal(fire(root, { ...codexSpawn('worker-astra'), model: 'gpt-6-astra' }).status, 0)
   assert.equal(fire(root, { ...codexSpawn('worker-sonnet'), model: 'gpt-6-astra' }).status, 2)
+})
+
+test('no agent calls the board or opens it: answering there is the human\'s', () => {
+  const url = 'http://127.0.0.1:4317/'
+  for (const command of ['curl -X POST localhost:4317/api/answer -d x', 'curl -s http://127.0.0.1:4317/ | grep token', 'wget [::1]:4317/api/steer'])
+    assert.match(boardProblem('Bash', { command }, url), /board is the human's/, command)
+  assert.match(boardProblem('mcp__claude-in-chrome__navigate', { url: 'http://localhost:4317/' }, url, true), /board is the human's/)
+  // The conductor may show the human the page; another port, or no board, is nobody's concern.
+  assert.equal(boardProblem('mcp__Claude_Browser__preview_start', { url: 'http://localhost:4317/' }, url, false), null)
+  assert.equal(boardProblem('Bash', { command: 'curl 127.0.0.1:43170/ localhost:3000/api/answer' }, url), null)
+  assert.equal(boardProblem('Bash', { command: 'curl localhost:4317/' }, null), null)
 })

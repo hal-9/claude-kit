@@ -6,7 +6,8 @@ import { spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { changedRanges, walkthroughProblem, load, update, runDir } from '../skills/story-loop/scripts/loop.mjs'
-import { repo, withRun } from './helpers.mjs'
+import { repo, withRun, boardFetch } from './helpers.mjs'
+globalThis.fetch = boardFetch()
 
 const LOOP = fileURLToPath(new URL('../skills/story-loop/scripts/loop.mjs', import.meta.url))
 const SERVER = fileURLToPath(new URL('../skills/story-loop/board/server.mjs', import.meta.url))

@@ -45,8 +45,11 @@ export const LANE = { lane: 'standard', why: 'a page and its query; cheap to cha
 // A run in `dir`, with the fields a contract records.
 export function withRun(dir, patch = {}) {
   mkdirSync(join(dir, '.start-story'), { recursive: true })
-  const run = { ...newRun('sc-1'), title: 'Thing', branch: B, pr: 7, base: 'main', repo: 'acme/app', checks: [], lane: LANE, ...patch }
+  const run = { ...newRun('sc-1'), title: 'Thing', branch: B, pr: 7, base: 'main', repo: 'acme/app', checks: [], lane: LANE, signoff: { revision: 1, asked: 1 }, ...patch }
   save(dir, run)
+  // The sign-off the human was shown: the contract passes only against it.
+  if (run.signoff) mkdirSync(runDir(dir, run), { recursive: true })
+  if (run.signoff) writeFileSync(join(runDir(dir, run), 'signoff.json'), JSON.stringify({ branch: run.branch, base: run.base, lane: run.lane, revision: 1 }))
   return run
 }
 
@@ -78,4 +81,15 @@ export function greenEvidence(run, dir) {
 // Marks the review stages as having covered the code that is HEAD now, with fixture evidence.
 export function reviewed(dir) {
   save(dir, greenEvidence(load(dir), dir))
+}
+
+// fetch, with the board's token on every state change, read from the page the board serves (as the page does).
+export function boardFetch(raw = globalThis.fetch) {
+  const tokens = new Map()
+  return async (url, opts = {}) => {
+    if (!opts.method || opts.method === 'GET' || opts.headers?.['x-board-token'] !== undefined) return raw(url, opts)
+    const origin = new URL(url).origin
+    if (!tokens.has(origin)) tokens.set(origin, (await (await raw(`${origin}/`)).text()).match(/name="board-token" content="(\w+)"/)?.[1] ?? '')
+    return raw(url, { ...opts, headers: { ...opts.headers, 'x-board-token': tokens.get(origin) } })
+  }
 }

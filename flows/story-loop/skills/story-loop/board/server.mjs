@@ -10,7 +10,7 @@ import { readFileSync, readdirSync, writeFileSync, appendFileSync, statSync, exi
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { GRAPH, paths, newRun, move, save, emit, readInbox, addNote, deliver, readResults, resultsFile, readSignoff, PATTERNS, catalog, evidenceDir, runDir, staleStages, gateProblems, headCommit, headTree, verifyReport, diffBase, imageProblem, runKey } from '../scripts/loop.mjs'
 import { record, diagDir, readEvents as readDiag } from '../scripts/diag.mjs'
@@ -18,6 +18,9 @@ import { usage, readLedger, readHandled } from '../scripts/ledger.mjs'
 import { recording, stateAt, EXPLAIN, VERBS } from './replay.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
+// Every state change carries this, read from the page the board served. Another local process
+// (an agent's curl, a page in the verifier's browser) cannot answer for the human without it.
+const TOKEN = randomBytes(16).toString('hex')
 const argv = process.argv.slice(2)
 const flag = name => { const i = argv.indexOf(`--${name}`); return i < 0 ? undefined : argv[i + 1] ?? true }
 const DEMO = argv.includes('--demo')
@@ -450,10 +453,11 @@ createServer(async (req, res) => {
     if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? '')) return text(res, 403, 'local only')
     // A page from another origin may not change anything here, even through a local Host.
     if (req.method !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return text(res, 403, 'local page only')
+    if (req.method !== 'GET' && req.headers['x-board-token'] !== TOKEN) return text(res, 403, 'the board page only: this request does not carry its token')
     const url = new URL(req.url, 'http://localhost')
     if (url.pathname === '/') {
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'" })
-      return res.end(readFileSync(join(HERE, 'index.html')))
+      return res.end(readFileSync(join(HERE, 'index.html'), 'utf8').replace('</head>', `<meta name="board-token" content="${TOKEN}">\n</head>`))
     }
     if (url.pathname === '/events') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' })

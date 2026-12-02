@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mapProblem, mapDrift, signoffProblem, lastSetup, PATTERNS, AREAS, catalog, catalogProblem, patternIndex, areasOf, detectStack, load, save, runDir, changedRanges } from '../skills/story-loop/scripts/loop.mjs'
 import { summary } from '../skills/story-loop/scripts/ledger.mjs'
-import { repo, withRun, LANE } from './helpers.mjs'
+import { repo, withRun, LANE, boardFetch } from './helpers.mjs'
+globalThis.fetch = boardFetch()
 
 const LOOP = fileURLToPath(new URL('../skills/story-loop/scripts/loop.mjs', import.meta.url))
 const SERVER = fileURLToPath(new URL('../skills/story-loop/board/server.mjs', import.meta.url))
@@ -98,7 +99,7 @@ test('a sign-off is short, names what it was chosen over, and needs the map outs
 
 test('loop.mjs signoff records a version, keeps the one before, and stops once the contract is signed', () => {
   const { dir } = repo()
-  withRun(dir)
+  withRun(dir, { signoff: undefined })
   const file = join(dir, '.start-story', 's.json')
   writeFileSync(file, JSON.stringify(signoff()))
   const out = cli(dir, 'signoff', file)
@@ -155,7 +156,7 @@ test('the index is one line per pattern, and the last run here answers the setup
 
 test('the board serves the sign-off with the version before it and the catalog entries its map names', async t => {
   const { dir } = repo()
-  withRun(dir)
+  withRun(dir, { signoff: undefined })
   const port = 45000 + (process.pid % 1000)
   const server = spawn('node', [SERVER, '--root', dir, '--port', String(port), '--no-open'], { stdio: 'ignore' })
   t.after(() => server.kill())

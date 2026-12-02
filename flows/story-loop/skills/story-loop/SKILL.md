@@ -349,7 +349,10 @@ check it belongs to this repo and to this story or issue, is a draft and open,
 note its base and head; check the head branch out here and confirm the
 checkout is clean. Read its description: when it has the seven sections and a
 human approval you can point at (a sign-off comment, or the human saying so in
-this session), use it; otherwise run the sign-off below on it. Then record the
+this session), use it; otherwise run the sign-off below on it. Either way the
+page is recorded (`LOOP signoff`) and put to the human (`LOOP wait contract
+human`): the script passes contract only on a sign-off version the human was
+asked about, whose branch, base and lane are the run's. Then record the
 fields and the check list as below and pass contract — the script checks the
 checkout is on the recorded branch.
 
@@ -1657,7 +1660,8 @@ human's answers about the test user, Copilot and the test environment.
 The hooks and scripts stop accidents and the plain spellings: a raw push,
 a merge or `gh pr ready`, a pass without evidence, a stale or partial check
 list, a second conductor, a lost write, a corrupt state file (outward commands
-wait for `LOOP recover`). They read command text, so a deliberately disguised
+wait for `LOOP recover`), an agent calling or opening the board (the human's
+answers there carry a token only the page the board served has). They read command text, so a deliberately disguised
 command (`sh -c "$(…)"`) or a write through another tool can get past them,
 and a `human:` reason is the agent's word, not proof. The firm boundary is
 on GitHub: branch protection and required reviews on the base branch.

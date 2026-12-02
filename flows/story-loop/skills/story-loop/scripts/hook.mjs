@@ -62,6 +62,18 @@ export function checkCommand(command) {
   return null
 }
 
+// The board is where the human answers. An agent that reaches it (a curl, a page in the
+// verifier's browser) could answer in the human's name, so no agent talks to it: the
+// conductor gives the human its address, and the human opens it.
+export function boardProblem(tool, ti = {}, url = null, worker = false) {
+  const port = url && new URL(url).port
+  const names = port ? new RegExp(`(?<![\\w.-])(localhost|127\\.0\\.0\\.1|\\[::1\\]|0\\.0\\.0\\.0):${port}\\b`) : null
+  const said = tool === 'Bash' ? String(ti.command ?? '') : JSON.stringify(ti)
+  if (names?.test(said) && (tool === 'Bash' || worker))
+    return 'story-loop: the board is the human\'s; agents do not call it or open it. Give the human its address (loop.mjs status prints it) and let them answer there.'
+  return null
+}
+
 function claimTitle(root, agentType) {
   // ponytail: titles are matched to workers by type in spawn order; two workers
   // of one tier starting together can swap titles. Fix with the spawn's
@@ -297,6 +309,8 @@ function main() {
       const tool = input.tool_name
       const ti = input.tool_input ?? {}
       if (bystander) return
+      const onBoard = boardProblem(tool, ti, boardUrl(root), Boolean(input.agent_id))
+      if (onBoard) deny(onBoard)
       if (tool === 'Bash') {
         const refused = checkCommand(command)
         if (refused) deny(refused)

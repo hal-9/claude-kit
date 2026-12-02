@@ -177,6 +177,8 @@ export function move(run, verb, stage, arg, reason, now = new Date().toISOString
         fail(`${stage} does not wait on the human. Decide with the advisor and go on: park a finding or a size question for the human review (the report lists it). ` +
           `Only what makes going on impossible or unsafe waits: wait ${stage} human "critical: <what>" (no browser reachable, the remote moved, a note that changes the contract)`)
       Object.assign(st, { status: 'waiting', waiting_on: arg, reason })
+      // The sign-off version the human was asked about: the contract passes only on that one.
+      if (stage === 'contract' && arg === 'human' && next.signoff?.revision) next.signoff.asked = next.signoff.revision
       break
     case 'back': {
       needReason(); mustBeCurrent()
@@ -1550,6 +1552,12 @@ export function passProblem(root, run, stage) {
       if (missing.length) return `record ${missing.join(', ')} first (loop.mjs put …)`
       if (!Array.isArray(run.checks)) return 'record the approved check list (loop.mjs checks set …)'
       if (laneProblem(run.lane)) return `record the lane the human signed off (loop.mjs put lane …): ${laneProblem(run.lane)}`
+      if (!run.signoff?.revision) return 'no sign-off on record: write signoff.json, run loop.mjs signoff <file>, then loop.mjs wait contract human'
+      if (run.signoff.asked !== run.signoff.revision) return `sign-off version ${run.signoff.revision} was never put to the human: loop.mjs wait contract human "sign-off, version ${run.signoff.revision}"`
+      const signed = readSignoff(root, run)
+      if (!signed) return 'the recorded sign-off page cannot be read; record it again with loop.mjs signoff <file>'
+      const differs = [['branch', signed.branch, run.branch], ['base', signed.base, run.base], ['lane', signed.lane?.lane, run.lane?.lane]].filter(([, a, b]) => a !== b)
+      if (differs.length) return `the run differs from what was signed: ${differs.map(([k, a, b]) => `${k} "${b}", signed "${a}"`).join(', ')}; record what was signed, or sign again`
       let branch = ''
       try { branch = gitIn(root)('rev-parse', '--abbrev-ref', 'HEAD') } catch {}
       return branch === run.branch ? null : `the checkout is on "${branch}", not the story branch "${run.branch}"`

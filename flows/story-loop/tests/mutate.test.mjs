@@ -405,7 +405,7 @@ test('R2: a mutation run started with no run active never attaches itself to one
   const { dir } = fixture('export const big = n => n > 10\n', SLOW)
   const { closed } = background(dir, { inRun: false })
   await wait(500)
-  withRun(dir, { base: 'base' })
+  withRun(dir, { base: 'base', signoff: undefined })
   const done = await closed
   assert.equal(done.code, 0, done.stderr)
   assert.deepEqual([load(dir).evidence, load(dir).ops], [{}, undefined])

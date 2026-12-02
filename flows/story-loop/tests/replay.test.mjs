@@ -5,7 +5,8 @@ import { mkdirSync, writeFileSync, readdirSync, existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { repo } from './helpers.mjs'
+import { repo, boardFetch } from './helpers.mjs'
+globalThis.fetch = boardFetch()
 import { newRun } from '../skills/story-loop/scripts/loop.mjs'
 import { recording, stateAt } from '../skills/story-loop/board/replay.mjs'
 

@@ -1264,3 +1264,22 @@ test('story_url is a web link only: the board links the title to it', () => {
   assert.equal(cli(dir, 'put', 'story_url', 'https://app.shortcut.com/acme/story/1').status, 0)
   assert.equal(load(dir).story_url, 'https://app.shortcut.com/acme/story/1')
 })
+
+test('the contract passes only on a sign-off that was put to the human and matches the run', () => {
+  const { dir } = repo()
+  withRun(dir)
+  save(dir, { ...load(dir), signoff: undefined })
+  cli(dir, 'start', 'contract')
+  assert.match(cli(dir, 'pass', 'contract').stderr, /no sign-off on record/)
+  save(dir, { ...load(dir), signoff: { revision: 2, asked: 1 } })
+  assert.match(cli(dir, 'pass', 'contract').stderr, /version 2 was never put to the human/)
+  save(dir, { ...load(dir), signoff: { revision: 2, asked: 2 }, base: 'release' })
+  assert.match(cli(dir, 'pass', 'contract').stderr, /base "release", signed "main"/)
+  save(dir, { ...load(dir), base: 'main' })
+  assert.equal(cli(dir, 'pass', 'contract').status, 0)
+})
+
+test('waiting on the human at the contract records which sign-off version they were asked about', () => {
+  const run = move(move({ ...newRun('sc-1'), signoff: { revision: 3 } }, 'start', 'contract'), 'wait', 'contract', 'human', 'sign-off, version 3')
+  assert.equal(run.signoff.asked, 3)
+})

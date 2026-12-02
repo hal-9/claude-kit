@@ -1422,6 +1422,9 @@ body[data-mood="warn"]::after { opacity: 1; }
 
 <script>
 'use strict'
+// Every state change carries the token this page was served with (server.mjs refuses it otherwise).
+{ const token = document.querySelector('meta[name="board-token"]')?.content ?? '', raw = window.fetch.bind(window)
+  window.fetch = (url, opts = {}) => opts.method && opts.method !== 'GET' ? raw(url, { ...opts, headers: { ...opts.headers, 'x-board-token': token } }) : raw(url, opts) }
 const $ = id => document.getElementById(id)
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 
