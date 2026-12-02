@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { checkCommand, checkAgent, guidanceProblem, commandDirs, boardProblem } from '../skills/story-loop/scripts/hook.mjs'
+import { checkCommand, checkAgent, guidanceProblem, commandDirs, boardProblem, stateProblem } from '../skills/story-loop/scripts/hook.mjs'
 import { newRun, save, load, move, readInbox, writeInbox, LEASE_MS } from '../skills/story-loop/scripts/loop.mjs'
 import { B } from './helpers.mjs'
 
@@ -463,4 +463,38 @@ test('no agent calls the board or opens it: answering there is the human\'s', ()
   assert.equal(boardProblem('mcp__Claude_Browser__preview_start', { url: 'http://localhost:4317/' }, url, false), null)
   assert.equal(boardProblem('Bash', { command: 'curl 127.0.0.1:43170/ localhost:3000/api/answer' }, url), null)
   assert.equal(boardProblem('Bash', { command: 'curl localhost:4317/' }, null), null)
+})
+
+test('the run state is written by loop.mjs only: no edit, shell write or delete of it mid-run', () => {
+  for (const command of ['git clean -fdx', 'git clean -fdX', 'git stash --all', 'git stash push -a -m x', 'rm -rf .start-story', 'rm -rf ./.start-story/',
+    'rm -r .start-story/sc-1', 'mv .start-story /tmp/x', "sed -i '' 's/a/b/' .start-story/active.json", "echo '{}' > .start-story/active.json",
+    "jq '.x=1' .start-story/active.json > t && mv t .start-story/active.json", 'cp /tmp/x .start-story/sc-1/inbox.json', 'jq . .start-story/active.json | sponge .start-story/active.json'])
+    assert.match(stateProblem('Bash', { command }), /written by loop\.mjs only/, command)
+  for (const command of ['git clean -fd', 'git stash push -m wip', 'cat .start-story/active.json', 'node loop.mjs signoff .start-story/sc-1/signoff.json',
+    'rm .start-story/sc-1/evidence/step1-a.png', 'ls .start-story', 'grep -c x .start-story/events.jsonl', 'git status 2>&1 | head'])
+    assert.equal(stateProblem('Bash', { command }), null, command)
+  assert.match(stateProblem('Write', { file_path: '/r/.start-story/active.json' }), /loop\.mjs only/)
+  assert.match(stateProblem('Edit', { file_path: '/r/.start-story/sc-1/inbox.json' }), /loop\.mjs only/)
+  assert.equal(stateProblem('Write', { file_path: '/r/.start-story/sc-1/signoff.json' }), null)
+  // Through the hook, for a worker too.
+  const root = runDirWith(owned())
+  assert.equal(fire(root, { ...bash('git clean -fdx'), agent_id: 'w1', agent_type: 'story-loop:worker-haiku' }).status, 2)
+})
+
+test('the stop gate fails closed once: unreadable state or notes hold the session, a second stop goes', () => {
+  const root = runDirWith(owned())
+  writeFileSync(join(root, '.start-story', 'active.json'), '{oops')
+  const stop = fire(root, { hook_event_name: 'Stop' })
+  assert.match(JSON.parse(stop.stdout).reason, /cannot be read.*recover/)
+  assert.equal(fire(root, { hook_event_name: 'Stop', stop_hook_active: true }).stdout, '')
+  const notes = runDirWith(owned())
+  writeInbox(notes, load(notes), [{ id: 'n1', status: 'queued', kind: 'note', text: 'x' }])
+  writeFileSync(join(notes, '.start-story', 'sc-1', 'inbox.json'), '[{"id":')
+  assert.match(JSON.parse(fire(notes, { hook_event_name: 'Stop' }).stdout).reason, /loop\.mjs inbox/)
+})
+
+test('a worker whose result came back no longer holds the stop gate open', () => {
+  const root = runDirWith({ ...owned(), live_workers: { a1: Date.now() } })
+  fire(root, { hook_event_name: 'PostToolUse', tool_name: 'Agent', tool_response: { agentId: 'a1', status: 'completed' } })
+  assert.deepEqual(load(root).live_workers, {})
 })

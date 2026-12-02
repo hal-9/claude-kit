@@ -1660,7 +1660,7 @@ human's answers about the test user, Copilot and the test environment.
 The hooks and scripts stop accidents and the plain spellings: a raw push,
 a merge or `gh pr ready`, a pass without evidence, a stale or partial check
 list, a second conductor, a lost write, a corrupt state file (outward commands
-wait for `LOOP recover`), an agent calling or opening the board (the human's
+wait for `LOOP recover`), an edit, shell write or delete of the run state (`active.json`, the notes, `git clean -x`, `git stash --all`, `rm -r .start-story`), a stop on unreadable state, an agent calling or opening the board (the human's
 answers there carry a token only the page the board served has). They read command text, so a deliberately disguised
 command (`sh -c "$(…)"`) or a write through another tool can get past them,
 and a `human:` reason is the agent's word, not proof. The firm boundary is

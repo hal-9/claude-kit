@@ -74,6 +74,28 @@ export function boardProblem(tool, ti = {}, url = null, worker = false) {
   return null
 }
 
+// The run's own state: only loop.mjs and the scripts write it. A Write to active.json, a
+// sed on it, or deleting .start-story (git clean -x, git stash --all, rm -r) would pass
+// any gate or switch every guard off, so none of them runs during a run.
+const STATE_FILE = /\.start-story\/(?:active[^/\s'"]*\.json|board\.json|ports\.json|events\.jsonl|\.lock|[^/\s'"]+\/inbox\.json[^/\s'"]*)/
+const STATE_DIR = /(?:^|[\s'"=])(?:\.\/)?\.start-story(?:\/(?:[^/\s'"]+\/?)?)?\*?(?=$|[\s'";&|)])/
+const SHELL_WRITE = /(?:^|[^<>&\d])>>?(?!&)|\b(?:sed|perl)\s+(?:-\w+\s+)*-\w*i|\btee\b|\btruncate\b|\b(?:mv|cp|rm|ln|install|dd)\b/
+export function stateProblem(tool, ti = {}) {
+  const why = 'story-loop: the run\'s state is written by loop.mjs only, and it is not deleted mid-run. ' +
+    'Use the loop.mjs command for what you meant (put, finding, recover, end); to drop the run: loop.mjs end.'
+  if (EDIT_TOOLS.has(tool)) return STATE_FILE.test(String(ti.file_path ?? ti.notebook_path ?? '')) ? why : null
+  if (tool !== 'Bash') return null
+  const command = String(ti.command ?? '')
+  for (const part of command.split(/&&|\|\||;|\n|\|/)) {
+    if (/\bgit\b[^\n]*\sclean\b[^\n]*\s-\w*[xX]/.test(part) || /\bgit\b[^\n]*\sstash\b[^\n]*\s(?:--all|--include-untracked\s+--all|-\w*a\w*)\b/.test(part)) return why
+    if (/\b(?:rm|mv|rmdir|trash)\b/.test(part) && STATE_DIR.test(part)) return why
+    if (STATE_FILE.test(part) && SHELL_WRITE.test(part)) return why
+  }
+  // A redirect into a state file can follow a pipe: `jq … active.json | sponge active.json`, `… > .start-story/active.json`.
+  if (/(?:>>?|\bsponge\b|\btee\b)\s*['"]?[^\s'"]*\.start-story\/(?:active|[^/\s'"]+\/inbox)/.test(command)) return why
+  return null
+}
+
 function claimTitle(root, agentType) {
   // ponytail: titles are matched to workers by type in spawn order; two workers
   // of one tier starting together can swap titles. Fix with the spawn's
@@ -264,6 +286,10 @@ function main() {
     // Unreadable state never turns a refusal into an allow: outward commands wait for recovery.
     if (event === 'PreToolUse' && input.tool_name === 'Bash' && OUTWARD.test(command) && !/loop\.mjs["']?\s+recover\b/.test(command))
       deny(`story-loop: ${error.message}. Pushes, merges and PR changes wait until it is recovered.`)
+    // A run that cannot be read is not a run that ended: the session does not stop silently on it.
+    // Once only (stop_hook_active): a state that stays broken must not hold the session forever.
+    if (event === 'Stop' && !input.stop_hook_active)
+      console.log(JSON.stringify({ decision: 'block', reason: `story-loop: the run state cannot be read (${error.message}). Run loop.mjs recover, then go on with loop.mjs status; if it cannot be recovered, tell the human.` }))
     return
   }
   // A finished run guards nothing: it is archived at the retro, and until then it must not hold up other work.
@@ -309,7 +335,7 @@ function main() {
       const tool = input.tool_name
       const ti = input.tool_input ?? {}
       if (bystander) return
-      const onBoard = boardProblem(tool, ti, boardUrl(root), Boolean(input.agent_id))
+      const onBoard = boardProblem(tool, ti, boardUrl(root), Boolean(input.agent_id)) ?? stateProblem(tool, ti)
       if (onBoard) deny(onBoard)
       if (tool === 'Bash') {
         const refused = checkCommand(command)
@@ -359,6 +385,9 @@ function main() {
       // Notes typed on the board reach the conductor between two of its tool
       // calls. Never a worker: it would act on them without the plan.
       if (input.agent_id) return
+      // A worker whose result came back has ended, whether or not its SubagentStop arrived.
+      const done = input.tool_response
+      if ((input.tool_name === 'Agent' || input.tool_name === 'Task') && done?.agentId && done.status === 'completed') liveWorker(root, done.agentId, null)
       // `loop.mjs init` (or `followup`) created the run after its PreToolUse ran: the session that ran it owns it.
       if (state === 'unowned' && input.tool_name === 'Bash' && /loop\.mjs["']?\s+(init|followup)\b/.test(command) && input.session_id) {
         update(root, r => ownerState(r, input.session_id) === 'unowned'
@@ -374,7 +403,11 @@ function main() {
     }
     case 'Stop': {
       if (!ours) return
-      const notes = deliver(root, 'before stopping', input.session_id)
+      let notes
+      try { notes = deliver(root, 'before stopping', input.session_id) } catch (error) {
+        if (input.stop_hook_active) return console.log(JSON.stringify({ systemMessage: `story-loop: board notes could not be read (${error.message}); some may be waiting in the run's inbox.json.` }))
+        notes = `story-loop: ${error.message}. Notes the human typed on the board may be waiting in that file: run loop.mjs inbox, and tell the human if it cannot be read.`
+      }
       if (notes) { record(root, 'stop', { outcome: 'blocked', reason: 'notes from the board were waiting' }); return console.log(JSON.stringify({ decision: 'block', reason: notes })) }
       const reason = stopReason(run)
       if (!reason) {
