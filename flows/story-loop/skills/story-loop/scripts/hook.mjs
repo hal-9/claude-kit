@@ -6,7 +6,7 @@
 //   SubagentStart  / SubagentStop: forward workers appearing and leaving
 //   Stop           hand over notes; keep the conductor going until a stage waits, blocks or all pass
 //   SessionStart   / PostModelSwitch: remember the session's model; tell a new session about the run
-//   PreModelSwitch keep the conductor on its model while a run is active
+//   PreModelSwitch warn when the conductor moves to a model story-loop was not tested with
 import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -81,13 +81,27 @@ function claimTitle(root, agentType) {
 
 const MODELS = GRAPH.models
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1)
-const isConductorModel = model => new RegExp(MODELS.conductor, 'i').test(model)
+// A session on an OpenAI model is Codex CLI, which has its own conductor rule.
+const onCodex = model => /^gpt-/i.test(model)
+const isConductorModel = model => new RegExp(onCodex(model) ? MODELS.codex.conductor : MODELS.conductor, 'i').test(model)
+const conductorName = model => onCodex(model) ? MODELS.codex.label : MODELS.conductor
 const modelFile = sessionId => join(tmpdir(), `story-loop-model-${String(sessionId).replace(/[^\w-]/g, '')}`)
 const knownModel = sessionId => { try { return readFileSync(modelFile(sessionId), 'utf8').trim() } catch { return null } }
+// Any model may conduct; one story-loop was not tested with gets a warning the human sees, not a refusal.
+const untested = model => `story-loop: the conductor was tested with ${conductorName(model)}; this session is on ${model}. ` +
+  'The run goes on, but the guards cannot make a weaker model judge well: read the contract, the triage and the report closely.'
+const warn = message => console.log(JSON.stringify({ systemMessage: message }))
 
 // Returns why a delegation is refused during a run, or null. The plugin's own
 // workers carry their model in their definition; anything else must name one.
-export function checkAgent({ subagent_type: type = 'general-purpose', model } = {}) {
+export function checkAgent({ subagent_type: type = 'general-purpose', model } = {}, session = '') {
+  // Codex spawns name no model: the agent's name decides, and its file pins the model.
+  if (onCodex(session)) {
+    const names = Object.values(MODELS.codex.agents).map(a => a.name)
+    return names.includes(type) ? null
+      : `story-loop: delegate to the Codex story-loop agents (${names.join(', ')}), not "${type}": the verifier is verifier-sol, a review angle angle-sol, a search worker-luna. ` +
+        `If Codex does not know them, install them: node "${join(HERE, 'codex-agents.mjs')}"`
+  }
   const allowed = MODELS.delegates
   const profile = PROFILES[type.replace(/^story-loop:/, '')]
   if (model && !allowed.includes(model) && model !== profile)
@@ -134,6 +148,22 @@ function toolSummary(root, input) {
     subagent: ti.subagent_type, model: ti.model, description: ti.description, response,
   }
 }
+// Codex CLI sends the same events under its own tool names and shapes; they are read as
+// Claude Code's, so every rule below speaks one vocabulary. The patch text is dropped
+// here: it holds file contents, which the board and diagnostics never keep.
+// ponytail: a patch touching several files shows its first one only.
+export function normalize(input) {
+  const tool = input.tool_name ?? ''
+  const ti = input.tool_input ?? {}
+  if (tool === 'apply_patch') {
+    const file = String(ti.command ?? '').match(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/m)?.[1]
+    return { ...input, tool_name: 'Edit', tool_input: file ? { file_path: file } : {} }
+  }
+  // Codex's brief (`message`) arrives encrypted: guidanceProblem cannot read it, so it is not passed on.
+  if (/spawn_agent$/.test(tool)) return { ...input, tool_name: 'Agent', tool_input: { subagent_type: ti.agent_type, description: ti.task_name } }
+  return input
+}
+
 // One diagnostic record per hook event. Pre and post of a tool call share its
 // tool_use_id; a start with no end is a call that was cancelled or cut off.
 function diagnose(root, input, model) {
@@ -188,14 +218,14 @@ function acquire(root, session, command) {
 function main() {
   // The board's explainer is a separate read-only `claude -p`; it is never the conductor.
   if (process.env.STORY_LOOP_EXPLAINER) return
-  const input = JSON.parse(readFileSync(0, 'utf8') || '{}')
+  const input = normalize(JSON.parse(readFileSync(0, 'utf8') || '{}'))
   const event = input.hook_event_name
   const command = String(input.tool_input?.command ?? '')
 
   // Remember the session's model whenever Claude Code tells us; no other event carries it.
   if (event === 'SessionStart' && input.model) writeFileSync(modelFile(input.session_id), String(input.model))
   if (event === 'PostModelSwitch' && input.to_model) writeFileSync(modelFile(input.session_id), String(input.to_model))
-  // A run is started and advanced on the conductor's model only. An unknown model passes: we cannot see it.
+  // A run started on a model story-loop was not tested with is warned about. An unknown model passes: we cannot see it.
   // A shell command is guarded by the run of the checkout it acts in, not the session's: a push
   // that cds into another repository is not this run's. Any doubt keeps the session's checkout.
   const cwd = input.cwd || process.cwd()
@@ -205,8 +235,7 @@ function main() {
   if (root) DENIED = { root, tool: input.tool_name ?? null, tool_use_id: input.tool_use_id ?? null }
   if (event === 'PreToolUse' && input.tool_name === 'Bash' && !input.agent_id && /loop\.mjs["']?\s+(init|followup|start)\b/.test(command)) {
     const model = knownModel(input.session_id)
-    if (model && !isConductorModel(model))
-      deny(`story-loop: the conductor runs on ${MODELS.conductor}, this session is on ${model}. Ask the human to switch with /model, then continue.`)
+    if (model && !isConductorModel(model)) warn(untested(model))
   }
 
   if (!root) return
@@ -229,11 +258,10 @@ function main() {
   bind(root, run, { session: input.session_id ?? null, agent: input.agent_id ? `${input.agent_type ?? 'agent'}:${input.agent_id}` : 'conductor', stage: current(run) })
   diagnose(root, input, knownModel(input.session_id))
 
-  // The human cannot switch the conductor away mid-run by accident; ending the run lifts this.
+  // Switching the conductor mid-run to an untested model is the human's call; they are told what it means.
   if (event === 'PreModelSwitch') {
     const to = String(input.to_model ?? input.requested_model ?? '')
-    if ((ours || state === 'unowned') && current(run) && to && !isConductorModel(to))
-      deny(`story-loop: a run is active (${run.story}) and its conductor stays on ${MODELS.conductor}. End the run first (loop.mjs end) to switch.`)
+    if ((ours || state === 'unowned') && current(run) && to && !isConductorModel(to)) warn(untested(to))
     return
   }
   if (event === 'SessionStart') {
@@ -273,7 +301,7 @@ function main() {
         deny(`story-loop: session ${run.owner?.session} took over run ${run.story}; this session and its workers no longer change its code. Stop here and report what you had done.`)
       // Every refusal is decided before any write, so a busy lock can never turn one into an allow.
       if (tool === 'Agent' || tool === 'Task') {
-        const refused = (ours || state === 'unowned') && (checkAgent(ti) ?? guidanceProblem(ti, run))
+        const refused = (ours || state === 'unowned') && (checkAgent(ti, input.model) ?? guidanceProblem(ti, run))
         if (refused) deny(refused)
       }
       if (tool === 'Skill' && ours && /(^|:)modern-web-guidance$/.test(String(ti.skill ?? '')) && !run.web_guidance) {

@@ -6,10 +6,11 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { sharedTestDatabase } from './loop.mjs'
+import { GRAPH, sharedTestDatabase } from './loop.mjs'
 
+const CODEX_HOME = process.env.CODEX_HOME || join(homedir(), '.codex')
 const CODEX = join(homedir(), '.claude/plugins/marketplaces/openai-codex/plugins/codex/scripts/codex-companion.mjs')
 
 // The real world, replaceable in tests.
@@ -79,6 +80,12 @@ export const CHECKS = [
     return why ? warning('config/database.yml names one test database for every slot',
       "Name the test database after <%= ENV['TEST_ENV_NUMBER'] %> (for example sofatutor_test<%= ENV['TEST_ENV_NUMBER'] %>), then create the slots: " +
       'for n in 2 3 4; do TEST_ENV_NUMBER=$n bin/rails db:create db:schema:load RAILS_ENV=test; done') : ok('named after TEST_ENV_NUMBER')
+  }],
+  ['Codex story-loop agents', 'a run conducted from Codex CLI delegates to these agents; Codex does not load the plugin\'s own', s => {
+    if (!s.exists(CODEX_HOME)) return ok('Codex CLI not used here')
+    const dir = join(CODEX_HOME, 'agents')
+    const missing = Object.values(GRAPH.models.codex.agents).map(a => a.name).filter(name => !s.exists(join(dir, `${name}.toml`)))
+    return missing.length ? warning(`missing in ${dir}: ${missing.join(', ')}`, `Run: node ${join(dirname(fileURLToPath(import.meta.url)), 'codex-agents.mjs')}   (needed only to run story-loop from Codex CLI).`) : ok(dir)
   }],
   ['A second model for the review', 'second review: a reviewer from another vendor catches what Claude misses in its own work', s => {
     const fallback = 'Without it the second review still runs, by a fresh Claude on another model, which is weaker. '

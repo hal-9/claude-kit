@@ -35,6 +35,18 @@
   "models": {
     "conductor": "opus",
     "delegates": ["opus", "sonnet", "haiku"],
-    "advisor": "fable"
+    "advisor": "fable",
+    "codex": {
+      "conductor": "^gpt-6(\\.\\d+)?-(sol|astra)$", "label": "gpt-6 Sol or Astra",
+      "agents": {
+        "worker-haiku": { "name": "worker-luna", "model": "gpt-6-luna" },
+        "worker-sonnet": { "name": "worker-astra", "model": "gpt-6-astra" },
+        "worker-opus": { "name": "worker-sol", "model": "gpt-6-sol" },
+        "worker-opus-max": { "name": "worker-sol-max", "model": "gpt-6-sol" },
+        "verifier-opus": { "name": "verifier-sol", "model": "gpt-6-sol" },
+        "angle-opus": { "name": "angle-sol", "model": "gpt-6-sol" },
+        "advisor-fable": { "name": "advisor-sol", "model": "gpt-6.2-sol" }
+      }
+    }
   }
 }

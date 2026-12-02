@@ -181,22 +181,31 @@ test('work is delegated to the story-loop agents, whose names carry their model,
   assert.match(checkAgent({ subagent_type: 'story-loop:advisor-fable', model: 'opus' }), /defined on fable/)
 })
 
-test('the conductor stays on its model: runs start on it and cannot switch away', () => {
+test('an untested conductor model is warned about, never refused', () => {
   const root = mkdtempSync(join(tmpdir(), 'sl-model-'))
   const as = (session_id, input) => fire(root, { session_id, ...input })
   const init = bash('node /x/scripts/loop.mjs init SC-1')
   const sid = `t${process.pid}`
+  const warning = r => r.stdout ? JSON.parse(r.stdout).systemMessage ?? '' : ''
 
-  assert.equal(as(`${sid}-unknown`, init).status, 0)
+  const unknown = as(`${sid}-unknown`, init)
+  assert.equal(unknown.status, 0)
+  assert.equal(warning(unknown), '')
   as(`${sid}-fable`, { hook_event_name: 'SessionStart', model: 'claude-fable-5-2' })
-  assert.match(as(`${sid}-fable`, init).stderr, /conductor runs on opus/)
+  const untested = as(`${sid}-fable`, init)
+  assert.equal(untested.status, 0)
+  assert.match(warning(untested), /tested with opus.*claude-fable-5-2/)
   as(`${sid}-fable`, { hook_event_name: 'PostModelSwitch', to_model: 'claude-opus-5-5' })
-  assert.equal(as(`${sid}-fable`, init).status, 0)
+  const tested = as(`${sid}-fable`, init)
+  assert.equal(tested.status, 0)
+  assert.equal(warning(tested), '')
 
   mkdirSync(join(root, '.start-story'))
   save(root, { ...newRun('sc-1'), branch: B, ...owned(sid) })
-  assert.equal(as(sid, { hook_event_name: 'PreModelSwitch', to_model: 'claude-fable-5-2' }).status, 2)
-  assert.equal(as(sid, { hook_event_name: 'PreModelSwitch', to_model: 'claude-opus-5-5' }).status, 0)
+  const away = as(sid, { hook_event_name: 'PreModelSwitch', to_model: 'claude-fable-5-2' })
+  assert.equal(away.status, 0)
+  assert.match(warning(away), /tested with opus.*claude-fable-5-2/)
+  assert.equal(warning(as(sid, { hook_event_name: 'PreModelSwitch', to_model: 'claude-opus-5-5' })), '')
   assert.equal(as('someone-else', { hook_event_name: 'PreModelSwitch', to_model: 'claude-fable-5-2' }).status, 0)
   const spawn = type => as(sid, { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { subagent_type: type, description: 'verify' } })
   assert.equal(spawn('general-purpose').status, 2)
@@ -385,4 +394,62 @@ test('a push into another repository is not the run\'s; one into the run\'s chec
   assert.equal(fire(root, bash(`cd ${other} && cd ${root} && git${push}`)).status, 2, 'mixed targets keep the guard')
   assert.equal(fire(root, bash(`cd $HOME && git${push}`)).status, 2, 'an unreadable target keeps the guard')
   assert.equal(fire(root, bash(`git${push}`)).status, 2)
+})
+
+// ---- Codex CLI: same events, its own tool names (payload shapes captured from codex-cli 0.166) ----
+
+const patch = (root, file) => ({ hook_event_name: 'PreToolUse', tool_name: 'apply_patch',
+  tool_input: { command: `*** Begin Patch\n*** Update File: ${join(root, file)}\n@@\n-a\n+b\n*** End Patch` } })
+const codexSpawn = agent_type => ({ hook_event_name: 'PreToolUse', tool_name: 'collaborationspawn_agent',
+  tool_input: { task_name: 'verify', agent_type, message: 'gAAAA-encrypted' } })
+
+test('Codex: an apply_patch is an edit, shown on the board by its file, and refused for a retired session', () => {
+  const root = runDirWith({ ...owned('s2'), retired: ['s1'] })
+  const late = fire(root, patch(root, 'app/a.rb'))
+  assert.equal(late.status, 2)
+  assert.match(late.stderr, /no longer change its code/)
+  assert.equal(fire(root, { ...patch(root, 'app/a.rb'), session_id: 's2' }).status, 0)
+  const events = readFileSync(join(root, '.start-story', 'events.jsonl'), 'utf8')
+  assert.match(events, /"tool":"Edit","file":"app\/a.rb"/)
+  assert.doesNotMatch(events, /Begin Patch/, 'the patch text never reaches the board')
+})
+
+test('Codex: spawn_agent is checked like the Agent tool, by its agent_type', () => {
+  const root = runDirWith(owned())
+  const refused = fire(root, codexSpawn('default'))
+  assert.equal(refused.status, 2)
+  assert.match(refused.stderr, /names carry their model/)
+  assert.equal(fire(root, codexSpawn('worker-sonnet')).status, 0)
+  assert.match(readFileSync(join(root, '.start-story', 'spawns.jsonl'), 'utf8'), /"agent":"worker-sonnet","title":"verify"/)
+})
+
+test('Codex: a run on gpt-6 Sol or Astra is quiet; other models start with a warning', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sl-codex-model-'))
+  const init = bash('node /x/scripts/loop.mjs init SC-1')
+  const on = model => {
+    const session_id = `c${process.pid}-${model}`
+    fire(root, { session_id, hook_event_name: 'SessionStart', model })
+    return fire(root, { session_id, ...init })
+  }
+  for (const model of ['gpt-6-astra', 'gpt-6-sol', 'gpt-6.1-sol', 'gpt-6.2-astra']) {
+    const quiet = on(model)
+    assert.equal(quiet.status, 0, model)
+    assert.equal(quiet.stdout, '', model)
+  }
+  for (const model of ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-5.6-sol']) {
+    const warned = on(model)
+    assert.equal(warned.status, 0, model)
+    assert.match(JSON.parse(warned.stdout).systemMessage, /tested with gpt-6 Sol or Astra/, model)
+  }
+  assert.match(JSON.parse(on('claude-sonnet-5-5').stdout).systemMessage, /tested with opus/, 'Claude Code keeps its own recommendation')
+})
+
+test('Codex: work is delegated to the Codex story-loop agents by name', () => {
+  for (const type of ['worker-luna', 'worker-astra', 'worker-sol', 'worker-sol-max', 'verifier-sol', 'angle-sol', 'advisor-sol'])
+    assert.equal(checkAgent({ subagent_type: type }, 'gpt-6-astra'), null, type)
+  for (const type of ['default', 'worker', 'worker-haiku', 'story-loop:worker-opus'])
+    assert.match(checkAgent({ subagent_type: type }, 'gpt-6-astra'), /Codex story-loop agents \(worker-luna, .*codex-agents\.mjs/, type)
+  const root = runDirWith(owned())
+  assert.equal(fire(root, { ...codexSpawn('worker-astra'), model: 'gpt-6-astra' }).status, 0)
+  assert.equal(fire(root, { ...codexSpawn('worker-sonnet'), model: 'gpt-6-astra' }).status, 2)
 })

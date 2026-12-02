@@ -72,3 +72,15 @@ test('unignored run files and signing that does not work are blockers, not warni
   const unsigned = diagnose(healthy({ run: { 'git config --get commit.gpgsign': { ok: false, out: '' } } }))
   assert.equal(statusOf(unsigned, 'Commits can be signed'), 'warning')
 })
+
+test('Codex agents: missing ones are a warning with the install command; no Codex CLI here is fine', () => {
+  const codexHome = process.env.CODEX_HOME || `${process.env.HOME}/.codex`
+  assert.equal(statusOf(diagnose(healthy()), 'Codex story-loop agents'), 'ok')
+  const missing = diagnose(healthy({ missing: ['worker-sol.toml'] }))
+  assert.equal(statusOf(missing, 'Codex story-loop agents'), 'warning')
+  assert.match(render(missing), /missing in .*agents: worker-sol\n/)
+  assert.match(render(missing), /node .*codex-agents\.mjs/)
+  const unused = diagnose(healthy({ missing: [codexHome] }))
+  assert.equal(statusOf(unused, 'Codex story-loop agents'), 'ok')
+  assert.match(render(unused), /Codex CLI not used here/)
+})
