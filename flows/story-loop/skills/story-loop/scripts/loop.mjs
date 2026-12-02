@@ -807,6 +807,15 @@ const sameEnvironment = (a, b) => String(a ?? '').trim().replace(/\/+$/, '') ===
 
 const MAGIC = [[0x89, 0x50, 0x4e, 0x47], [0xff, 0xd8, 0xff]]
 // A screenshot must be a real PNG/JPEG/WebP file inside the evidence folder.
+export function clipProblem(dir, file) {
+  if (typeof file !== 'string' || !/\.gif$/i.test(file)) return `clip ${file} is not a .gif file name`
+  let real, base
+  try { base = realpathSync(dir); real = realpathSync(resolve(dir, file)) } catch { return `clip ${file} does not exist` }
+  if (!real.startsWith(base + sep) || !statSync(real).isFile()) return `clip ${file} is not a file in the evidence folder`
+  const head = Buffer.alloc(6)
+  const fd = openSync(real, 'r'); readSync(fd, head, 0, 6, 0); closeSync(fd)
+  return /^GIF8[79]a$/.test(head.toString('latin1')) ? null : `clip ${file} is not a GIF`
+}
 export function imageProblem(dir, file) {
   let real, base
   try { base = realpathSync(dir); real = realpathSync(resolve(dir, String(file))) } catch { return `screenshot ${file} does not exist` }
@@ -876,6 +885,8 @@ export function verifyReport(root, run) {
       const problem = imageProblem(evidenceDir(root, run), file)
       if (problem) return `check "${r.id}": ${problem}`
     }
+    // A recording of the journey is optional; when named, it is a real GIF in the evidence folder.
+    if (r.clip !== undefined) { const problem = clipProblem(evidenceDir(root, run), r.clip); if (problem) return `check "${r.id}": ${problem}` }
     return designProblem(r, check)
   }
   const rows = results.map((r, i) => { const reason = rowProblem(r); return { id: r?.id ?? `invalid-${i + 1}`, accepted: !reason, reason } })

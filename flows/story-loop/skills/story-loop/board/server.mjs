@@ -117,7 +117,7 @@ function changes(run) {
     })
   } catch { return [] }
 }
-const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', ...(DEMO ? { '.svg': 'image/svg+xml' } : {}) }
+const IMAGE_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', ...(DEMO ? { '.svg': 'image/svg+xml' } : {}) }
 // What the gate makes of the results on disk, asked of the gate itself (verifyReport),
 // never worked out a second time here: a row is "accepted" only when it counts as
 // passing evidence for the request that is current now.
@@ -138,7 +138,8 @@ function results(run, report = gate(run)) {
       : typeof row.id !== 'string' ? 'this result has no id'
       : row.evidence !== undefined && !(Array.isArray(row.evidence) && row.evidence.every(f => typeof f === 'string')) ? 'evidence must be a list of screenshot file names'
       : null
-    const evidence = problem ? [] : (row.evidence ?? []).map(file => `/evidence/${encodeURIComponent(basename(file))}`)
+    // A recorded journey (clip) is shown after the screenshots, as one more picture of the check.
+    const evidence = problem ? [] : [...(row.evidence ?? []), ...(typeof row.clip === 'string' ? [row.clip] : [])].map(file => `/evidence/${encodeURIComponent(basename(file))}`)
     if (problem) return { ...row, id: typeof row.id === 'string' ? row.id : `invalid-${i + 1}`, step: Number.isInteger(row.step) ? row.step : 0, verdict: 'blocked', note: `Invalid result in results.json: ${problem}.`, evidence, accepted: false, rejected: problem }
     // The demo has no gate to ask; there a pass is taken as the script wrote it.
     const judged = report ? report.rows[i] : { accepted: row.verdict === 'pass', reason: null }

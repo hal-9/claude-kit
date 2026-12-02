@@ -927,6 +927,11 @@ installed, add its *The captures* and *The claims* sections to the brief):
 - **Screenshot the end state, full page**, at the case's viewport, saved as
   PNG, JPEG or WebP in `.start-story/<story>/evidence/`, named
   `step<n>-<case>.png`. One screenshot of the failure too, when there is one.
+- **Record the journey when the browser can** (Claude in Chrome's `gif_creator`):
+  one GIF per check, from the first click to the end state, saved in the same
+  folder as `step<n>-<case>.gif` and named in the result's `clip`. The board
+  shows it beside the screenshots, and with `pr` sharing the report attaches it:
+  a reviewer sees the feature work without running it. No recorder, no clip.
 - Check the console and failed requests; ignore requests the browser aborted
   on navigation.
 - **Never claim a check that did not run.** A disabled control, a silent no-op
