@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, existsSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, existsSync, readdirSync, rmSync, appendFileSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -1427,4 +1427,19 @@ test('a check\'s clip is a real GIF inside the evidence folder', () => {
   assert.match(clipProblem(dir, 'step1-b.gif'), /is not a GIF/)
   assert.match(clipProblem(dir, 'step1-a.png'), /not a \.gif/)
   assert.match(clipProblem(dir, '../x.gif'), /does not exist|not a file in the evidence folder/)
+})
+
+test('hard decisions go on the run\'s ledger line, and ledger --decisions lists them newest first for the next contract', () => {
+  const { dir } = repo()
+  withRun(dir, { lane: { ...LANE, hard: ['users.plan is a string enum', 'the export is async'] }, started_at: '2026-01-02T00:00:00Z' })
+  writeFileSync(join(dir, '.start-story', 'sc-1', 'signoff.json'), JSON.stringify({ decisions: [{ title: 'the export is async', chose: 'a background job', over: 'a synchronous download', why: 'large accounts time out', advisor: 'x' }] }))
+  assert.deepEqual(ledgerEntry(dir, load(dir)).decisions, { hard: ['users.plan is a string enum', 'the export is async'],
+    signed: [{ title: 'the export is async', chose: 'a background job', over: 'a synchronous download', why: 'large accounts time out' }] })
+  assert.equal(ledgerEntry(dir, { ...load(dir), lane: { ...LANE, hard: [] }, story: 'sc-none' }).decisions, null)
+  assert.equal(cli(dir, 'end').status, 0)
+  mkdirSync(dirname(ledgerFile(dir)), { recursive: true })
+  appendFileSync(ledgerFile(dir), JSON.stringify({ run: 'newer', story: 'sc-2', pr: 9, started_at: '2026-02-01T00:00:00Z', decisions: { hard: ['a public API field'], signed: [] } }) + '\n')
+  const out = cli(dir, 'ledger', '--decisions').stdout
+  assert.match(out, /sc-2 \(PR #9\), 2026-02-01:\n    - hard: a public API field\n  sc-1 \(PR #7\), 2026-01-02:\n    - the export is async: chose a background job over a synchronous download, because large accounts time out\n    - hard: users\.plan is a string enum/)
+  assert.doesNotMatch(out, /Sent back|Lessons/)
 })

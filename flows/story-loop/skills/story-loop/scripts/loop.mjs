@@ -12,7 +12,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bind, record, toggle, exportBundle, diagDir, readEvents, readManifest, scrub, sanitizeOutput } from './diag.mjs'
-import { appendLedger, readLedger, summary as ledgerSummary, lessons as ledgerLessons, ledgerFile, readHandled, markHandled, frictionCounts } from './ledger.mjs'
+import { appendLedger, readLedger, summary as ledgerSummary, lessons as ledgerLessons, decisions as ledgerDecisions, ledgerFile, readHandled, markHandled, frictionCounts } from './ledger.mjs'
 import { acquire } from './lease.mjs'
 
 export const GRAPH = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'graph.json'), 'utf8'))
@@ -2086,6 +2086,7 @@ function main(argv) {
   if (verb === 'ledger') {
     const at = findRoot() ?? repoRoot()
     if (args[0] === '--lessons') return console.log(ledgerLessons(readLedger(at), readHandled(at)))
+    if (args[0] === '--decisions') return console.log(ledgerDecisions(readLedger(at)))
     return console.log(`${ledgerSummary(readLedger(at), readHandled(at))}\n\n(${ledgerFile(at)})`)
   }
   // A check built for a lesson landed: the pattern is marked handled, so a later run that hits it again shows the check did not hold.

@@ -91,7 +91,16 @@ export function frictionCounts(events) {
     by_stage: count(f, e => e.stage ?? 'none'), by_program: count(of('tool'), e => e.program ?? 'unknown') }
 }
 
-// What one run adds to the ledger. Counts only; no code, and no text beyond the lessons, the friction items and the cleanup entries.
+// The hard decisions a run was signed off with: the lane's `hard` list and the sign-off page's
+// decisions (chose / over / why). The next contract's advisor reads them (`loop.mjs ledger --decisions`).
+function decisionsOf(root, run) {
+  let signed = []
+  try { signed = JSON.parse(readFileSync(join(root, '.start-story', run.story, 'signoff.json'), 'utf8')).decisions ?? [] } catch { /* no page recorded */ }
+  const hard = Array.isArray(run.lane?.hard) ? run.lane.hard : []
+  return hard.length || signed.length ? { hard, signed: signed.map(d => ({ title: d.title, chose: d.chose, over: d.over, why: d.why })) } : null
+}
+
+// What one run adds to the ledger. Counts only; no code, and no text beyond the lessons, the friction items, the cleanup entries and the hard decisions.
 export function ledgerEntry(root, run, { ended = false, now = new Date().toISOString() } = {}) {
   const events = jsonl(join(root, '.start-story', 'events.jsonl'))
   const findings = run.findings ?? []
@@ -109,6 +118,7 @@ export function ledgerEntry(root, run, { ended = false, now = new Date().toISOSt
     checks: Array.isArray(run.checks) ? run.checks.length : null, reviewer: run.reviewer ?? null,
     lessons: run.lessons ?? [], catalog_gaps: run.catalog_gaps ?? [], usage: usage(run, events),
     cleanup: Array.isArray(run.cleanup) ? run.cleanup : null,
+    decisions: decisionsOf(root, run),
     friction: { ...frictionCounts(events), items: Array.isArray(run.friction) ? run.friction.map(x => ({ id: x.id, what: x.what })) : null },
   }
 }
@@ -174,6 +184,16 @@ export function lessons(entries, handled = {}) {
     if (after.length) out.push(`       ⚠ came back after its check landed: ${after.join(', ')}`)
     return out
   }).join('\n')
+}
+
+// The hard decisions of earlier runs, newest first and capped: what a new plan should not
+// contradict without saying so.
+export function decisions(entries, max = 10) {
+  const runs = entries.filter(e => e.decisions).sort((a, b) => String(b.started_at ?? '').localeCompare(String(a.started_at ?? ''))).slice(0, max)
+  if (!runs.length) return '  no decisions recorded yet'
+  return runs.flatMap(e => [`  ${e.story ?? e.run}${e.pr ? ` (PR #${e.pr})` : ''}, ${String(e.started_at ?? '').slice(0, 10)}:`,
+    ...e.decisions.signed.map(d => `    - ${d.title}: chose ${d.chose} over ${d.over}, because ${d.why}`),
+    ...e.decisions.hard.filter(h => !e.decisions.signed.some(d => d.title === h)).map(h => `    - hard: ${h}`)]).join('\n')
 }
 
 // What the runs so far say, in the order it is worth acting on.
