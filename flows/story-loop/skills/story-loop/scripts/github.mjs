@@ -505,12 +505,17 @@ export function promote(root, pattern, { dryRun = false } = {}) {
   const hits = readLedger(root).filter(e => (e.lessons ?? []).some(l => l.pattern === pattern))
   // A check a machine runs is cheap to build and stops the second occurrence: it is filed at the first.
   // A judgement call (review, prose) waits until it recurs, so the issue list holds what keeps happening.
-  const MACHINE = ['lint', 'type', 'test', 'api']
+  const MACHINE = ['lint', 'type', 'test', 'api', 'tooling']
+  const title = `story-loop check: ${pattern}`
+  const seen = hits.flatMap(e => e.lessons.filter(l => l.pattern === pattern).map(l => ({ ...l, story: e.story, pr: e.pr })))
+  // story-loop itself was wrong (a stage file, a worker prompt, a script): that is not the product repository's issue.
+  if (seen.some(l => l.check === 'factory'))
+    return { state: 'factory', title, body: [`story-loop was wrong here, in ${hits.length} run${hits.length === 1 ? '' : 's'}: a stage file, a worker prompt or a script.`, '',
+      `**Pattern:** \`${pattern}\``, '', '**Seen in, with what each retro proposed:**', ...seen.map(l => `- ${l.story}${l.pr ? ` (PR #${l.pr})` : ''}: ${l.proposal ?? l.note ?? 'no proposal'}`)].join('\n') }
   const machine = hits.length > 0 && hits.every(e => e.lessons.filter(l => l.pattern === pattern).every(l => MACHINE.includes(l.check)))
   hits.length >= 2 || (machine && hits.length === 1) ||
     fail(`${pattern} was seen in ${hits.length} run${hits.length === 1 ? '' : 's'}; an issue is filed at the first run for a ${MACHINE.join('/')} check, otherwise once it recurs (two or more)`)
   const repo = hits.at(-1).repo ?? fail('the ledger names no repository for these runs')
-  const title = `story-loop check: ${pattern}`
   const found = JSON.parse(gh(['issue', 'list', '-R', repo, '--state', 'all', '--search', `"${title}" in:title`, '--json', 'title,url,state,stateReason,closedAt', '--limit', '50'], root))
     .find(i => i.title === title)
   // Closed as completed means the check was built: the pattern is handled (a mark made by hand stays).
@@ -519,7 +524,6 @@ export function promote(root, pattern, { dryRun = false } = {}) {
     return { state: 'handled', title, url: found.url }
   }
   if (found) return { state: 'exists', title, url: found.url }
-  const seen = hits.flatMap(e => e.lessons.filter(l => l.pattern === pattern).map(l => ({ ...l, story: e.story, pr: e.pr })))
   const body = [
     hits.length === 1 ? 'A story-loop run was corrected for this, and a machine can catch it. Build the check now, before it comes back.'
       : `The same kind of mistake was corrected in ${hits.length} story-loop runs. Build the check that catches it, so no reviewer has to.`,
@@ -536,7 +540,8 @@ async function main([cmd, ...args]) {
   if (cmd === 'promote') {
     const pattern = args.find(a => !a.startsWith('--')) ?? fail('promote needs a pattern slug')
     const result = promote(findRoot() ?? repoRoot(), pattern, { dryRun: args.includes('--dry-run') })
-    const said = { draft: `${result.title}\n\n${result.body}`, handled: `handled (its issue was closed as completed): ${result.url}` }
+    const said = { draft: `${result.title}\n\n${result.body}`, handled: `handled (its issue was closed as completed): ${result.url}`,
+      factory: `${result.title}\n\n${result.body}\n\nThis belongs to story-loop itself, not to this repository: nothing was filed here. Give the draft to whoever maintains story-loop.` }
     return console.log(said[result.state] ?? `${result.state}: ${result.url}`)
   }
   const root = findRoot() ?? fail('no active story-loop run here')

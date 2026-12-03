@@ -879,7 +879,7 @@ test('the run ends at the retro; followup brings it back for the human review, a
   const { dir } = repo()
   const at = id => GRAPH.stages.map(s => s.id).indexOf(id)
   const upTo = (r, stage) => { for (const [id, s] of Object.entries(r.stages)) s.status = at(id) < at(stage) ? 'passed' : 'pending'; return r }
-  withRun(dir, { owner: { session: 'old', heartbeat: Date.now() }, lessons: [] })
+  withRun(dir, { owner: { session: 'old', heartbeat: Date.now() }, lessons: [], friction: [] })
   update(dir, r => upTo(r, 'retro'))
   assert.equal(cli(dir, 'start', 'retro').status, 0)
   const passed = cli(dir, 'pass', 'retro')
@@ -948,7 +948,7 @@ test('the retro names a lesson for every correction, and each run leaves one lin
   withRun(dir, {
     findings: [{ id: 'r1', source: 'codex', severity: 'major', verdict: 'fixed', commit: 'abc' }, { id: 'r2', source: 'codex', severity: 'nit', verdict: 'rejected', note: 'cosmetic' }],
     history: [{ at: 'x', from: 'second_review', to: 'build', reason: 'empty state missing', evidence: {} }],
-    tasks: [{ id: 't1', tier: 'sonnet', status: 'accepted', returns: 1 }, { id: 't2', tier: 'haiku', status: 'accepted' }],
+    tasks: [{ id: 't1', tier: 'sonnet', status: 'accepted', returns: 1 }, { id: 't2', tier: 'haiku', status: 'accepted' }], friction: [],
   })
   update(dir, r => { for (const s of Object.values(r.stages)) s.status = 'passed'; r.stages.retro.status = 'pending'; return r })
   assert.equal(cli(dir, 'start', 'retro').status, 0)
@@ -1351,8 +1351,8 @@ test('git output keeps its leading spaces and is not capped at 1 MB', () => {
 
 test('a reopen is not a round back: the retro asks no lesson for it and the ledger keeps only real rounds', () => {
   const run = { ...newRun('sc-1'), findings: [], history: [{ reopened: 'verify', attempt: 1, reason: 'list changed' }, { from: 'second_review', to: 'build', reason: 'r1' }] }
-  assert.match(lessonsProblem({ ...run, lessons: [] }) ?? '', /back:1/)
-  assert.doesNotMatch(lessonsProblem({ ...run, lessons: [] }) ?? '', /back:2/)
+  assert.match(lessonsProblem({ ...run, lessons: [], friction: [] }) ?? '', /back:1/)
+  assert.doesNotMatch(lessonsProblem({ ...run, lessons: [], friction: [] }) ?? '', /back:2/)
   assert.deepEqual(ledgerEntry('/nowhere', run).backs.map(b => `${b.from}>${b.to}`), ['second_review>build'])
 })
 

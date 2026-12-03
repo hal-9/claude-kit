@@ -81,6 +81,16 @@ export function usage(run, events) {
   return { messages: seen.size, by_stage, by_model, first_context: first?.context ?? null }
 }
 
+// What slowed the run down without being a correction, counted from its feed: tool calls
+// that failed, guard denials, refused loop.mjs commands. The hook and loop.mjs append one
+// small `friction` event each (a program, a stage, a short redacted reason), diagnostics on or off.
+export function frictionCounts(events) {
+  const f = events.filter(e => e.kind === 'friction')
+  const of = what => f.filter(e => e.what === what)
+  return { tool_failed: of('tool').length, guard_denied: of('guard').length, refused: of('refused').length,
+    by_stage: count(f, e => e.stage ?? 'none'), by_program: count(of('tool'), e => e.program ?? 'unknown') }
+}
+
 // What one run adds to the ledger. Counts only; no code, no findings text beyond the lessons.
 export function ledgerEntry(root, run, { ended = false, now = new Date().toISOString() } = {}) {
   const events = jsonl(join(root, '.start-story', 'events.jsonl'))
@@ -98,6 +108,7 @@ export function ledgerEntry(root, run, { ended = false, now = new Date().toISOSt
     quality: run.evidence?.quality ? { flags: count(Object.values(run.evidence.quality.flags ?? {}), f => f.kind), size: run.evidence.quality.size } : null,
     checks: Array.isArray(run.checks) ? run.checks.length : null, reviewer: run.reviewer ?? null,
     lessons: run.lessons ?? [], catalog_gaps: run.catalog_gaps ?? [], usage: usage(run, events),
+    friction: { ...frictionCounts(events), items: Array.isArray(run.friction) ? run.friction.map(x => ({ id: x.id, what: x.what })) : null },
   }
 }
 
@@ -194,6 +205,17 @@ export function summary(entries, handled = {}) {
   const ranked = Object.entries(sources).sort((a, b) => b[1].all - a[1].all)
   if (ranked.length) lines.push('', 'Findings fixed / found, by source (a source rarely fixed is noise to triage; tighten or drop it):',
     ...ranked.map(([source, t]) => `  ${source.padEnd(26)} ${String(t.fixed).padStart(3)} / ${String(t.all).padEnd(4)} ${t.all ? `${Math.round(100 * t.fixed / t.all)}%` : ''}`))
+  // Friction: a program that keeps failing is a missing script, seed task or recipe entry, or a stale instruction.
+  const withFriction = entries.filter(e => e.friction)
+  if (withFriction.length) {
+    const failed = withFriction.map(e => e.friction.tool_failed ?? 0)
+    const programs = {}
+    for (const e of withFriction) for (const [p, n] of Object.entries(e.friction.by_program ?? {})) { const t = programs[p] ??= { calls: 0, runs: 0 }; t.calls += n; t.runs++ }
+    const top = Object.entries(programs).sort((a, b) => b[1].calls - a[1].calls).slice(0, 8)
+    lines.push('', `Failed tool calls per run (${withFriction.length} run${withFriction.length === 1 ? '' : 's'} counted): ${failed.join(', ')}` +
+      ` · guard denials ${withFriction.reduce((n, e) => n + (e.friction.guard_denied ?? 0), 0)} · refused loop.mjs commands ${withFriction.reduce((n, e) => n + (e.friction.refused ?? 0), 0)}`)
+    if (top.length) lines.push('Programs that fail most (calls, runs):', ...top.map(([p, t]) => `  ${String(t.calls).padStart(3)}×  ${p}  (${t.runs} run${t.runs === 1 ? '' : 's'})`))
+  }
   const withUsage = entries.filter(e => e.usage)
   if (withUsage.length) {
     const all = withUsage.reduce((n, e) => n + Object.values(e.usage.by_stage).reduce((m, b) => m + total(b), 0), 0)

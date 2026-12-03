@@ -163,6 +163,10 @@ object per check id from the approved list, and nothing else returned:
   ] }
 ```
 
+The verifier may add `"friction": "<what in the brief, the app or the browser tooling was wrong, missing or slow>"`
+beside `request`, as its report's last line says; the retro reads it
+(`LOOP friction`).
+
 `design` appears only for a check that has one. `reference` is
 `figma:<key>:<node id>` for a Figma frame, or the prototype capture's file name
 (also listed in `evidence`); `verdict` is `match` or `deviates`. A `deviates`

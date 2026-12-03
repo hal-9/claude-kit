@@ -161,7 +161,8 @@ Treat a worker report as a claim to check.
    workaround is fixed at its cause, not explained.
 4. Re-run the verification yourself when it is cheap or the report is vague.
 5. **Accept**, or **return** to the same or a higher tier with a precise list
-   of defects. Count each return on the task (`"returns": 1` in
+   of defects. A report whose friction line is not "none" has its line copied
+   onto the task (`"friction":"…"` in `LOOP put tasks`): the retro reads it. Count each return on the task (`"returns": 1` in
    `LOOP put tasks`, kept when it is accepted later): the ledger judges the
    tier table by it. Take over only for a one-line correction. Two return rounds per
    task, then once to `worker-opus-max` with the failing command; still

@@ -12,7 +12,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bind, record, toggle, exportBundle, diagDir, readEvents, readManifest, scrub, sanitizeOutput } from './diag.mjs'
-import { appendLedger, readLedger, summary as ledgerSummary, lessons as ledgerLessons, ledgerFile, readHandled, markHandled } from './ledger.mjs'
+import { appendLedger, readLedger, summary as ledgerSummary, lessons as ledgerLessons, ledgerFile, readHandled, markHandled, frictionCounts } from './ledger.mjs'
 import { acquire } from './lease.mjs'
 
 export const GRAPH = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'graph.json'), 'utf8'))
@@ -21,8 +21,8 @@ export const stageFile = id => resolve(dirname(fileURLToPath(import.meta.url)), 
 export const SCHEMA = 4
 export const LEASE_MS = 15 * 60_000
 const DONE = new Set(['passed', 'skipped'])
-const JSON_KEYS = new Set(['pr', 'tasks', 'findings', 'environment', 'required_checks', 'lane', 'lessons', 'acceptance'])
-const PUT_KEYS = new Set(['acceptance', 'title', 'branch', 'pr', 'base', 'repo', 'tasks', 'findings', 'browser', 'environment', 'required_checks', 'lane', 'lessons', 'evidence_sharing', 'web_guidance', 'story_url'])
+const JSON_KEYS = new Set(['pr', 'tasks', 'findings', 'environment', 'required_checks', 'lane', 'lessons', 'acceptance', 'friction'])
+const PUT_KEYS = new Set(['acceptance', 'title', 'branch', 'pr', 'base', 'repo', 'tasks', 'findings', 'browser', 'environment', 'required_checks', 'lane', 'lessons', 'friction', 'evidence_sharing', 'web_guidance', 'story_url'])
 // Which stages may be skipped, and on whose word. Everything else needs only a reason.
 const SKIP = {
   contract: 'never', build: 'never', second_review: 'never', push: 'never', report: 'never',
@@ -1564,8 +1564,9 @@ export function humanReviewProblem(run) {
     : `PR ${run.pr} was ${String(fetched.pr_state ?? 'open').toLowerCase()} when the comments were last fetched; the review round ends when a human merges or closes it. Wait (loop.mjs wait human_review human "<what is open>") and fetch again after`)
 }
 
-// What a correction can become, from the most to the least reliable.
-export const CHECK_KINDS = ['lint', 'type', 'test', 'api', 'review', 'feature-map', 'prose', 'none']
+// What a correction can become, from the most to the least reliable. `tooling` is a script, a seed
+// task or a .devloops recipe entry in the product repo; `factory` means story-loop itself was wrong.
+export const CHECK_KINDS = ['lint', 'type', 'test', 'api', 'tooling', 'review', 'feature-map', 'factory', 'prose', 'none']
 // Every correction of this run (a finding that was fixed, a stage that sent work
 // back) is named by a lesson, and each lesson says which check would catch its
 // kind next time, or why none can.
@@ -1580,10 +1581,55 @@ export function lessonsProblem(run) {
     if (!CHECK_KINDS.includes(l.check)) return `${name} needs a check (${CHECK_KINDS.join(' | ')})`
     if (l.check === 'none' ? !l.note : !l.proposal) return l.check === 'none' ? `${name} says no check can catch this; say why (note)` : `${name} names a ${l.check} check; say what it would be (proposal)`
   }
+  // Friction is learned from like a correction: each item the conductor recorded is named in a lesson.
+  if (!Array.isArray(run.friction)) return 'record what slowed this run down first: loop.mjs friction shows it, then loop.mjs put friction \'[{"id":"x1","what":"…"}]\' (\'[]\' when nothing did)'
   const named = new Set(lessons.flatMap(l => l.from.map(String)))
-  const corrections = [...(run.findings ?? []).filter(f => f.verdict === 'fixed').map(f => String(f.id)), ...(run.history ?? []).filter(h => h.to).map((_, i) => `back:${i + 1}`)] // a reopen is not a round back
+  const corrections = [...run.friction.map(x => String(x.id)), ...(run.findings ?? []).filter(f => f.verdict === 'fixed').map(f => String(f.id)), ...(run.history ?? []).filter(h => h.to).map((_, i) => `back:${i + 1}`)] // a reopen is not a round back
   const missing = corrections.filter(c => !named.has(c))
-  return missing.length ? `${missing.length} corrections have no lesson: ${missing.join(', ')}; each fixed finding and each round sent back is named in a lesson's "from"` : null
+  return missing.length ? `${missing.length} corrections have no lesson: ${missing.join(', ')}; each fixed finding, each round sent back and each friction item is named in a lesson's "from"` : null
+}
+
+// One friction event for the run's feed: small on purpose, no output, no file contents.
+export const frictionEvent = (what, stage, program, reason) => {
+  const why = String(reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 160)
+  return { kind: 'friction', what, stage: stage ?? null, program: program ?? null, reason: why,
+    text: `${{ tool: 'failed', guard: 'refused by a guard', refused: 'refused' }[what]}: ${program ?? 'unknown'}${why ? ` (${why.slice(0, 80)})` : ''}` }
+}
+// The friction list the conductor records at the retro: what slowed the run, each named in a lesson.
+export function frictionProblem(list) {
+  if (!Array.isArray(list)) return 'friction is a JSON list: [{"id":"x1","what":"the brief named port 3000; the app ran on 3002"}], \'[]\' when nothing slowed the run'
+  const ids = new Set()
+  for (const [i, x] of list.entries()) {
+    if (!x || typeof x.id !== 'string' || !x.id.trim()) return `friction item ${i + 1} needs an id (x1), named later in a lesson's "from"`
+    if (ids.has(x.id)) return `friction id ${x.id} is used twice`
+    ids.add(x.id)
+    if (typeof x.what !== 'string' || !x.what.trim() || x.what.length > 240) return `friction ${x.id} needs "what": what was wrong, missing or slow, in one line (at most 240 characters)`
+  }
+  return null
+}
+// What slowed this run, for the retro: counts from the feed, the failures that repeated,
+// and what the workers and the verifier reported. Read-only.
+export function frictionReport(root, run) {
+  let events = []
+  try { events = readFileSync(paths(root).events, 'utf8').split('\n').flatMap(l => { try { return l ? [JSON.parse(l)] : [] } catch { return [] } }) } catch {}
+  const c = frictionCounts(events)
+  const list = o => Object.entries(o).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(', ') || 'none'
+  const groups = {}
+  for (const e of events.filter(e => e.kind === 'friction')) { const k = `${e.program ?? 'unknown'}: ${String(e.reason ?? '').slice(0, 80)}`; groups[k] = (groups[k] ?? 0) + 1 }
+  const repeated = Object.entries(groups).filter(([, n]) => n > 1).sort((a, b) => b[1] - a[1])
+  const said = x => typeof x === 'string' && x.trim() && !/^none\.?$/i.test(x.trim())
+  const workers = (run.tasks ?? []).filter(t => said(t.friction)).map(t => `  ${t.id}${t.tier ? ` (${t.tier})` : ''}: ${t.friction}`)
+  const dir = runDir(root, run)
+  const files = [resultsFile(root, run), ...(() => { try { return readdirSync(join(dir, 'attempts')).map(a => join(dir, 'attempts', a, 'results.json')) } catch { return [] } })()]
+  const verifier = files.flatMap(f => { try { const d = JSON.parse(readFileSync(f, 'utf8')); return said(d?.friction) ? [`  verifier (${d.request ?? 'no request'}): ${d.friction}`] : [] } catch { return [] } })
+  return [`friction in run ${run.story} (from the run's feed, diagnostics on or off):`,
+    `  ${c.tool_failed} failed tool calls · ${c.guard_denied} guard denials · ${c.refused} refused loop.mjs commands`,
+    `  by stage: ${list(c.by_stage)}`, `  failed, by program: ${list(c.by_program)}`,
+    'repeated (the same failure twice or more):', ...(repeated.length ? repeated.map(([k, n]) => `  ${n}×  ${k}`) : ['  none']),
+    'reported by workers and the verifier:', ...(workers.length || verifier.length ? [...workers, ...verifier] : ['  none']),
+    Array.isArray(run.friction) ? `recorded: ${run.friction.length ? run.friction.map(x => x.id).join(', ') : '[] (nothing slowed the run)'}`
+      : 'record what to learn from: loop.mjs put friction \'[{"id":"x1","what":"…"}]\' (\'[]\' when nothing slowed the run); name each item in a lesson\'s "from", like a correction',
+  ].join('\n')
 }
 
 // Why `stage` may not pass yet, or null. The CLI asks this before every pass.
@@ -2023,6 +2069,7 @@ function main(argv) {
   const run = load(root)
   if (!verb || verb === 'status') return console.log(status(run, root))
   if (verb === 'json') return console.log(JSON.stringify(run))
+  if (verb === 'friction') return console.log(frictionReport(root, run))
   if (verb === 'diagnostics') return diagnostics(root, run, args)
   // The hook does the actual acquire, because only it knows the session id.
   if (verb === 'acquire') return console.log(status(run, root))
@@ -2035,6 +2082,8 @@ function main(argv) {
     return result
   } catch (error) {
     record(root, MOVES.has(verb) ? 'transition' : 'cli', { verb, stage: MOVES.has(verb) ? args[0] : undefined, outcome: 'rejected', reason: error.message, args, elapsed_ms: Date.now() - started })
+    // A refusal is friction the retro reads (loop.mjs friction), diagnostics on or off. Never in the way of the refusal itself.
+    try { emit(root, frictionEvent('refused', MOVES.has(verb) && args[0] ? args[0] : current(run), `loop.mjs ${verb}`, error.message)) } catch {}
     throw error
   }
 }
@@ -2327,6 +2376,7 @@ function command(root, run, verb, args) {
     if (key === 'required_checks') Array.isArray(value) && value.every(n => typeof n === 'string' && n.trim()) || fail('required_checks is a JSON list of check names, e.g. \'["rspec","lint"]\', or \'[]\' for none')
     if (key === 'lane') { const problem = laneProblem(value); problem && fail(problem) }
     if (key === 'lessons') Array.isArray(value) || fail('lessons is a JSON list, \'[]\' when nothing was corrected')
+    if (key === 'friction') { const problem = frictionProblem(value); problem && fail(problem) }
     // The blind acceptance tests: written from the Test Steps alone, committed before the build. Later changes to them are a quality signal.
     if (key === 'acceptance') {
       value && typeof value.commit === 'string' && Array.isArray(value.files) && value.files.length && value.files.every(f => typeof f === 'string') ||

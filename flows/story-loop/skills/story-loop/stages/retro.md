@@ -6,9 +6,28 @@ prefers a check a machine runs to a sentence an agent has to remember.
 
 A correction is every finding that ended `fixed` (whoever found it: the second
 reviewer, Copilot, a board note, a human reviewer in a follow-up) and every round sent back
-(`back:1`, `back:2`, … in the order of `LOOP json`, field `history`). When
-there is at least one, start `story-loop:advisor-fable` with job `retro`, the
-corrections (each with what was wrong and how it was fixed) and the pattern
+(`back:1`, `back:2`, … in the order of `LOOP json`, field `history`).
+
+**Friction counts too.** A run can go wrong without being corrected: a worker
+that fought a stale instruction, guessed a port, or retried a failing command
+until it passed. The run keeps a small count of that whether or not
+diagnostics are on (failed tool calls, guard denials, refused `LOOP`
+commands), and every worker and the verifier end their report with a friction
+line, which you copy onto the task when you accept it (`"friction":"…"` in
+`LOOP put tasks`; the verifier writes its own into `results.json`). Read it all:
+
+```bash
+LOOP friction          # counts by stage and program, the failures that repeated, what workers and the verifier reported
+LOOP put friction '[{"id":"x1","what":"the brief named port 3000; the app ran on 3002, found by trying"}]'
+```
+
+Record each thing worth learning from as one item; `'[]'` when nothing slowed
+the run. The retro does not pass without the list, and each item is named in a
+lesson's `from` exactly like a correction.
+
+When there is at least one correction or friction item, start
+`story-loop:advisor-fable` with job `retro`, the corrections (each with what
+was wrong and how it was fixed), what `LOOP friction` printed and the pattern
 slugs `LOOP ledger` already knows; build the lessons from its answer. Group
 them into lessons and record them:
 
@@ -23,33 +42,39 @@ LOOP put lessons '[{"id":"l1","pattern":"missing-empty-state","from":["r2","back
   `lint` (a rule, with an error message that names the root-cause fix),
   `type`, `test` (a test or a test template), `api` (make the wrong thing
   impossible to write: a helper, a banned call, a directory boundary),
-  `review` (a judgement call no machine can make: a rule the standards
+  `tooling` (a script, a seed task or a `.devloops` recipe entry in the
+  product repo: what a worker had to work out by hand), `review` (a judgement call no machine can make: a rule the standards
   reviewer reads, as a review aspect or a `.devloops` angle with its prompt),
-  `feature-map` (the verifier had to discover it), `prose` (a line in
+  `feature-map` (the verifier had to discover it), `factory` (story-loop
+  itself was wrong: a stage file, a worker prompt, a script), `prose` (a line in
   AGENTS.md or this skill — the last resort: it is not enforceable), or `none`.
 - `proposal`: what the check would be, concretely enough to build. `none`
   takes a `note` saying why nothing can catch it. Read the repo's own checks
   first (its lint and test scripts, pre-commit hooks, CI workflow): when one
   that would have caught it exists but is not wired up or is silently broken,
-  that is the proposal, not a new check.
-- Nothing was corrected → `LOOP put lessons '[]'`.
+  that is the proposal, not a new check. A friction item with nothing to
+  learn is `none` with a note saying why: that is the honest answer, not a gap.
+- Nothing was corrected and nothing slowed the run → `LOOP put lessons '[]'`.
 
 Do not build the checks in this story's branch: they are their own change.
 Update `.start-story/feature-map.md` now for every `feature-map` lesson (it is
-local, not part of the PR). `LOOP pass retro "<n lessons>"` — refused while a
-correction has no lesson — writes the run's line to the ledger. Then run
+local, not part of the PR). `LOOP pass retro "<n lessons>"` — refused without
+the friction list, or while a correction or a friction item has no lesson —
+writes the run's line to the ledger, friction counts included. Then run
 `LOOP ledger` and tell the human, shortest first: any pattern that now shows
 in two or more runs, and the tiers that keep being returned.
 
 A pattern in two or more runs is a check worth building now, as a GitHub issue
 of its own that a later run can take (`/story-loop gh-<n>`); so is a `lint`, `type`,
-`test` or `api` lesson at its first run, since a machine check is cheap to build. For each one, run
+`test`, `api` or `tooling` lesson at its first run, since a machine check is cheap to build. For each one, run
 `GH promote <pattern> --dry-run`: `exists: <url>` means it is already filed
 (open, or closed without being done), so give the link; `handled` means its
 issue was closed as completed, and the pattern is now marked handled; otherwise
 it prints the issue's title and body. Show that draft to the human and file it only on their yes, with
 `GH promote <pattern>`. It works after the run has ended; it reads the ledger,
-not the run.
+not the run. A `factory` lesson is never filed in this repository: `GH promote`
+prints its draft and says it belongs to story-loop; hand that draft to the
+human for whoever maintains story-loop.
 
 Passing the retro ends the run: `active.json` is archived into
 `.start-story/<story>/run-<time>.json`, and the hooks stop guarding the

@@ -18,3 +18,4 @@ Rules:
   2. Files changed, one line each with what changed.
   3. Each command you ran to verify, and its outcome.
   4. Open questions or risks (if none, say "none").
+  5. Friction: what in the brief, the repo or the tooling was wrong, missing or slow (a stale instruction, a port you had to guess, a command that failed until you changed it), and what you did about it (if none, say "none").

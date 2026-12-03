@@ -377,16 +377,19 @@ the fix can have changed.
 The ledger (`<git common dir>/story-loop/ledger.jsonl`, shared by every worktree of the repository) keeps one line per run, across stories, whether or
 not diagnostics were on: the factory version, the lane, where the run was sent
 back and why, findings by source and verdict, tasks by tier and whether they
-were returned, mutant and quality outcomes, the lessons, and tokens by stage
-and model (read from the transcripts of the sessions that drove the run).
+were returned, mutant and quality outcomes, the lessons, friction (failed tool
+calls, guard denials and refused `LOOP` commands, counted from the run's feed,
+and the friction items the retro recorded), and tokens by stage and model (read
+from the transcripts of the sessions that drove the run).
 
 ```bash
 LOOP ledger            # works with or without an active run
 ```
 
 It prints the lessons by how many runs hit them, where runs go back, how often
-each tier is returned, how often each source's findings were fixed, and the share
-of tokens spent checking the work. A review angle whose findings are fixed less
+each tier is returned, how often each source's findings were fixed, failed tool
+calls per run and the programs that fail most, and the share of tokens spent
+checking the work. A review angle whose findings are fixed less
 than one time in five over three or more runs is noise: at the retro, propose
 tightening its prompt in `.devloops` (or dropping it), with its numbers. Use it
 at every retro, and before changing this skill, a stage file, a worker prompt

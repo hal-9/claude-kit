@@ -601,7 +601,7 @@ const TITLE = 'story-loop check: hardcoded-path'
 test('a judgement-call pattern seen in one run is not filed, a machine check is; at two runs the draft names every run and its proposal', () => {
   const once = ledgerWith([['a', 'sc-1', 'hardcoded-path', 'review'], ['b', 'sc-2', 'other']])
   rules([])
-  assert.throws(() => gh.promote(once, 'hardcoded-path'), /seen in 1 run; an issue is filed at the first run for a lint\/type\/test\/api check/)
+  assert.throws(() => gh.promote(once, 'hardcoded-path'), /seen in 1 run; an issue is filed at the first run for a lint\/type\/test\/api\/tooling check/)
   rules([{ match: 'issue list -R acme/app --state all', stdout: '[]' }])
   assert.match(gh.promote(ledgerWith([['a', 'sc-1', 'hardcoded-path', 'lint']]), 'hardcoded-path', { dryRun: true }).body, /a machine can catch it/)
   const twice = ledgerWith([['a', 'sc-1', 'hardcoded-path'], ['a', 'sc-1', 'hardcoded-path'], ['b', 'sc-2', 'hardcoded-path']])
@@ -635,6 +635,18 @@ test('an issue closed as completed marks its pattern handled; one closed as not 
   rules([{ match: 'issue list -R acme/app --state all', stdout: JSON.stringify(issue('COMPLETED', '2026-03-02T00:00:00Z')), times: 1 }])
   assert.deepEqual(gh.promote(root, 'hardcoded-path', { dryRun: true }), { state: 'handled', title: TITLE, url: 'https://github.com/acme/app/issues/9' })
   assert.deepEqual(readHandled(root)['hardcoded-path'], { at: '2026-03-02T00:00:00Z', by: 'https://github.com/acme/app/issues/9' })
+})
+
+test('a factory lesson is about story-loop itself: promote prints its draft and files nothing in the product repository', () => {
+  const root = ledgerWith([['a', 'sc-1', 'stale-stage-text', 'factory']])
+  rules([])
+  const out = gh.promote(root, 'stale-stage-text')
+  assert.equal(out.state, 'factory')
+  assert.match(out.body, /story-loop was wrong here[\s\S]*sc-1 \(PR #7\): rule from sc-1/)
+  assert.deepEqual(calls(), [], 'GitHub is not asked anything')
+  const cli = spawnSync('node', [GITHUB, 'promote', 'stale-stage-text'], { cwd: root, encoding: 'utf8' })
+  assert.equal(cli.status, 0, cli.stderr)
+  assert.match(cli.stdout, /belongs to story-loop itself, not to this repository: nothing was filed here/)
 })
 
 // 2026-11-26 audit, CI identity: a required check keeps its producer. The policy below

@@ -11,7 +11,7 @@ import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GRAPH, LEASE_MS, findRoot, load, update, emit as emitRaw, stopReason, liveWorkers, liveHelpers, deliver, current, ownerState, gitIn, boardUrl, boardLine, status } from './loop.mjs'
+import { GRAPH, LEASE_MS, findRoot, load, update, emit as emitRaw, stopReason, liveWorkers, liveHelpers, deliver, current, ownerState, gitIn, boardUrl, boardLine, status, frictionEvent } from './loop.mjs'
 import { bind, record, redact, scrub, commandSummary } from './diag.mjs'
 
 // The board feed is written whether or not diagnostics are on: everything it keeps is scrubbed first.
@@ -240,9 +240,11 @@ export function guidanceProblem(ti = {}, run = {}) {
 
 // A refusal never reaches the tool, so no later hook sees it: it is recorded here,
 // before the exit. record() cannot throw, so a recording failure never weakens a denial.
-let DENIED = null // { root, tool, tool_use_id } once the checkout of the event is known
+let DENIED = null // { root, tool, tool_use_id } once the checkout of the event is known; { stage, program } too once the run is known to be this session's
 const deny = message => {
   if (DENIED) record(DENIED.root, 'guard.denied', { reason: message, tool: DENIED.tool, tool_use_id: DENIED.tool_use_id })
+  // The retro counts denials whether or not diagnostics are on.
+  if (DENIED?.stage) try { emit(DENIED.root, frictionEvent('guard', DENIED.stage, DENIED.program, message)) } catch { /* the denial stands either way */ }
   console.error(message)
   process.exit(2)
 }
@@ -374,6 +376,12 @@ function main() {
   // Recording is the run's own switch (loop.mjs diagnostics on); with it off this binds to nothing.
   bind(root, run, { session: input.session_id ?? null, agent: input.agent_id ? `${input.agent_type ?? 'agent'}:${input.agent_id}` : 'conductor', stage: current(run) })
   diagnose(root, input, knownModel(input.session_id))
+  // Friction the retro reads, diagnostics on or off: this session's (and its workers') failed calls and denials.
+  if (ours && !bystander) {
+    const program = input.tool_name === 'Bash' ? commandSummary(command).program ?? 'Bash' : input.tool_name ?? null
+    DENIED = { ...DENIED, stage: current(run), program }
+    if (event === 'PostToolUseFailure' && !input.is_interrupt) try { emit(root, frictionEvent('tool', current(run), program, redact(String(input.error ?? '')))) } catch { /* a lost count never stops the session */ }
+  }
 
   // Switching the conductor mid-run to an untested model is the human's call; they are told what it means.
   if (event === 'PreModelSwitch') {
