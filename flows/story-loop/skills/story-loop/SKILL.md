@@ -386,7 +386,10 @@ from the transcripts of the sessions that drove the run).
 LOOP ledger            # works with or without an active run
 ```
 
-It prints the lessons by how many runs hit them, where runs go back, how often
+It prints, per factory version, the runs, rounds back per run, tokens per run
+(median), the share spent checking and failed tool calls per run, each with its
+run count, so a change to story-loop can be tied to a movement in its numbers
+and no trend is read into one run. Then the lessons by how many runs hit them, where runs go back, how often
 each tier is returned, how often each source's findings were fixed, failed tool
 calls per run and the programs that fail most, and the share of tokens spent
 checking the work. A review angle whose findings are fixed less

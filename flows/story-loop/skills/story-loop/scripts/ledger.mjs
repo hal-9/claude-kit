@@ -200,6 +200,7 @@ export function decisions(entries, max = 10) {
 export function summary(entries, handled = {}) {
   if (!entries.length) return 'the ledger is empty: no run has ended or reached the retro stage in this checkout yet'
   const lines = [`${entries.length} run${entries.length === 1 ? '' : 's'} · factory versions: ${[...new Set(entries.map(e => e.factory ?? 'unknown'))].join(', ')}`]
+  lines.push('', 'By factory version (each with its run count: one or two runs are not a trend):', ...versions(entries))
   lines.push('', 'Lessons by how many runs hit them (two or more: build the check now, it keeps recurring):', lessons(entries, handled))
   const gaps = Object.entries(count(entries.flatMap(e => [...new Set((e.catalog_gaps ?? []).map(g => g.toLowerCase()))]), g => g)).sort((a, b) => b[1] - a[1])
   if (gaps.length) lines.push('', 'Missing from the pattern catalog (two or more runs: write the entry in .devloops/patterns.json):', ...gaps.map(([g, n]) => `  ${String(n).padStart(2)}×  ${g}`))
@@ -251,6 +252,27 @@ export function summary(entries, handled = {}) {
     }
   } else lines.push('', 'Tokens: no run recorded a transcript yet')
   return lines.join('\n')
+}
+
+// One line per story-loop version, oldest first: what a change to story-loop did to its numbers.
+const median = list => list.length ? [...list].sort((a, b) => a - b)[list.length >> 1] : null
+const spent = e => Object.values(e.usage.by_stage).reduce((m, b) => m + total(b), 0)
+export function versions(entries) {
+  const by = new Map()
+  for (const e of [...entries].sort((a, b) => String(a.started_at ?? '').localeCompare(String(b.started_at ?? '')))) {
+    const v = e.factory ?? 'unknown'
+    by.set(v, [...(by.get(v) ?? []), e])
+  }
+  return [...by].map(([v, runs]) => {
+    const used = runs.filter(e => e.usage), counted = runs.filter(e => e.friction)
+    const all = used.reduce((n, e) => n + spent(e), 0)
+    const checking = used.reduce((n, e) => n + VERIFICATION.reduce((m, id) => m + total(e.usage.by_stage[id]), 0), 0)
+    const per = (n, d) => d ? (n / d).toFixed(1) : '–'
+    return `  ${v.padEnd(9)} ${String(runs.length).padStart(3)} run${runs.length === 1 ? ' ' : 's'} · ${per(runs.reduce((n, e) => n + (e.backs ?? []).length, 0), runs.length)} rounds back/run` +
+      ` · ${used.length ? `${Math.round(median(used.map(spent)) / 1000).toLocaleString('en')}k tokens/run (median of ${used.length})` : 'tokens –'}` +
+      ` · ${all ? `${Math.round(100 * checking / all)}% checking` : 'checking –'}` +
+      ` · ${per(counted.reduce((n, e) => n + (e.friction.tool_failed ?? 0), 0), counted.length)} failed tool calls/run${counted.length && counted.length < runs.length ? ` (of ${counted.length} counted)` : ''}`
+  })
 }
 
 // Working time per stage in one run's feed: each start until that stage passes, is skipped,

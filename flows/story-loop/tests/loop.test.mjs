@@ -1443,3 +1443,14 @@ test('hard decisions go on the run\'s ledger line, and ledger --decisions lists 
   assert.match(out, /sc-2 \(PR #9\), 2026-02-01:\n    - hard: a public API field\n  sc-1 \(PR #7\), 2026-01-02:\n    - the export is async: chose a background job over a synchronous download, because large accounts time out\n    - hard: users\.plan is a string enum/)
   assert.doesNotMatch(out, /Sent back|Lessons/)
 })
+
+test('the ledger compares factory versions: runs, rounds back, tokens, share checking and failed tool calls, each with its run count', () => {
+  const used = (build, review) => ({ by_stage: { build: { input: build }, second_review: { input: review } } })
+  const entries = [
+    { run: 'a', factory: '0.24.0', started_at: '2026-01-01', backs: [{}, {}], usage: used(600_000, 400_000) },
+    { run: 'b', factory: '0.24.0', started_at: '2026-01-02', backs: [], usage: used(300_000, 100_000) },
+    { run: 'c', factory: '0.25.0', started_at: '2026-02-01', backs: [{}], friction: { tool_failed: 3 } },
+  ]
+  const out = summary(entries)
+  assert.match(out, /By factory version \(each with its run count: one or two runs are not a trend\):\n  0\.24\.0\s+2 runs · 1\.0 rounds back\/run · 1,000k tokens\/run \(median of 2\) · 36% checking · – failed tool calls\/run\n  0\.25\.0\s+1 run  · 1\.0 rounds back\/run · tokens – · checking – · 3\.0 failed tool calls\/run/)
+})
