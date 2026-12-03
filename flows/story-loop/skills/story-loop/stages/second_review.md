@@ -121,8 +121,9 @@ follow what it says.
 Starting the stage again on the same code keeps its request, and a review
 already recorded for it: a resume after a wait reviews nothing new. A request
 is tied to the code: the same tree under another commit (an amended message)
-is the same code, and so is code where only test files changed; any changed
-source file is not. After a commit that changes code, start the stage again,
+is the same code; any changed file is not, test files included. After a commit
+that changes only tests, start the stage again: it asks for a delta review of
+the new tests. After a commit that changes other code, start the stage again,
 review again and record again.
 
 **Then triage.** Merge repeats and give every finding its verdict as

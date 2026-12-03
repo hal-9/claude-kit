@@ -367,9 +367,10 @@ Each is its own work — the mutants in the background, the browser verifier and
 the second reviewer (with its angles) as agents — and passes when its evidence
 is in. They read the same committed code; a
 commit that only adds or changes tests (test review killing a survivor) leaves
-the browser's passes and the recorded review standing. Uncommitted test files
-do not block verify or the review either. Push waits for all three. Any of
-them sending work back resets all three, and the next round reruns only what
+the browser's passes standing, but not the recorded review: tests are code
+too, so the review is reopened for a delta review of the new tests
+(`LOOP reopen`, above). Uncommitted test files do not block verify or the
+review. Push waits for all three. Any of them sending work back resets all three, and the next round reruns only what
 the fix can have changed.
 
 ## The ledger
