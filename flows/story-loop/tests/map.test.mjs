@@ -95,6 +95,15 @@ test('a sign-off is short, names what it was chosen over, and needs the map outs
   assert.equal(signoffProblem(noMap), null)
   const link = signoff(); link.screens = [{ title: 'Toggle', url: 'javascript:alert(1)' }]
   assert.match(signoffProblem(link), /web link/)
+  // the story's words against the code's names: optional, one line each
+  const words = signoff(); words.terms = [{ word: 'shelf', code: 'ReadingList (app/models/reading_list.rb)', not: 'the Shelf design-system component' }]
+  assert.equal(signoffProblem(words), null)
+  words.terms.push({ word: 'flow' })
+  assert.match(signoffProblem(words), /term 2 needs "word".*and "code"/)
+  words.terms = [{ word: 'shelf', code: 'ReadingList', not: 'x'.repeat(161) }]
+  assert.match(signoffProblem(words), /term 1 \(shelf\): "not"/)
+  words.terms = Array.from({ length: 9 }, () => ({ word: 'w', code: 'c' }))
+  assert.match(signoffProblem(words), /terms: at most 8/)
 })
 
 test('loop.mjs signoff records a version, keeps the one before, and stops once the contract is signed', () => {

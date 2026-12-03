@@ -1487,7 +1487,7 @@ function decisionsProblem(decisions, max = 8) {
 // description stays on the PR, one link away.
 export function signoffProblem(s, { exists = () => true, catalog: entries } = {}) {
   if (!s || typeof s !== 'object' || Array.isArray(s)) return 'the sign-off must be one JSON object'
-  const { goals, lane, branch, base, map, decisions = [], out = [], assumptions = [], screens = [], setup = [] } = s
+  const { goals, lane, branch, base, map, decisions = [], out = [], assumptions = [], screens = [], setup = [], terms = [] } = s
   if (!Array.isArray(goals) || !goals.length || goals.length > 7) return 'goals: one line per Test Step, at most 7'
   for (const [i, g] of goals.entries()) {
     if (!(Number.isInteger(g?.step) && g.step > 0)) return `goal ${i + 1}: step is the Test Step number`
@@ -1505,6 +1505,12 @@ export function signoffProblem(s, { exists = () => true, catalog: entries } = {}
   for (const [name, list] of [['out', out], ['assumptions', assumptions]])
     if (!Array.isArray(list) || list.length > 6 || !list.every(x => short(x, 160))) return `${name}: at most 6 lines of at most 160 characters`
   if (!Array.isArray(screens) || screens.length > 8 || !screens.every(x => short(x?.title, 60) && urlOf(x.url))) return 'screens: at most 8, each a title and a web link to the design or mock-up'
+  // The story's words against the code's names: one line each, like the rest of the page.
+  if (!Array.isArray(terms) || terms.length > 8) return 'terms: at most 8, each the story\'s word, what it is in the code, and what it is not'
+  for (const [i, t] of terms.entries()) {
+    if (!short(t?.word, 40) || !short(t.code, 160)) return `term ${i + 1} needs "word" (the story's, at most 40 characters) and "code" (what it is in the code, at most 160)`
+    if (t.not !== undefined && !short(t.not, 160)) return `term ${i + 1} (${t.word}): "not" is what it is not, at most 160 characters`
+  }
   if (!Array.isArray(setup) || setup.length > 10) return 'setup: at most 10 rows'
   for (const [i, x] of setup.entries()) {
     if (!short(x?.label, 32) || !short(x.value, 160)) return `setup ${i + 1} needs a label and a value (Browser: Chrome)`

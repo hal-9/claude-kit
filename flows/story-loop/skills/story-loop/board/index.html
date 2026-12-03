@@ -713,6 +713,8 @@ dialog.so[open] { grid-template-rows: auto minmax(0, 1fr) auto; }
 .so-goals li { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 4px 12px; align-items: baseline; padding: 11px 16px; border-top: 1px solid var(--line); font-size: 16px; }
 .so-goals li:first-child { border-top: 0; }
 .so-goals li > span:first-child { font-family: var(--mono); font-size: 13px; color: var(--ink-3); }
+.so-terms li { grid-template-columns: minmax(90px, 180px) minmax(0, 1fr); }
+.so-terms .not { color: var(--ink-3); }
 .so-dec { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 14px 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: start; }
 .so-dec[data-mark="ok"] { border-color: var(--ok); }
 .so-dec[data-mark="change"] { border-color: var(--warn); }
@@ -3291,7 +3293,7 @@ async function openSignoff() {
 function renderSignoff() {
   const { signoff: s, prev, patterns } = SO.data
   const run = S.run
-  const was = new Set([...(prev?.goals ?? []), ...(prev?.decisions ?? []), ...(prev?.out ?? []), ...(prev?.assumptions ?? [])].map(x => JSON.stringify(x)))
+  const was = new Set([...(prev?.goals ?? []), ...(prev?.decisions ?? []), ...(prev?.out ?? []), ...(prev?.assumptions ?? []), ...(prev?.terms ?? [])].map(x => JSON.stringify(x)))
   const changed = x => prev && !was.has(JSON.stringify(x)) ? el('span', { class: 'chip warn', text: 'changed' }) : null
   const mapChanged = prev && JSON.stringify(prev.map ?? null) !== JSON.stringify(s.map ?? null)
   const fresh = (s.map?.nodes ?? []).filter(n => n.state === 'new').length
@@ -3309,6 +3311,10 @@ function renderSignoff() {
       prev ? el('p', { class: 'so-new', role: 'status', text: `Version ${s.revision}, reworked after your note. What differs from the version before is marked “changed”.` }) : null),
     el('section', { class: 'so-sec' }, el('h3', { text: 'What you get' }),
       el('ol', { class: 'so-goals' }, s.goals.map(g => el('li', null, el('span', { text: g.step }), el('span', null, g.text, ' ', changed(g)), el('span', { class: 'chip', text: g.proof }))))),
+    // The story's words against the code's names: shown only when the plan names any.
+    s.terms?.length ? el('section', { class: 'so-sec' }, el('h3', { text: 'Words in this story' }),
+      el('ul', { class: 'so-goals so-terms' }, s.terms.map(t => el('li', null, el('span', { text: t.word }),
+        el('span', null, t.code, t.not ? el('span', { class: 'not', text: ` · not ${t.not}` }) : null, ' ', changed(t)))))) : null,
     s.map ? el('section', { class: 'so-sec' }, el('h3', null, 'How it will be built', mapChanged ? el('span', { class: 'chip warn', text: 'changed' }) : null),
       el('p', { text: s.map.lead }), renderMap(s.map, { patterns })) : null,
     s.decisions?.length ? el('section', { class: 'so-sec' }, el('h3', { text: 'Hard to undo' }), s.decisions.map((d, i) => soDecision(d, i, changed(d)))) : null,

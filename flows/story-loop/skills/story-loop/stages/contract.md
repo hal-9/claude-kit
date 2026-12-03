@@ -116,6 +116,7 @@ Write `.start-story/<story>/signoff.json`:
   "out": ["what this story does not do"],
   "assumptions": ["what you assumed instead of asking"],
   "screens": [{"title": "Toggle, on", "url": "<Figma frame or prototype link>"}],
+  "terms": [{"word": "shelf", "code": "ReadingList (app/models/reading_list.rb)", "not": "the Shelf component of the design system"}],
   "setup": [{"label": "Browser for verify", "value": "Chrome", "same": true},
             {"label": "Test data", "value": "bin/rails runner script/seed.rb", "ask": "Is this the right seed?"}]
 }
@@ -131,6 +132,11 @@ Write `.start-story/<story>/signoff.json`:
   lets them approve.
 - **`out` and `assumptions`**: what is left out, and what you assumed. A human
   approves with confidence when they can see the edges.
+- **`terms`** (optional): where the story's nouns differ from the code's
+  names, or mean two things, agree the words now: the story's word, what it is
+  in the code, and what it is not, one line each, at most eight. The advisor's
+  `contract` job names the ones that are ambiguous or map to another name.
+  Leave it out when the words already match; the page then shows no such part.
 - **`setup`** holds the run's practical answers (repository, browser, where
   verify tests, test data, second reviewer, how browser evidence is shared:
   `pr`, `artifact` or `none`). Run `LOOP last-setup` first: what the last run
