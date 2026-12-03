@@ -91,7 +91,7 @@ export function frictionCounts(events) {
     by_stage: count(f, e => e.stage ?? 'none'), by_program: count(of('tool'), e => e.program ?? 'unknown') }
 }
 
-// What one run adds to the ledger. Counts only; no code, no findings text beyond the lessons.
+// What one run adds to the ledger. Counts only; no code, and no text beyond the lessons, the friction items and the cleanup entries.
 export function ledgerEntry(root, run, { ended = false, now = new Date().toISOString() } = {}) {
   const events = jsonl(join(root, '.start-story', 'events.jsonl'))
   const findings = run.findings ?? []
@@ -108,6 +108,7 @@ export function ledgerEntry(root, run, { ended = false, now = new Date().toISOSt
     quality: run.evidence?.quality ? { flags: count(Object.values(run.evidence.quality.flags ?? {}), f => f.kind), size: run.evidence.quality.size } : null,
     checks: Array.isArray(run.checks) ? run.checks.length : null, reviewer: run.reviewer ?? null,
     lessons: run.lessons ?? [], catalog_gaps: run.catalog_gaps ?? [], usage: usage(run, events),
+    cleanup: Array.isArray(run.cleanup) ? run.cleanup : null,
     friction: { ...frictionCounts(events), items: Array.isArray(run.friction) ? run.friction.map(x => ({ id: x.id, what: x.what })) : null },
   }
 }

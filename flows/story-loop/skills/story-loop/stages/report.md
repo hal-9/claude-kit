@@ -63,7 +63,35 @@ the rounds each stage took, any second reviewer weaker than another vendor,
 where the browser tested and how that is tied to this commit — when the verify
 stage is stamped `unlinked`, say in plain words that the browser checks were
 not run against the reviewed code —
-and a line that the ticks are an agent's run, not a human review. Post it:
+a short *Cleanup* section (below) and a line that the ticks are an agent's run,
+not a human review.
+
+**What is left for later is recorded, not only written.** Three kinds of
+"later" leave nothing behind but a sentence: the feature flag the change ships
+behind (someone has to remove it), an accepted `workaround-comment` signal,
+and a finding rejected as a pre-existing defect (`"introduced": false`, see
+`stages/triage.md`). Give each one entry before the report:
+
+```bash
+LOOP put cleanup '[{"id":"k1","what":"remove the reading_list_v2 flag and its off arm","from":"flag:reading_list_v2","when":"two weeks at 100% with no rollback","cost":"two code paths in the list view and a check per arm"}]'
+```
+
+`from` names where it came from: `flag:<name>`, the signal id or the finding
+id. `when` is the condition under which it can be done; `cost` is what leaving
+it costs. An entry that needs no issue says why with `"no_issue"` instead of
+`cost` (the flag is removed by this team's release checklist). `LOOP pass
+report` refuses while one of the three has no entry. The report's *Cleanup*
+section says, in a few lines, what this change removed and what is to be
+removed later, each with its condition.
+
+Filing is not a gate. `GH cleanup --dry-run` prints one issue draft per entry
+(what, where to see it, what it costs, the condition) and says which are
+filed already; show the drafts to the human with the report, and file only on
+their yes: `GH cleanup <id>...` (all entries with no id). It files each once,
+however often it runs, and works after the run has ended
+(`GH cleanup --story <story>`, read from the ledger). Do not wait for the answer.
+
+Post the report:
 
 ```bash
 GH report --body-file .start-story/<story>/report.md

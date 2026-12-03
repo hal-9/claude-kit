@@ -10,6 +10,7 @@
 // Every call names the run's repository; gh's default repo and GH_REPO play no part.
 //   node github.mjs report --body-file <f> [--attach <img>]...   create or update the one report comment
 //   node github.mjs reply --map <file>           answer review threads (fixed / rejected / deferred), resolve the fixed ones
+//   node github.mjs cleanup [<id>...] [--story <story>] [--dry-run]   one issue per cleanup entry, on the human's yes
 // Each step notes the run and attempt it started in and is checked against that
 // before its result is recorded: a step that finishes after the run was ended,
 // replaced or sent back to build changes nothing (exit 4, result kept under stale/).
@@ -19,7 +20,7 @@ import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { findRoot, repoRoot, load, update, emit, baseName, runKey, opContext, opStart, opUpdate, opEnd, gateProblems, headCommit, diffBase, gitIn } from './loop.mjs'
+import { findRoot, repoRoot, storyId, load, update, emit, baseName, runKey, opContext, opStart, opUpdate, opEnd, gateProblems, headCommit, diffBase, gitIn } from './loop.mjs'
 import { bind, record } from './diag.mjs'
 import { readLedger, readHandled, markHandled } from './ledger.mjs'
 
@@ -536,6 +537,31 @@ export function promote(root, pattern, { dryRun = false } = {}) {
   return { state: 'created', title, url }
 }
 
+// What a change left for later (loop.mjs put cleanup), one issue per entry that needs one, filed on the
+// human's yes. Read from the active run, or after it ended from the story's newest ledger line. Looked
+// up by exact title first, open or closed, like promote: a retry reports the issue instead of filing it again.
+export function cleanup(root, { story = null, ids = [], dryRun = false } = {}) {
+  let run = null
+  try { const r = load(root); if (!story || r.story === story) run = r } catch { /* the run ended: the ledger has it */ }
+  const source = run ?? (story ? readLedger(root).filter(e => e.story === story).at(-1) : null) ??
+    fail(story ? `no run of ${story} in the ledger` : 'no active run here; name the story: github.mjs cleanup --story <story>')
+  const all = source.cleanup ?? []
+  const unknown = ids.filter(id => !all.some(c => c.id === id))
+  unknown.length && fail(`no cleanup entry ${unknown.join(', ')} in the run of ${source.story} (entries: ${all.map(c => c.id).join(', ') || 'none'})`)
+  const entries = all.filter(c => !c.no_issue && (!ids.length || ids.includes(c.id)))
+  if (!entries.length) return []
+  const repo = source.repo ?? fail('the run names no repository')
+  return entries.map(c => {
+    const title = `Cleanup after ${source.story}: ${c.what}`
+    const found = JSON.parse(gh(['issue', 'list', '-R', repo, '--state', 'all', '--search', `"${title}" in:title`, '--json', 'title,url,state', '--limit', '50'], root)).find(i => i.title === title)
+    if (found) return { id: c.id, state: 'exists', title, url: found.url }
+    const body = [`**What:** ${c.what}`, `**Where to see it:** ${c.where ?? c.from}`, `**What it costs while it stays:** ${c.cost}`, `**When it can be done:** ${c.when}`,
+      '', `Left for later by ${source.story}${source.pr ? ` (PR #${source.pr})` : ''}.`, '', '_Filed by story-loop (`github.mjs cleanup`)._'].join('\n')
+    if (dryRun) return { id: c.id, state: 'draft', title, body }
+    return { id: c.id, state: 'created', title, url: gh(['issue', 'create', '-R', repo, '--title', title, '--body', body], root).trim() }
+  })
+}
+
 async function main([cmd, ...args]) {
   if (cmd === 'promote') {
     const pattern = args.find(a => !a.startsWith('--')) ?? fail('promote needs a pattern slug')
@@ -543,6 +569,14 @@ async function main([cmd, ...args]) {
     const said = { draft: `${result.title}\n\n${result.body}`, handled: `handled (its issue was closed as completed): ${result.url}`,
       factory: `${result.title}\n\n${result.body}\n\nThis belongs to story-loop itself, not to this repository: nothing was filed here. Give the draft to whoever maintains story-loop.` }
     return console.log(said[result.state] ?? `${result.state}: ${result.url}`)
+  }
+  if (cmd === 'cleanup') {
+    const at = args.indexOf('--story')
+    const story = at < 0 ? null : storyId(args[at + 1] ?? fail('--story needs the story id')) ?? fail(`--story ${args[at + 1]} is not a story id (sc-123, gh-45)`)
+    const ids = args.filter((a, i) => !a.startsWith('--') && (at < 0 || i !== at + 1))
+    const done = cleanup(findRoot() ?? repoRoot(), { story, ids, dryRun: args.includes('--dry-run') })
+    if (!done.length) return console.log('no cleanup entry needs an issue')
+    return done.forEach(r => console.log(r.state === 'draft' ? `--- ${r.id} (draft, not filed)\n${r.title}\n\n${r.body}\n` : `${r.id}  ${r.state}: ${r.url}`))
   }
   const root = findRoot() ?? fail('no active story-loop run here')
   const opt = name => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args[i + 1] }
@@ -577,7 +611,7 @@ async function main([cmd, ...args]) {
       const done = reply(root, opt('map') ?? fail('reply needs --map <file>'))
       return Object.entries(done).forEach(([id, r]) => console.log(`${id}  ${r.disposition}${r.commit ? ` ${r.commit.slice(0, 7)}` : ''}`))
     }
-    default: fail('usage: github.mjs ready | copilot-request | copilot-wait [--minutes n] | comments | human-comments | ci | report --body-file <f> [--attach img]... | reply --map <file> | promote <pattern> [--dry-run]')
+    default: fail('usage: github.mjs ready | copilot-request | copilot-wait [--minutes n] | comments | human-comments | ci | report --body-file <f> [--attach img]... | reply --map <file> | promote <pattern> [--dry-run] | cleanup [<id>...] [--story <story>] [--dry-run]')
   }
 }
 

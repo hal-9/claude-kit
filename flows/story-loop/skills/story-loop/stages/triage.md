@@ -42,4 +42,6 @@ says whether this change caused it.
 
 A regression this change introduced is never out of scope because the Test
 Steps did not mention it. A pre-existing defect is noted in the report as a
-follow-up, not fixed here.
+follow-up, not fixed here: reject it with `--introduced no` (`LOOP finding <id>
+rejected "<note>" --introduced no`), and the report stage gives it a cleanup
+entry (`stages/report.md`).

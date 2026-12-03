@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { load, update } from '../skills/story-loop/scripts/loop.mjs'
-import { repo, withRun, B, greenEvidence } from './helpers.mjs'
+import { repo, withRun, B, greenEvidence, LANE } from './helpers.mjs'
 import { passProblem, FRESH } from '../skills/story-loop/scripts/loop.mjs'
 import { readEvents, diagDir } from '../skills/story-loop/scripts/diag.mjs'
 import { ledgerFile, readHandled } from '../skills/story-loop/scripts/ledger.mjs'
@@ -635,6 +635,50 @@ test('an issue closed as completed marks its pattern handled; one closed as not 
   rules([{ match: 'issue list -R acme/app --state all', stdout: JSON.stringify(issue('COMPLETED', '2026-03-02T00:00:00Z')), times: 1 }])
   assert.deepEqual(gh.promote(root, 'hardcoded-path', { dryRun: true }), { state: 'handled', title: TITLE, url: 'https://github.com/acme/app/issues/9' })
   assert.deepEqual(readHandled(root)['hardcoded-path'], { at: '2026-03-02T00:00:00Z', by: 'https://github.com/acme/app/issues/9' })
+})
+
+test('what a change leaves for later needs a cleanup entry before the report passes; GH cleanup drafts and files one issue per entry, once, also after the run', () => {
+  const { dir: root, git } = repo()
+  const head = git('rev-parse', 'HEAD')
+  withRun(root, { pushed: { state: 'confirmed', stage: 'push', sha: head }, ci: { sha: head, state: 'pass', required: [] }, report: { state: 'confirmed', sha: head, comment_id: 9 },
+    lane: { ...LANE, flag: 'reading_list_v2' },
+    findings: [{ id: 'r1', source: 'codex', severity: 'minor', verdict: 'rejected', note: 'was there before', file: 'app/x.rb', line: 4, title: 'nil name' }] })
+  update(root, r => { for (const s of Object.values(r.stages)) s.status = 'passed'; r.stages.copilot_review.status = 'skipped'; r.stages.report.status = 'running'
+    r = greenEvidence(r, root); r.walkthrough = { tree: git('rev-parse', 'HEAD^{tree}'), commit: head, merge_base: git('merge-base', 'main', 'HEAD') }
+    r.evidence.quality.flags = { 'app/x.rb:12:workaround-comment': { kind: 'workaround-comment', file: 'app/x.rb', line: 12, text: '# for now' } }
+    r.evidence.quality.dispositions = { 'app/x.rb:12:workaround-comment': 'the API is fixed upstream next month' }
+    return r })
+  // the flag and the accepted workaround need entries; a rejected finding only once triage says it was there before
+  assert.match(passProblem(root, load(root), 'report'), /2 things left for later have no cleanup entry: flag:reading_list_v2, app\/x\.rb:12:workaround-comment/)
+  assert.match(spawnSync('node', [LOOP, 'finding', 'r1', 'rejected', 'was there before', '--introduced', 'maybe'], { cwd: root, encoding: 'utf8' }).stderr, /--introduced is yes/)
+  assert.equal(spawnSync('node', [LOOP, 'finding', 'r1', 'rejected', 'was there before', '--introduced', 'no'], { cwd: root }).status, 0)
+  assert.match(passProblem(root, load(root), 'report'), /3 things left for later[^\n]*, r1;/)
+  const put = list => spawnSync('node', [LOOP, 'put', 'cleanup', JSON.stringify(list)], { cwd: root, encoding: 'utf8' })
+  assert.match(put([{ id: 'k1', what: 'remove the flag', from: 'flag:reading_list_v2', when: 'two weeks at 100%' }]).stderr, /needs "cost".*or "no_issue"/)
+  const entries = [{ id: 'k1', what: 'remove the reading_list_v2 flag', from: 'flag:reading_list_v2', when: 'two weeks at 100%', cost: 'two code paths in the list view' },
+    { id: 'k2', what: 'drop the retry around the export call', from: 'app/x.rb:12:workaround-comment', when: 'the upstream API fix ships', cost: 'a slower export' },
+    { id: 'k3', what: 'nil name on old accounts', from: 'r1', when: 'any time', no_issue: 'tracked in issue 41 already' }]
+  assert.equal(put(entries).status, 0)
+  assert.equal(passProblem(root, load(root), 'report'), null)
+  assert.deepEqual(load(root).cleanup.map(c => c.where), ['the feature flag reading_list_v2', 'app/x.rb:12', 'app/x.rb:4 (nil name)'])
+
+  // drafts: one per entry that needs an issue, nothing filed
+  rules([{ match: 'issue list -R acme/app --state all', stdout: '[]', times: 9 }])
+  const drafts = gh.cleanup(root, { dryRun: true })
+  assert.deepEqual(drafts.map(d => [d.id, d.state]), [['k1', 'draft'], ['k2', 'draft']])
+  assert.match(drafts[0].body, /\*\*Where to see it:\*\* the feature flag reading_list_v2[\s\S]*\*\*What it costs while it stays:\*\* two code paths[\s\S]*\*\*When it can be done:\*\* two weeks at 100%[\s\S]*PR #7/)
+  assert.ok(!calls().some(c => /issue create/.test(c)))
+  // the human said yes to k1: filed once; a second run reports it
+  rules([{ match: 'issue list -R acme/app --state all', stdout: '[]', times: 1 }, { match: 'issue create -R acme/app --title Cleanup after sc-1: remove the reading_list_v2 flag', stdout: 'https://github.com/acme/app/issues/50\n', times: 1 },
+    { match: 'issue list -R acme/app --state all', stdout: JSON.stringify([{ title: 'Cleanup after sc-1: remove the reading_list_v2 flag', url: 'https://github.com/acme/app/issues/50', state: 'OPEN' }]) }])
+  assert.deepEqual(gh.cleanup(root, { ids: ['k1'] }).map(r => [r.id, r.state, r.url]), [['k1', 'created', 'https://github.com/acme/app/issues/50']])
+  assert.deepEqual(gh.cleanup(root, { ids: ['k1'] }).map(r => r.state), ['exists'])
+  assert.throws(() => gh.cleanup(root, { ids: ['k9'] }), /no cleanup entry k9/)
+  // after the run ended, the ledger has the entries
+  assert.equal(spawnSync('node', [LOOP, 'end'], { cwd: root }).status, 0)
+  rules([{ match: 'issue list -R acme/app --state all', stdout: '[]', times: 9 }])
+  assert.throws(() => gh.cleanup(root, {}), /name the story/)
+  assert.deepEqual(gh.cleanup(root, { story: 'sc-1', dryRun: true }).map(d => d.id), ['k1', 'k2'])
 })
 
 test('a factory lesson is about story-loop itself: promote prints its draft and files nothing in the product repository', () => {

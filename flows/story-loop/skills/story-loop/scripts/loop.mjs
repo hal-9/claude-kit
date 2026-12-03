@@ -21,8 +21,8 @@ export const stageFile = id => resolve(dirname(fileURLToPath(import.meta.url)), 
 export const SCHEMA = 4
 export const LEASE_MS = 15 * 60_000
 const DONE = new Set(['passed', 'skipped'])
-const JSON_KEYS = new Set(['pr', 'tasks', 'findings', 'environment', 'required_checks', 'lane', 'lessons', 'acceptance', 'friction'])
-const PUT_KEYS = new Set(['acceptance', 'title', 'branch', 'pr', 'base', 'repo', 'tasks', 'findings', 'browser', 'environment', 'required_checks', 'lane', 'lessons', 'friction', 'evidence_sharing', 'web_guidance', 'story_url'])
+const JSON_KEYS = new Set(['pr', 'tasks', 'findings', 'environment', 'required_checks', 'lane', 'lessons', 'acceptance', 'friction', 'cleanup'])
+const PUT_KEYS = new Set(['acceptance', 'title', 'branch', 'pr', 'base', 'repo', 'tasks', 'findings', 'browser', 'environment', 'required_checks', 'lane', 'lessons', 'friction', 'cleanup', 'evidence_sharing', 'web_guidance', 'story_url'])
 // Which stages may be skipped, and on whose word. Everything else needs only a reason.
 const SKIP = {
   contract: 'never', build: 'never', second_review: 'never', push: 'never', report: 'never',
@@ -1637,6 +1637,36 @@ export function frictionReport(root, run) {
   ].join('\n')
 }
 
+// The "later" a change leaves behind, each of which needs a cleanup entry at the report: the feature
+// flag it ships behind, an accepted workaround comment, a finding rejected as a pre-existing defect
+// ("introduced": false). Ids as an entry's "from" names them: flag:<name>, the signal id, the finding id.
+export function cleanupSources(run) {
+  const q = run.evidence?.quality
+  return [
+    ...(typeof run.lane?.flag === 'string' && run.lane.flag.trim() ? [`flag:${run.lane.flag}`] : []),
+    ...Object.keys(q?.dispositions ?? {}).filter(id => q.flags?.[id]?.kind === 'workaround-comment'),
+    ...(run.findings ?? []).filter(f => f.verdict === 'rejected' && f.introduced === false).map(f => String(f.id)),
+  ]
+}
+// One entry per thing left for later: what, where it came from, when it can be done, and what leaving
+// it costs; or why it needs no issue.
+export function cleanupProblem(list) {
+  const usage = 'cleanup is a JSON list: [{"id":"k1","what":"remove the reading_list_v2 flag","from":"flag:reading_list_v2","when":"two weeks at 100%","cost":"two code paths in the list view"}], an entry may say "no_issue":"<why>" instead of "cost"'
+  if (!Array.isArray(list)) return usage
+  const ids = new Set()
+  for (const [i, c] of list.entries()) {
+    const at = `cleanup ${c?.id ?? i + 1}`
+    if (!c || typeof c.id !== 'string' || !c.id.trim()) return `cleanup entry ${i + 1} needs an id. ${usage}`
+    if (ids.has(c.id)) return `cleanup id ${c.id} is used twice`
+    ids.add(c.id)
+    if (!short(c.what, 160)) return `${at} needs "what": what is to be removed, at most 160 characters`
+    if (!short(c.from, 200)) return `${at} needs "from": the flag (flag:<name>), the signal id or the finding id it came from`
+    if (!short(c.when, 160)) return `${at} needs "when": the condition under which it can be done, at most 160 characters`
+    if (c.no_issue !== undefined ? !short(c.no_issue, 200) : !short(c.cost, 200)) return `${at} needs "cost" (what leaving it costs, for the issue) or "no_issue" (why no issue is needed), at most 200 characters`
+  }
+  return null
+}
+
 // Why `stage` may not pass yet, or null. The CLI asks this before every pass.
 export function passProblem(root, run, stage) {
   const tree = headTree(root)
@@ -1711,6 +1741,8 @@ export function passProblem(root, run, stage) {
       // The last gate looks again at everything, not at the labels earlier stages left.
       if (stale()) return stale()
       if (commentsProblem(run) ?? findingsProblem(run.findings ?? [])) return commentsProblem(run) ?? findingsProblem(run.findings ?? [])
+      { const owed = cleanupSources(run).filter(src => !(run.cleanup ?? []).some(c => c.from === src))
+        if (owed.length) return `${owed.length} thing${owed.length === 1 ? '' : 's'} left for later ha${owed.length === 1 ? 's' : 've'} no cleanup entry: ${owed.join(', ')}; record each with loop.mjs put cleanup '[{"id":"k1","what":"…","from":"${owed[0]}","when":"…","cost":"…"}]' (or "no_issue":"<why>" instead of "cost")` }
       if (run.pushed?.sha !== head) return 'HEAD is not the published commit'
       if (run.ci?.sha !== head) return 'no required-CI result for HEAD (github.mjs ci)'
       if (!['pass', 'none'].includes(run.ci.state)) return `required CI is ${run.ci.state} on HEAD`
@@ -2334,8 +2366,9 @@ function command(root, run, verb, args) {
   if (verb === 'finding') {
     const opt = name => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args[i + 1] }
     const [id, verdict, ...rest] = args.filter((a, i) => !a.startsWith('--') && !args[i - 1]?.startsWith('--'))
-    id && verdict || fail('usage: loop.mjs finding <id> <open|fix_requested|fixed|rejected|parked> "<note>" [--commit <sha>] [--severity <s>] | finding <id> duplicate --of <canonical>')
+    id && verdict || fail('usage: loop.mjs finding <id> <open|fix_requested|fixed|rejected|parked> "<note>" [--commit <sha>] [--severity <s>] [--introduced yes|no] | finding <id> duplicate --of <canonical>')
     VERDICTS.includes(verdict) || fail(`verdict is one of: ${VERDICTS.join(', ')}`)
+    opt('introduced') === undefined || ['yes', 'no'].includes(opt('introduced')) || fail('--introduced is yes (this change caused it) or no (it was there before)')
     // A fix is a commit on this branch, not on the base: one that does not exist, or that the base already has, fixed nothing here.
     if (verdict === 'fixed' && opt('commit')) {
       const git = gitIn(root)
@@ -2348,7 +2381,8 @@ function command(root, run, verb, args) {
     }
     update(root, r => {
       const f = (r.findings ?? []).find(x => x.id === id) ?? fail(`no finding "${id}"; add new ones with loop.mjs put findings`)
-      const next = { ...f, verdict, ...(rest.length ? { note: rest.join(' ') } : {}), ...(opt('commit') ? { commit: opt('commit') } : {}), ...(opt('severity') ? { severity: opt('severity') } : {}) }
+      const next = { ...f, verdict, ...(rest.length ? { note: rest.join(' ') } : {}), ...(opt('commit') ? { commit: opt('commit') } : {}), ...(opt('severity') ? { severity: opt('severity') } : {}),
+        ...(opt('introduced') ? { introduced: opt('introduced') === 'yes' } : {}) }
       // A repeat keeps its sources and points at the canonical finding, whose triage then answers for both.
       if (verdict === 'duplicate') {
         const of = opt('of') ?? fail('a duplicate names the canonical finding: loop.mjs finding <id> duplicate --of <canonical>')
@@ -2382,6 +2416,17 @@ function command(root, run, verb, args) {
     if (key === 'lane') { const problem = laneProblem(value); problem && fail(problem) }
     if (key === 'lessons') Array.isArray(value) || fail('lessons is a JSON list, \'[]\' when nothing was corrected')
     if (key === 'friction') { const problem = frictionProblem(value); problem && fail(problem) }
+    if (key === 'cleanup') {
+      const problem = cleanupProblem(value); problem && fail(problem)
+      // Where to see each one, from the run, so an issue filed after the run ended still points at it.
+      const q = run.evidence?.quality
+      value = value.map(c => {
+        if (c.where) return c
+        const f = (run.findings ?? []).find(x => String(x.id) === c.from)
+        const where = c.from.startsWith('flag:') ? `the feature flag ${c.from.slice(5)}` : q?.flags?.[c.from] ? `${q.flags[c.from].file}:${q.flags[c.from].line}` : f ? `${f.file ?? 'no file'}${f.line ? `:${f.line}` : ''} (${f.title ?? f.id})` : null
+        return where ? { ...c, where } : c
+      })
+    }
     // The blind acceptance tests: written from the Test Steps alone, committed before the build. Later changes to them are a quality signal.
     if (key === 'acceptance') {
       value && typeof value.commit === 'string' && Array.isArray(value.files) && value.files.length && value.files.every(f => typeof f === 'string') ||
