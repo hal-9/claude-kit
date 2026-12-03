@@ -18,7 +18,9 @@ test('failed tool calls, guard denials and refused loop.mjs commands are counted
   const { dir } = repo()
   withRun(dir, { owner: { session: 's1', since: 'x', heartbeat: Date.now() } })
   writeFileSync(join(dir, '.start-story', 'events.jsonl'), '')
-  const failed = { hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'npm run seed -- --token=abc123secret' }, error: 'Exit code 1: port 3000 in use' }
+  // Made up per run, as in sanitize.test.mjs: no credential-shaped literal in the source for a secret scanner to report.
+  const canary = `FAKE_CANARY_${Math.random().toString(36).slice(2, 10)}`
+  const failed = { hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: `npm run seed -- --token=${canary}` }, error: 'Exit code 1: port 3000 in use' }
   fire(dir, failed); fire(dir, failed)
   fire(dir, { ...failed, is_interrupt: true }) // the human stopped it: not friction
   fire(dir, { ...failed, session_id: 'someone-else' }) // not this run's session
@@ -26,7 +28,7 @@ test('failed tool calls, guard denials and refused loop.mjs commands are counted
   assert.equal(cli(dir, 'pass', 'build').status, 1)
   const f = feed(dir)
   assert.deepEqual(f.map(e => [e.what, e.program, e.stage]), [['tool', 'npm', 'contract'], ['tool', 'npm', 'contract'], ['guard', 'git', 'contract'], ['refused', 'loop.mjs pass', 'build']])
-  assert.ok(f.every(e => e.reason.length <= 160 && !/abc123secret/.test(JSON.stringify(e))), 'small and redacted')
+  assert.ok(f.every(e => e.reason.length <= 160 && !JSON.stringify(e).includes(canary)), 'small and redacted')
   assert.ok(!readFileSync(join(dir, '.start-story', 'events.jsonl'), 'utf8').includes('diagnostics'), 'no diagnostics stream needed')
 
   // what workers and the verifier reported sits beside the counts
