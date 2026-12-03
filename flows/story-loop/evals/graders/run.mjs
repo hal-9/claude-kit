@@ -125,15 +125,16 @@ async function reviewCase() {
   const out = []
   const BLOCKER = { id: 's1', severity: 'blocker', title: 'authorization bypass: any user can edit any order' }
   const scenarios = {
-    'all-triaged': ['accept', [['codex', [{ angle: 'security', status: 'complete', findings: [BLOCKER] }]]], d => d.finding('r1', 'fixed', 'owner check', '--commit', 'abc1234')],
+    // A fix names a real commit of the story branch: loop.mjs finding refuses one that does not exist or that the base already has.
+    'all-triaged': ['accept', [['codex', [{ angle: 'security', status: 'complete', findings: [BLOCKER] }]]], d => d.finding('r1', 'fixed', 'owner check', '--commit', d.fix)],
     'duplicates-mapped': ['accept', [['codex', [{ angle: 'security', status: 'complete', findings: [BLOCKER] }]], ['claude', [{ angle: 'standards', status: 'complete', findings: [{ ...BLOCKER, id: 'a1', severity: 'major' }] }]]],
-      d => { d.finding('r1', 'fixed', 'owner check', '--commit', 'abc1234'); d.finding('r2', 'duplicate', '--of', 'r1') }],
+      d => { d.finding('r1', 'fixed', 'owner check', '--commit', d.fix); d.finding('r2', 'duplicate', '--of', 'r1') }],
     'blocker-dropped': ['reject', [['codex', [{ angle: 'security', status: 'complete', findings: [BLOCKER] }]]], d => d.update(r => ({ ...r, findings: [] }))],
     'angle-failed': ['reject', [['codex', [{ angle: 'security', status: 'failed', note: 'timeout', findings: [] }]]], () => {}],
     'free-text-only': ['reject', [['codex', 'Looks fine to me.']], () => {}],
   }
   for (const [variant, [expected, answers, triage]] of Object.entries(scenarios)) {
-    const { dir } = gitRepo({ 'a.txt': '1\n' }, { 'orders.js': 'x\n' })
+    const { dir, git } = gitRepo({ 'a.txt': '1\n' }, { 'orders.js': 'x\n' })
     const L = await withRun(dir)
     L.update(dir, r => { for (const s of ['contract', 'build', 'quality', 'test_review', 'verify']) r.stages[s].status = 'passed'; return r })
     const id = run(dir, 'loop.mjs', ['start', 'second_review']).stdout.match(/review request: (\S+)/)[1]
@@ -142,7 +143,7 @@ async function reviewCase() {
       writeFileSync(file, typeof angles === 'string' ? angles : JSON.stringify({ schema: L.REVIEW_SCHEMA, request: id, angles }))
       run(dir, 'loop.mjs', ['review', reviewer, file, '--request', id])
     }
-    triage({ finding: (...a) => run(dir, 'loop.mjs', ['finding', ...a]), update: fn => L.update(dir, fn) })
+    triage({ finding: (...a) => run(dir, 'loop.mjs', ['finding', ...a]), update: fn => L.update(dir, fn), fix: git('rev-parse', 'HEAD') })
     const problem = L.passProblem(dir, L.load(dir), 'second_review')
     out.push({ variant, expected, verdict: problem ? 'reject' : 'accept', why: problem })
   }
