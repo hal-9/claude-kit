@@ -104,7 +104,7 @@ What it does not do: nothing scores finished runs on its own, nothing replays ol
 
 ## The board
 
-A local page with no build step. Its only requests to the outside are for its two fonts, from Google Fonts. The run starts it and prints its address. Whenever a stage waits for you, the agent's message ends with `Needs you on the board: <address>`, and the board opens in your browser if no page of it is open.
+A local page with no build step and no requests to the outside: its two fonts ship with it. The run starts it and prints its address. Whenever a stage waits for you, the agent's message ends with `Needs you on the board: <address>`, and the board opens in your browser if no page of it is open.
 
 | Part | What it shows |
 | --- | --- |
@@ -335,12 +335,12 @@ Hooks and scripts stop accidents and the plain spelling of a command. They read 
 | Notes | `.start-story/<story>/inbox.json`, `scripts/hook.mjs` | carries what you write on the board to the agent |
 | Setup check | `scripts/doctor.mjs` | prerequisites and their fixes |
 | Diagnostics | `scripts/diag.mjs` | opt-in record of a run and its export; decides nothing |
-| Board | `board/server.mjs`, `board/index.html` | one local page |
+| Board | `board/server.mjs`, `board/index.html`, `board/fonts/` | one local page that loads nothing from another host |
 | Agents | `agents/*.md` | four workers with fixed models, the browser verifier, the review angle, the read-only advisor |
 | Other harnesses | `scripts/codex-agents.mjs`, `pi/`, `cursor/` | the same agents and hook on Codex CLI, pi and Cursor |
 | Evals | `evals/run.mjs` | see *Tests and evals* |
 
-Everything is plain Node with no dependencies. The build stage is adapted from [savvy-flow](https://github.com/johnnyvizz/claude-kit) (MIT).
+Everything is plain Node with no dependencies. The build stage is adapted from [savvy-flow](https://github.com/johnnyvizz/claude-kit) (MIT). The board's fonts, Archivo and JetBrains Mono, are bundled under the SIL Open Font License 1.1; each licence file sits beside them in `board/fonts/`.
 
 ## When something is off
 

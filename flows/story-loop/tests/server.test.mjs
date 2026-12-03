@@ -1,10 +1,10 @@
 // The board server with a fake `claude` on PATH: what the explainer may use, and that cancelling stops it.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync, readFileSync, chmodSync, existsSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, readFileSync, readdirSync, chmodSync, existsSync, rmSync, symlinkSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { repo, withRun, PNG, ENV, META, boardFetch } from './helpers.mjs'
 globalThis.fetch = boardFetch()
@@ -515,4 +515,28 @@ test('--export writes the board as one read-only page: the run, the walkthrough 
   assert.doesNotMatch(html, /<meta name="board-token" content=/)
   assert.match(html, /"story":"sc-1"/)
   assert.equal(existsSync(join(dir, '.start-story', 'board.json')), false, 'an export is no running board')
+  assert.match(html, /url\(data:font\/woff2;base64,/, 'the fonts are inside the file')
+  assert.doesNotMatch(html, /url\(\/fonts\/|fonts\.googleapis|fonts\.gstatic/, 'and nothing is left to fetch for them')
+})
+
+test('the page asks nothing of the outside: its fonts are files beside it, served by the board', async t => {
+  const board_dir = dirname(SERVER)
+  const page = readFileSync(join(board_dir, 'index.html'), 'utf8')
+  // Whatever the page loads on its own (a stylesheet, a script, a picture, a font) names no other host.
+  const loaded = [...page.matchAll(/<(?:link|script|img|iframe|source)\b[^>]*\b(?:href|src)=["'](https?:)?\/\/[^"']+/g), ...page.matchAll(/url\(\s*["']?(https?:)?\/\/[^)]+\)/g), ...page.matchAll(/@import\s+[^;]+/g)]
+  assert.deepEqual(loaded.map(m => m[0].slice(0, 80)), [])
+  const fonts = [...new Set([...page.matchAll(/url\(\/fonts\/([a-z0-9-]+\.woff2)\)/g)].map(m => m[1]))]
+  assert.ok(fonts.length >= 2, 'the page names its fonts')
+  for (const name of fonts) assert.ok(existsSync(join(board_dir, 'fonts', name)), `${name} is bundled`)
+  assert.deepEqual(readdirSync(join(board_dir, 'fonts')).filter(f => f.endsWith('.woff2')).sort(), [...fonts].sort(), 'no font file the page does not use')
+  assert.ok(readdirSync(join(board_dir, 'fonts')).filter(f => /^OFL-/.test(f)).length >= 2, 'each family ships with its licence')
+
+  const { dir } = repo()
+  withRun(dir)
+  const { base } = await board(t, dir, 74)
+  const font = await fetch(`${base}/fonts/${fonts[0]}`)
+  assert.equal(font.status, 200)
+  assert.equal(font.headers.get('content-type'), 'font/woff2')
+  assert.equal(Buffer.from(await font.arrayBuffer()).subarray(0, 4).toString(), 'wOF2')
+  for (const bad of ['nope.woff2', '..%2Fserver.mjs', 'OFL-Archivo.txt', '../index.html']) assert.equal((await fetch(`${base}/fonts/${bad}`)).status, 404, bad)
 })

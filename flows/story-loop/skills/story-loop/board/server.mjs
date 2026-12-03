@@ -479,6 +479,8 @@ async function answer(req, res) {
   res.end(JSON.stringify({ id }))
 }
 
+// A bundled font by its file name, or null: the name never leaves the fonts folder.
+const fontFile = name => { try { return /^[a-z0-9-]+\.woff2$/.test(name) ? readFileSync(join(HERE, 'fonts', name)) : null } catch { return null } }
 const json = (res, data) => { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)) }
 const text = (res, code, message) => { res.writeHead(code, { 'content-type': 'text/plain; charset=utf-8' }); res.end(message) }
 
@@ -541,6 +543,13 @@ createServer(async (req, res) => {
       if (!run?.diagnostics?.enabled && !DEMO) return text(res, 404, 'this run was started without --diagnostics')
       const { events, unreadable } = DEMO ? { events: DEMO_LOG, unreadable: 0 } : readDiag(diagDir(SRC ?? ROOT, run.story, runKey(run)))
       return json(res, { events: events.slice(-3000), total: events.length, unreadable })
+    }
+    // The page's fonts, from the folder beside this file: only a plain .woff2 name that is in it, so the page needs nothing from outside.
+    if (url.pathname.startsWith('/fonts/')) {
+      const font = fontFile(url.pathname.slice('/fonts/'.length))
+      if (!font) return text(res, 404, 'not found')
+      res.writeHead(200, { 'content-type': 'font/woff2', 'cache-control': 'public, max-age=86400', 'content-security-policy': "default-src 'none'" })
+      return res.end(font)
     }
     if (url.pathname.startsWith('/evidence/')) {
       let name
@@ -639,7 +648,9 @@ async function exportPage() {
   document.addEventListener('DOMContentLoaded', () => document.body.classList.add('static-export'))
 }</script>
 <style>body.static-export .notes, body.static-export .answer, body.static-export #notify, body.static-export .conn, body.static-export .top-btn#open-log { display: none !important; }</style>`
-  const html = page.replace(`<meta name="board-token" content="${token}">`, '').replace('</head>', `${shim}\n</head>`)
+  // The fonts go into the file too: one page that needs no server and asks nothing of the outside.
+  const fonts = (_, name) => { const font = fontFile(name); return font ? `url(data:font/woff2;base64,${font.toString('base64')})` : `url(/fonts/${name})` }
+  const html = page.replace(`<meta name="board-token" content="${token}">`, '').replace(/url\(\/fonts\/([a-z0-9-]+\.woff2)\)/g, fonts).replace('</head>', `${shim}\n</head>`)
   writeFileSync(EXPORT, html)
   console.log(`story-loop board: exported ${snapshot.run.story} to ${EXPORT} (${Math.round(html.length / 1024)} KB, ${Object.keys(images).length} pictures)`)
 }
