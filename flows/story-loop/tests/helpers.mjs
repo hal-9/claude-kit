@@ -45,7 +45,7 @@ export const LANE = { lane: 'standard', why: 'a page and its query; cheap to cha
 // A run in `dir`, with the fields a contract records.
 export function withRun(dir, patch = {}) {
   mkdirSync(join(dir, '.start-story'), { recursive: true })
-  const run = { ...newRun('sc-1'), title: 'Thing', branch: B, pr: 7, base: 'main', repo: 'acme/app', checks: [], lane: LANE, signoff: { revision: 1, asked: 1 }, ...patch }
+  const run = { ...newRun('sc-1'), title: 'Thing', branch: B, pr: 7, base: 'main', repo: 'acme/app', checks: [], lane: LANE, signoff: { revision: 1, asked: 1, approved: { revision: 1, words: 'human: yes', at: '2026-01-01T00:00:00.000Z' } }, ...patch }
   save(dir, run)
   // The sign-off the human was shown: the contract passes only against it.
   if (run.signoff) mkdirSync(runDir(dir, run), { recursive: true })

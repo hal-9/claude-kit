@@ -64,7 +64,8 @@ when this skill loaded). `LOOP status` prints every stage and which one is next.
    buttons, and the human's click ends the waiter, which wakes you with the
    answer. Phrase the reason as the question it is ("accept the new size of
    1058 lines?"), so a yes means one thing. An answer typed in the chat counts
-   the same; the waiter then hands over whatever the board sends later.
+   the same; the waiter then hands over whatever the board sends later. (At
+   the sign-off a chat yes is recorded in their words; `stages/contract.md`.)
 
    **Only two gates wait on the human: the contract sign-off and the human
    review** (and the report's question about required CI, when GitHub hides

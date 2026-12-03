@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { repo, withRun, PNG, ENV, META, boardFetch } from './helpers.mjs'
 globalThis.fetch = boardFetch()
 import { mkdirSync } from 'node:fs'
-import { resultsFile, evidenceDir, runDir, load, update, addNote, readInbox, verifyRequest, verifyProblem } from '../skills/story-loop/scripts/loop.mjs'
+import { resultsFile, evidenceDir, runDir, load, update, addNote, readInbox, verifyRequest, verifyProblem, signoffApproval } from '../skills/story-loop/scripts/loop.mjs'
 
 const SERVER = fileURLToPath(new URL('../skills/story-loop/board/server.mjs', import.meta.url))
 const bin = mkdtempSync(join(tmpdir(), 'sl-fakeclaude-'))
@@ -278,6 +278,27 @@ test('an answer is bound to the question it answers: run, stage, attempt and que
   ask('accept 1200 lines?')
   assert.equal((await send({ ...bound, verdict: 'no', text: 'split it' })).status, 409)
   assert.equal(readInbox(dir, load(dir)).length, 1)
+})
+
+test('an answer at the contract is for the sign-off version the page showed, and is what approves it', async t => {
+  const { dir } = repo()
+  withRun(dir, { signoff: { revision: 2, asked: 2 } })
+  update(dir, r => { r.stages.contract = { ...r.stages.contract, status: 'waiting', waiting_on: 'human', reason: 'sign-off' }; return r })
+  const { base } = await board(t, dir, 73)
+  const shown = (await snapshot(base)).run
+  const bound = { stage: 'contract', run: shown.run_key, attempt: shown.stages.contract.attempt ?? 1, question_id: shown.stages.contract.question_id }
+  const send = payload => fetch(`${base}/api/answer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
+  assert.equal(signoffApproval(dir, load(dir)), null, 'asked is not approved')
+
+  // The plan was reworked under the same wording: the answer the page held for version 2 is not an answer to version 3.
+  update(dir, r => ({ ...r, signoff: { revision: 3, asked: 3 } }))
+  assert.equal((await send({ ...bound, verdict: 'yes' })).status, 409)
+  const fresh = (await snapshot(base)).run.stages.contract.question_id
+  assert.notEqual(fresh, bound.question_id)
+  assert.equal((await send({ ...bound, question_id: fresh, verdict: 'yes' })).status, 200)
+  assert.equal(readInbox(dir, load(dir)).at(-1).signoff, 3, 'the note names the version it answers')
+  const approval = signoffApproval(dir, load(dir))
+  assert.deepEqual([approval.via, approval.verdict], ['board', 'yes'])
 })
 
 test('the evidence route serves only real images inside the run\'s evidence folder', async t => {

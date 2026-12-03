@@ -73,8 +73,8 @@ The firm boundary is on GitHub: branch protection and required reviews on the ba
 
 ## What rests on instructions or on your word
 
-- **The build opens only after the plan was put to you.** The contract passes only when the current version of the sign-off page was put to you with `loop.mjs wait contract human`, and its branch, base and lane are the run's.
-  *Ends at:* the script checks that you were asked, not what you answered. Your Approve or your No reaches the agent as a note, and acting on it is the agent's doing.
+- **The build opens only after you approved this version of the plan.** The contract passes only when the current version of the sign-off page was put to you, its branch, base and lane are the run's, and your yes to that version is on record. Your click on the board is recorded by the board itself, for the version the page showed: an answer to an earlier version does not count, and a Request changes cannot be overruled from the chat.
+  *Ends at:* an approval you gave in the chat is recorded by the agent in your words (`loop.mjs signoff --approved "human: …"`). That record is the agent's, not proof, and the report says which of the two it was.
 - **The second review is never skipped, and the browser check only on your word.** `loop.mjs skip` refuses the second review outright. Skipping the browser check or the human review needs a reason that starts with `human:`.
   *Ends at:* a `human:` reason is the agent's record of what you said, not proof. The Copilot review can be skipped with any recorded reason; that is meant for a Copilot that does not answer, and the report says so.
 - **The PR description is not rewritten to match what was built.**

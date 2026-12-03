@@ -1521,6 +1521,17 @@ export function signoffProblem(s, { exists = () => true, catalog: entries } = {}
 }
 
 export const readSignoff = (root, run) => { try { return JSON.parse(readFileSync(join(runDir(root, run), 'signoff.json'), 'utf8')) } catch { return null } }
+// Who answered the sign-off version the run stands on. The board's answer is a note the board server
+// wrote for exactly that version (its requests carry a token no agent has); the newest one decides, and a
+// no is never overruled from the chat. A chat approval is the conductor's record of what the human said.
+export function signoffApproval(root, run) {
+  const rev = run.signoff?.revision
+  if (!rev) return null
+  const board = readInbox(root, run).filter(n => n.kind === 'answer' && n.stage === 'contract' && n.run === runKey(run) && n.signoff === rev).at(-1)
+  if (board) return { via: 'board', verdict: board.verdict, at: board.ts }
+  const chat = run.signoff.approved
+  return chat?.revision === rev ? { via: 'chat', verdict: 'yes', at: chat.at, words: chat.words } : null
+}
 // A path the map names must be a file inside this checkout.
 const inCheckout = root => file => { const p = resolve(root, file); return p.startsWith(resolve(root) + sep) && existsSync(p) }
 
@@ -1701,6 +1712,10 @@ export function passProblem(root, run, stage) {
       if (laneProblem(run.lane)) return `record the lane the human signed off (loop.mjs put lane …): ${laneProblem(run.lane)}`
       if (!run.signoff?.revision) return 'no sign-off on record: write signoff.json, run loop.mjs signoff <file>, then loop.mjs wait contract human'
       if (run.signoff.asked !== run.signoff.revision) return `sign-off version ${run.signoff.revision} was never put to the human: loop.mjs wait contract human "sign-off, version ${run.signoff.revision}"`
+      // Asked is not approved: the pass needs the human's yes to this version, from the board or recorded from the chat.
+      const approval = signoffApproval(root, run)
+      if (!approval) return `sign-off version ${run.signoff.revision} has no approval on record: the human approves it on the board; when they approved in the chat instead, record their words with loop.mjs signoff --approved "human: <their words>"`
+      if (approval.verdict !== 'yes') return `the human asked for changes to sign-off version ${run.signoff.revision} on the board: rework the plan, record it again (loop.mjs signoff <file>) and put the new version to them`
       const signed = readSignoff(root, run)
       if (!signed) return 'the recorded sign-off page cannot be read; record it again with loop.mjs signoff <file>'
       const differs = [['branch', signed.branch, run.branch], ['base', signed.base, run.base], ['lane', signed.lane?.lane, run.lane?.lane]].filter(([, a, b]) => a !== b)
@@ -2331,6 +2346,20 @@ function command(root, run, verb, args) {
   if (verb === 'signoff') {
     const [file] = args
     file || fail('usage: loop.mjs signoff <signoff.json>')
+    // The human approved in the chat, not on the board: their words are recorded for the version they were asked about.
+    if (file === '--approved') {
+      const words = args.slice(1).join(' ').trim()
+      words.match(/^human:\s*\S/i) || fail('usage: loop.mjs signoff --approved "human: <their words>" (only for an approval given in the chat; a click on the board records itself)')
+      run.stages.contract.status === 'passed' && fail('the contract is signed already')
+      const rev = run.signoff?.revision
+      rev && run.signoff.asked === rev || fail(`sign-off version ${rev ?? 1} was not put to the human yet: loop.mjs wait contract human "sign-off, version ${rev ?? 1}" first`)
+      const answered = signoffApproval(root, run)
+      if (answered?.via === 'board' && answered.verdict === 'yes') return console.log(`the human approved version ${rev} on the board; nothing to record`)
+      answered?.via === 'board' && fail(`the human asked for changes to version ${rev} on the board, and a chat approval does not overrule that: rework the plan, record it again (loop.mjs signoff <file>) and put the new version to them`)
+      update(root, r => ({ ...r, signoff: { ...r.signoff, approved: { revision: rev, words, at: new Date().toISOString() } } }))
+      emit(root, { kind: 'note', text: `sign-off version ${rev} approved in the chat (the conductor's record)` })
+      return console.log(`recorded: the human approved version ${rev} in the chat. The report says the approval is your record of their words.`)
+    }
     let s
     try { s = JSON.parse(readFileSync(resolve(file), 'utf8')) } catch (error) { fail(`cannot read the sign-off at ${file} (${error.message})`) }
     run.stages.contract.status === 'passed' && fail('the contract is signed; what was signed does not change afterwards')
@@ -2524,6 +2553,11 @@ function command(root, run, verb, args) {
       problem && fail(`${stage} cannot pass: ${problem}`)
     }
     const moved = move(r, verb, stage, arg, reason)
+    // How the plan was approved stays with the run, for the report: the board's record of the click, or the conductor's record of a chat answer.
+    if (verb === 'pass' && stage === 'contract') {
+      const { via, at, words } = signoffApproval(root, r)
+      moved.signoff = { ...moved.signoff, approval: { via, at, ...(words ? { words } : {}) } }
+    }
     if (verb === 'start' && stage === 'verify') {
       // The request exists before the browser runs; results are checked against it, never stamped afterwards.
       dirtyCode(root) && fail('verify starts on committed code; the checkout has uncommitted changes outside tests')

@@ -31,7 +31,8 @@ human approval you can point at (a sign-off comment, or the human saying so in
 this session), use it; otherwise run the sign-off below on it. Either way the
 page is recorded (`LOOP signoff`) and put to the human (`LOOP wait contract
 human`): the script passes contract only on a sign-off version the human was
-asked about, whose branch, base and lane are the run's. Then record the
+asked about and approved (see *Asked is not approved* below), whose branch,
+base and lane are the run's. Then record the
 fields and the check list as below and pass contract — the script checks the
 checkout is on the recorded branch.
 
@@ -157,14 +158,23 @@ summary of the plan, no list of questions: the page has them. Start
 `LOOP await-human` in the background and end the turn.
 
 - **Approve** arrives as `human: yes`. It also covers committing and pushing
-  to this one story branch, as the page says.
+  to this one story branch, as the page says. The board has recorded the click
+  for this version of the page; you record nothing.
 - **Request changes** arrives as `human: no — <text>`, one line per decision
   they marked and whatever else they wrote. `LOOP start contract`, rework the
   description and `signoff.json`, record it again (`LOOP signoff` keeps the
   version before, and the page marks what changed) and wait again. Do not
   argue a no in the chat; answer it on the page.
 - A human who answers in the chat instead is answering the same question:
-  take it the same way.
+  take it the same way. A yes in the chat is recorded in their words:
+  `LOOP signoff --approved "human: <their words>"`. The report then says the
+  approval is your record of what they said, not a click.
+
+**Asked is not approved.** `LOOP pass contract` is refused until the human's
+yes to this exact version is on record: the board's own note of their click,
+or the chat approval you recorded. An answer to an earlier version does not
+count for a reworked one, and a Request changes on the board is not overruled
+from the chat: rework the plan and put the new version to them.
 
 After approval: `LOOP start contract`, record the branch and the base, then run start-story's
 execute step — where it pushes, run `PUBLISH` instead (a raw push is refused)

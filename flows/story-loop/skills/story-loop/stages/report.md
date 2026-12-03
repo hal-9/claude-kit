@@ -54,7 +54,9 @@ this story added: the behaviour each one protects, and what was deliberately
 left untested.
 
 Write the report from the run state (`LOOP json`), not from memory: the final
-head, the lane, per Test Step the checks and verdicts (n of the approved m),
+head, the lane, how the plan was approved (`signoff.approval`: `board` is the
+human's click; `chat` is your record of their words, said so and quoted), per
+Test Step the checks and verdicts (n of the approved m),
 the quality gate (lint commands run, every accepted signal with its reason),
 the mutation outcomes (killed of valid; invalid, timeouts and skipped named),
 findings by verdict with every rejected and parked one named, required CI

@@ -11,7 +11,7 @@ import {
   load, save, update, withLock, migrate, passProblem, findingsProblem, readInbox, addNote, deliver, staleStages,
   verifyRequest, commentsProblem, mutantsProblem, imageProblem, verifyReport, environmentProblem,
   FRESH, runProblem, laneProblem, qualityProblem, humanReviewProblem, lessonsProblem, verifyCarry, reviewScope, figmaRef, checksProblem,
-  active, findRoot, gateProblems, isTestFile, dirty as dirtyOf, gitIn, clipProblem,
+  active, findRoot, gateProblems, isTestFile, dirty as dirtyOf, gitIn, clipProblem, runKey,
   SCHEMA, REVIEW_SCHEMA,
 } from '../skills/story-loop/scripts/loop.mjs'
 import { readLedger, summary, lessons, usage, ledgerFile, readHandled, ledgerEntry, stageDurations, typicalDurations } from '../skills/story-loop/scripts/ledger.mjs'
@@ -1305,10 +1305,40 @@ test('the contract passes only on a sign-off that was put to the human and match
   assert.match(cli(dir, 'pass', 'contract').stderr, /no sign-off on record/)
   save(dir, { ...load(dir), signoff: { revision: 2, asked: 1 } })
   assert.match(cli(dir, 'pass', 'contract').stderr, /version 2 was never put to the human/)
+  // Asked is not approved: the human's yes to this version has to be on record.
   save(dir, { ...load(dir), signoff: { revision: 2, asked: 2 }, base: 'release' })
+  assert.match(cli(dir, 'pass', 'contract').stderr, /version 2 has no approval on record/)
+  assert.match(cli(dir, 'signoff', '--approved', 'looks fine to me').stderr, /human: <their words>/)
+  assert.equal(cli(dir, 'signoff', '--approved', 'human: yes, build it').status, 0)
+  assert.equal(load(dir).signoff.approved.revision, 2)
   assert.match(cli(dir, 'pass', 'contract').stderr, /base "release", signed "main"/)
   save(dir, { ...load(dir), base: 'main' })
   assert.equal(cli(dir, 'pass', 'contract').status, 0)
+  assert.deepEqual([load(dir).signoff.approval.via, load(dir).signoff.approval.words], ['chat', 'human: yes, build it'], 'the run keeps how the plan was approved')
+})
+
+test('the board\'s answer decides the sign-off version it was given for, and a no is not overruled from the chat', () => {
+  const { dir } = repo()
+  withRun(dir, { signoff: { revision: 2, asked: 2 } })
+  cli(dir, 'start', 'contract')
+  const key = runKey(load(dir))
+  addNote(dir, { kind: 'answer', stage: 'contract', verdict: 'yes', run: key, signoff: 1 }) // their yes to an earlier version
+  addNote(dir, { kind: 'answer', stage: 'contract', verdict: 'yes', run: 'another-run', signoff: 2 })
+  assert.match(cli(dir, 'pass', 'contract').stderr, /version 2 has no approval on record/)
+  addNote(dir, { kind: 'answer', stage: 'contract', verdict: 'no', text: 'split it', run: key, signoff: 2 })
+  assert.match(cli(dir, 'pass', 'contract').stderr, /asked for changes to sign-off version 2/)
+  assert.match(cli(dir, 'signoff', '--approved', 'human: fine, go').stderr, /does not overrule/)
+  assert.equal(load(dir).signoff.approved, undefined)
+  addNote(dir, { kind: 'answer', stage: 'contract', verdict: 'yes', run: key, signoff: 2 }) // the newest answer on the board decides
+  assert.equal(cli(dir, 'pass', 'contract').status, 0)
+  assert.equal(load(dir).signoff.approval.via, 'board')
+})
+
+test('a chat approval is refused for a version the human was never asked about', () => {
+  const { dir } = repo()
+  withRun(dir, { signoff: { revision: 3, asked: 2 } })
+  cli(dir, 'start', 'contract')
+  assert.match(cli(dir, 'signoff', '--approved', 'human: yes').stderr, /version 3 was not put to the human yet/)
 })
 
 test('waiting on the human at the contract records which sign-off version they were asked about', () => {

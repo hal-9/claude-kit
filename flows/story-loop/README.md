@@ -314,7 +314,7 @@ Hooks and scripts stop accidents and the plain spelling of a command. They read 
 | Call CI green only for the required checks, from the producer the policy names, on the published commit | When GitHub does not show the policy, the required list is your word |
 | Leave a lesson for every correction, every human reviewer's comment and every recorded friction item, and an entry for everything deferred | Whether a lesson is right, and whether its check or the cleanup ever gets built, is not checked |
 | Keep one conductor per run, and lose no state or note between sessions | Local processes only. One silent tool call of 15 minutes lets the lease expire |
-| Open the build only after the plan was put to you, never skip the second review, and skip the browser check only on your word | The script checks that you were asked, not what you answered. Acting on your answer, like every `human:` reason, is the agent's record, not proof |
+| Open the build only after your yes to this version of the plan is on record, never skip the second review, and skip the browser check only on your word | Your click on the board is recorded by the board itself. A yes in the chat, like every `human:` reason, is the agent's record of your words, not proof; the report says which it was |
 
 [GUARANTEES.md](GUARANTEES.md) has each of these in full: how it is enforced, by which script, and every limit.
 
@@ -351,6 +351,7 @@ Everything is plain Node with no dependencies. The build stage is adapted from [
 | `the run state ... is unreadable` | `node <plugin>/skills/story-loop/scripts/loop.mjs recover` restores the last good copy; pushes and PR changes wait until then |
 | `the notes file ... is unreadable` | `loop.mjs recover` restores the last good copy and keeps the broken file next to it; a note typed after that copy is only in the broken file |
 | `run ... belongs to session ...` | Another session owns the run; `loop.mjs acquire` in the new one (after 15 quiet minutes, or `--takeover "<why>"`) |
+| `sign-off version N has no approval on record` | Approve the plan on the board's sign-off page, or tell the agent in the chat that you approve: it then records your words. A board started before 0.25.1 does not record the click; restart it |
 | `NOT CURRENT: <gate>: <why>` | A gate that passed earlier no longer holds for the code as it is now; the reason says which check to run again. Publication and `github.mjs ready` refuse until it holds |
 | `required CI ... unknown` | The base branch's required checks could not be read (no permission, or GitHub answered 404); tell the agent which checks are required. Ask again after changing the base |
 | `N slop signals need a decision` | Remove each one at its cause and run `quality.mjs` again, or record why it stands: `loop.mjs quality accept <id> "<reason>"` |

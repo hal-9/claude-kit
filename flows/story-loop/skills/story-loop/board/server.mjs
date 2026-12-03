@@ -184,8 +184,10 @@ function pauses(events) {
   }
   return { paused_ms, paused_since: since === null ? null : new Date(since).toISOString() }
 }
-// Which question a stage waiting on the human asks: an answer must name it back.
-const questionId = st => createHash('sha256').update(String(st?.reason ?? '')).digest('hex')
+// Which question a stage waiting on the human asks: an answer must name it back. The contract's
+// question is the sign-off version on the page, so an answer to an earlier version is not this one's.
+const signoffRev = (run, id) => id === 'contract' ? run?.signoff?.revision ?? null : null
+const questionId = (st, rev = null) => createHash('sha256').update(String(st?.reason ?? '') + (rev ? `\nsign-off version ${rev}` : '')).digest('hex')
 const waitsOnHuman = st => st?.status === 'waiting' && st.waiting_on === 'human'
 // The run as the page sees it: the state file plus which gates do not hold for the code now.
 // How long each stage usually takes here, from the feeds earlier runs left in .start-story/<story>/.
@@ -203,7 +205,7 @@ function typical() {
 }
 function view(run) {
   if (!run) return run
-  const stages = Object.fromEntries(Object.entries(run.stages ?? {}).map(([id, st]) => [id, waitsOnHuman(st) ? { ...st, question_id: questionId(st) } : st]))
+  const stages = Object.fromEntries(Object.entries(run.stages ?? {}).map(([id, st]) => [id, waitsOnHuman(st) ? { ...st, question_id: questionId(st, signoffRev(run, id)) } : st]))
   // The gate decision publication and the CLI use: which done stages do not hold for the code now, and why.
   const gates = SCRIPTED ? Object.fromEntries((run.stale ?? []).map(id => [id, 'covered older code'])) : gateProblems(ROOT, run)
   return { ...run, stages, run_key: runKey(run), typical: SCRIPTED ? null : typical(), ended: !SCRIPTED && !existsSync(P.active), ...pauses(readEvents()), stale: Object.keys(gates), gates, head: SCRIPTED ? 'demo' : headCommit(ROOT) }
@@ -336,7 +338,7 @@ const openBrowser = (url, why) => execFile(process.platform === 'darwin' ? 'open
 tick(() => {
   if (SCRIPTED || OPEN_AFTER === null) return
   const run = readJson(P.active)
-  const key = Object.entries(run?.stages ?? {}).filter(([, st]) => waitsOnHuman(st)).map(([id, st]) => `${runKey(run)}:${id}:${st.attempt ?? 1}:${questionId(st)}`).join('|')
+  const key = Object.entries(run?.stages ?? {}).filter(([, st]) => waitsOnHuman(st)).map(([id, st]) => `${runKey(run)}:${id}:${st.attempt ?? 1}:${questionId(st, signoffRev(run, id))}`).join('|')
   if (key && key !== asked && connected && !clients.size) openBrowser(`http://127.0.0.1:${PORT}`, 'a stage waits on the human and no page is open')
   asked = key
 }, 2000)
@@ -465,13 +467,14 @@ async function answer(req, res) {
   if (!run) return text(res, 409, 'no active run')
   const st = run.stages?.[stage]
   if (!waitsOnHuman(st)) return text(res, 409, 'that stage is not waiting on you any more')
-  if (key !== runKey(run) || attempt !== (st.attempt ?? 1) || qid !== questionId(st)) return text(res, 409, 'that question is no longer the one waiting; reload the board')
+  const signoff = signoffRev(run, stage)
+  if (key !== runKey(run) || attempt !== (st.attempt ?? 1) || qid !== questionId(st, signoff)) return text(res, 409, 'that question is no longer the one waiting; reload the board')
   if (!['yes', 'no'].includes(verdict)) return text(res, 400, 'answer yes or no')
   const why = typeof said === 'string' ? said.trim().slice(0, 2000) : ''
   if (verdict === 'no' && !why) return text(res, 400, 'say what the agent should do instead')
   // No await between this check and addNote: two submissions cannot both pass it.
   const same = readInbox(ROOT, run).find(n => n.kind === 'answer' && n.run === key && n.stage === stage && n.attempt === attempt && n.question_id === qid && n.verdict === verdict)
-  const id = same?.id ?? addNote(ROOT, { kind: 'answer', stage, verdict, text: why || undefined, question: st.reason ?? undefined, run: key, attempt, question_id: qid })
+  const id = same?.id ?? addNote(ROOT, { kind: 'answer', stage, verdict, text: why || undefined, question: st.reason ?? undefined, run: key, attempt, question_id: qid, signoff: signoff ?? undefined })
   res.writeHead(200, { 'content-type': 'application/json' })
   res.end(JSON.stringify({ id }))
 }
