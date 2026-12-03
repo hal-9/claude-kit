@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { update, load, runDir, lessonsProblem, frictionProblem } from '../skills/story-loop/scripts/loop.mjs'
-import { readLedger, summary } from '../skills/story-loop/scripts/ledger.mjs'
+import { readLedger, summary, ledgerFile } from '../skills/story-loop/scripts/ledger.mjs'
 import { repo, withRun } from './helpers.mjs'
 
 const LOOP = fileURLToPath(new URL('../skills/story-loop/scripts/loop.mjs', import.meta.url))
@@ -61,7 +61,7 @@ test('the retro needs the friction list, and every item in a lesson; the ledger 
   fire(dir, failed); fire(dir, failed)
   update(dir, r => { for (const s of Object.values(r.stages)) s.status = 'passed'; r.stages.retro.status = 'pending'; return r })
   assert.equal(cli(dir, 'start', 'retro').status, 0)
-  assert.equal(cli(dir, 'put', 'lessons', JSON.stringify([lesson])).status, 0)
+  assert.equal(cli(dir, 'put', 'lessons', JSON.stringify([{ ...lesson, new: true }])).status, 0)
   assert.match(cli(dir, 'pass', 'retro').stderr, /record what slowed this run down first/)
   assert.match(cli(dir, 'put', 'friction', '[{"id":"x1"}]').stderr, /needs "what"/)
   assert.equal(cli(dir, 'put', 'friction', JSON.stringify([{ id: 'x1', what: 'the seed task failed twice before the port was found' }])).status, 0)
@@ -72,4 +72,16 @@ test('the retro needs the friction list, and every item in a lesson; the ledger 
   const text = summary(readLedger(dir))
   assert.match(text, /Failed tool calls per run \(1 run counted\): 2/)
   assert.match(text, /2×  rails  \(1 run\)/)
+})
+
+test('a lesson slug the ledger does not know is refused, with the known ones nearest first, unless it says new', () => {
+  const { dir } = repo()
+  withRun(dir)
+  const file = ledgerFile(dir)
+  mkdirSync(join(file, '..'), { recursive: true })
+  writeFileSync(file, ['missing-empty-state', 'hardcoded-path', 'n-plus-one'].map((pattern, i) => JSON.stringify({ run: `r${i}`, story: `sc-${i}`, lessons: [{ id: 'l1', pattern, check: 'test', proposal: 'x' }] })).join('\n') + '\n')
+  const lesson = { id: 'l1', pattern: 'missing-empty-states', from: ['r1'], check: 'test', proposal: 'a spec' }
+  assert.match(cli(dir, 'put', 'lessons', JSON.stringify([lesson])).stderr, /knows no pattern missing-empty-states;[\s\S]*nearest first: missing-empty-state, /)
+  assert.equal(cli(dir, 'put', 'lessons', JSON.stringify([{ ...lesson, pattern: 'missing-empty-state' }])).status, 0)
+  assert.equal(cli(dir, 'put', 'lessons', JSON.stringify([{ ...lesson, pattern: 'race-on-publish', new: true }])).status, 0)
 })

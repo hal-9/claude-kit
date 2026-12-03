@@ -941,7 +941,10 @@ test('the run ends at the retro; followup brings it back for the human review, a
   update(dir, r => upTo(r, 'retro'))
   assert.equal(cli(dir, 'start', 'retro').status, 0)
   assert.match(cli(dir, 'pass', 'retro').stderr, /1 corrections have no lesson: back:1/)
-  cli(dir, 'put', 'lessons', JSON.stringify([{ id: 'l1', pattern: 'scope-name', from: ['back:1'], check: 'review', proposal: 'review aspect: scope names' }]))
+  // a slug the ledger does not know is refused with the known ones, nearest first, unless it is marked new
+  const scope = { id: 'l1', pattern: 'scope-name', from: ['back:1'], check: 'review', proposal: 'review aspect: scope names' }
+  assert.match(cli(dir, 'put', 'lessons', JSON.stringify([scope])).stderr, /the ledger knows no pattern scope-name; .*"new": true.*no lessons yet/)
+  assert.equal(cli(dir, 'put', 'lessons', JSON.stringify([{ ...scope, new: true }])).status, 0)
   assert.equal(cli(dir, 'pass', 'retro').status, 0)
   // two retro lines of one run read as one run, the newest
   assert.equal(readFileSync(ledgerFile(dir), 'utf8').trim().split('\n').filter(l => JSON.parse(l).run === id).length, 2)
@@ -979,7 +982,7 @@ test('the retro names a lesson for every correction, and each run leaves one lin
   assert.equal(cli(dir, 'start', 'retro').status, 0)
   assert.match(cli(dir, 'pass', 'retro').stderr, /record what this run taught/)
   const lesson = over => ({ id: 'l1', pattern: 'missing-empty-state', from: ['r1', 'back:1'], check: 'test', proposal: 'request spec for a shelf with no flows', ...over })
-  const refused = lessons => { cli(dir, 'put', 'lessons', JSON.stringify(lessons)); return cli(dir, 'pass', 'retro').stderr }
+  const refused = lessons => { cli(dir, 'put', 'lessons', JSON.stringify(lessons.map(l => ({ ...l, new: true })))); return cli(dir, 'pass', 'retro').stderr }
   assert.match(refused([]), /2 corrections have no lesson: r1, back:1/)
   assert.match(refused([lesson({ pattern: 'Missing Empty State' })]), /needs a pattern/)
   assert.match(refused([lesson({ check: 'vibes' })]), /needs a check \(lint \| type \| test/)
@@ -987,7 +990,7 @@ test('the retro names a lesson for every correction, and each run leaves one lin
   assert.match(refused([lesson({ check: 'none', proposal: undefined })]), /say why/)
   assert.match(refused([lesson({ from: ['r1'] })]), /1 corrections have no lesson: back:1/)
   // a judgement call no machine can check becomes a rule for the reviewer
-  cli(dir, 'put', 'lessons', JSON.stringify([lesson({ check: 'review', proposal: 'review aspect: a removal takes the same lock as publish' })]))
+  cli(dir, 'put', 'lessons', JSON.stringify([lesson({ check: 'review', proposal: 'review aspect: a removal takes the same lock as publish', new: true })]))
   const passed = cli(dir, 'pass', 'retro')
   assert.equal(passed.status, 0, passed.stderr)
   // the retro ends the run: archived, so its guards hold up nothing after it

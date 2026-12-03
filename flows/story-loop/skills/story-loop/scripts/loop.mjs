@@ -1594,6 +1594,16 @@ export function lessonsProblem(run) {
   return missing.length ? `${missing.length} corrections have no lesson: ${missing.join(', ')}; each fixed finding, each human reviewer's comment, each round sent back and each friction item is named in a lesson's "from"` : null
 }
 
+// Levenshtein distance, for "did you mean" lists.
+export function editDistance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, j) => j)
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i]
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1))
+    row = next
+  }
+  return row[b.length]
+}
 // One friction event for the run's feed: small on purpose, no output, no file contents.
 export const frictionEvent = (what, stage, program, reason) => {
   const why = String(reason ?? '').replace(/\s+/g, ' ').trim().slice(0, 160)
@@ -2414,7 +2424,14 @@ function command(root, run, verb, args) {
     if (key === 'environment') { const problem = environmentProblem(value); problem && fail(problem) }
     if (key === 'required_checks') Array.isArray(value) && value.every(n => typeof n === 'string' && n.trim()) || fail('required_checks is a JSON list of check names, e.g. \'["rspec","lint"]\', or \'[]\' for none')
     if (key === 'lane') { const problem = laneProblem(value); problem && fail(problem) }
-    if (key === 'lessons') Array.isArray(value) || fail('lessons is a JSON list, \'[]\' when nothing was corrected')
+    if (key === 'lessons') {
+      Array.isArray(value) || fail('lessons is a JSON list, \'[]\' when nothing was corrected')
+      // The slugs are a closed vocabulary: a new spelling of a known mistake hides its recurrence from the ledger.
+      const known = [...new Set(readLedger(root).flatMap(e => (e.lessons ?? []).map(l => l.pattern)).filter(Boolean))]
+      const unknown = [...new Set(value.filter(l => l?.pattern && l.new !== true && !known.includes(l.pattern)).map(l => l.pattern))]
+      unknown.length && fail(`the ledger knows no pattern ${unknown.join(', ')}; reuse a known slug, or mark the lesson "new": true when it is a kind of mistake no run here has had. ` +
+        (known.length ? `Known slugs, nearest first: ${known.sort((a, b) => editDistance(unknown[0], a) - editDistance(unknown[0], b)).slice(0, 20).join(', ')}` : 'The ledger has no lessons yet: every slug is new'))
+    }
     if (key === 'friction') { const problem = frictionProblem(value); problem && fail(problem) }
     if (key === 'cleanup') {
       const problem = cleanupProblem(value); problem && fail(problem)

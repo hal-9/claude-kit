@@ -40,8 +40,11 @@ LOOP put lessons '[{"id":"l1","pattern":"missing-empty-state","from":["r2","back
 ```
 
 - `pattern`: a short lowercase slug for the kind of mistake, not this
-  instance. Read `LOOP ledger` first and reuse a slug that already exists: the
-  ledger counts patterns across runs, and a new spelling hides a recurrence.
+  instance. The slugs are a closed vocabulary: the ledger counts patterns
+  across runs, and a new spelling hides a recurrence. `LOOP put lessons`
+  refuses a slug the ledger does not know and prints the known ones, nearest
+  first; reuse one, or mark the lesson `"new": true` when no run here has had
+  this kind of mistake.
 - `check`: where the lesson belongs, the most reliable that fits —
   `lint` (a rule, with an error message that names the root-cause fix),
   `type`, `test` (a test or a test template), `api` (make the wrong thing
