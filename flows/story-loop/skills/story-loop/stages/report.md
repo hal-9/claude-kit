@@ -1,0 +1,175 @@
+# 10 · report
+
+First the required CI of the published head:
+
+```bash
+GH ci                     # records pass | pending | fail | none for the PR head
+```
+
+It compares with the checks the base branch requires (branch protection and
+rulesets), so a required check GitHub has not started yet counts as pending,
+also when no check exists at all yet. A requirement keeps its producer: where
+the policy names the GitHub App that must report a check, only that app's
+check run on the PR's head commit counts, and a check of the same name from
+another app or a commit status never stands in for it. Where the policy says
+any source (or names none), every producer of that name must be green. The
+latest result per producer decides (a rerun replaces the failed run); GitHub's
+`skipped` and `neutral` satisfy a requirement as they do on GitHub, and a state
+the script does not know is `unknown`, never green. Merge-queue and
+merge-commit runs are not read: the decision is about the PR's head commit. Its last line says what the required set
+is and where it came from. Pending → wait (run it again later, in the
+background); failing → read the failure; a code fix goes
+`LOOP back report build "<what>"`.
+
+`unknown` means the policy could not be read: GitHub answers 404 or 403 both
+when nothing is required and when your token may not see the rule, so neither
+is taken as "nothing required". Green visible checks prove nothing then:
+`LOOP wait report human "which checks are required on <base>?"`, and record
+their answer with `LOOP put required_checks '["rspec","lint"]'` (`'[]'` when
+they say none). That list is approved for this repository and this base
+branch: it is used together with whatever the policy does show, its names
+match any producer (as GitHub's "any source"), and it is dropped when the base
+changes — ask again then. Report passes only on
+`pass`, or `none` when GitHub or the human said nothing is required.
+
+`GH ci` also checks the PR is still the one this run opened — same branch,
+same base, head equal to the published commit — before and after it reads the
+checks. If someone else pushed, it records `head_moved` and stops: tell the
+human; their commit was reviewed by nobody here. If the human changed the base,
+it says so: `LOOP put base <new base>` and run it again. If a human closed,
+merged or marked the PR ready meanwhile, `GH` says so and records it; that is
+their decision — never reopen it or set it back to draft, and tell them what
+this run still had open.
+
+The report is what the human reviewer reads instead of re-deriving the change:
+their time is the scarce part, so it costs them less to read than it cost you
+to write. Lead with what they should look at, in this order: what needs their
+decision (a size over the lane's budget, parked findings, findings left open
+at the round cap, accepted quality signals, a skipped Copilot review, hard
+decisions as built), the flow chart from `.start-story/<story>/flow.md` in a `mermaid`
+block (GitHub renders it) with what changed in it marked, then the evidence.
+Say how large the diff is against the lane's budget (lines of code, and the
+lines in tests beside them), which files to read first, and for the tests
+this story added: the behaviour each one protects, and what was deliberately
+left untested.
+
+Write the report from the run state (`LOOP json`), not from memory: the final
+head, the lane, per Test Step the checks and verdicts (n of the approved m),
+the quality gate (lint commands run, every accepted signal with its reason),
+the mutation outcomes (killed of valid; invalid, timeouts and skipped named),
+findings by verdict with every rejected and parked one named, required CI
+with where the required set came from (the policy, or the human's list),
+the rounds each stage took, any second reviewer weaker than another vendor,
+where the browser tested and how that is tied to this commit — when the verify
+stage is stamped `unlinked`, say in plain words that the browser checks were
+not run against the reviewed code —
+and a line that the ticks are an agent's run, not a human review. Post it:
+
+```bash
+GH report --body-file .start-story/<story>/report.md
+```
+
+It creates or edits the one report comment (found again by a marker), so a
+retry never posts twice. It refuses when the PR head is no longer the
+published commit. If it fails, the report stays `attempted` and the stage does
+not pass; run it again to reconcile. Screenshots go where the human chose at
+sign-off (`LOOP json`, field `evidence_sharing`): `pr` → add
+`--attach .start-story/<story>/evidence/<file>` (current `gh` uploads them to
+GitHub, visible to whoever can see the PR; check `gh pr comment --help` lists
+`--attach`); `artifact` → export the board as one self-contained page
+(`node ${CLAUDE_SKILL_DIR}/board/server.mjs --root "$PWD" --export .start-story/<story>/review.html`:
+the run, the map and walkthrough with the code at the published commit, every
+screenshot and clip), publish it as a private page with the Artifact tool, and link
+it in the report; `none`, or nothing recorded → they stay on the board
+and the report says the reviewer cannot see them. A reviewer who is not at
+this machine sees no board: without `pr` or `artifact` the evidence is yours
+alone.
+
+Tick the passing Test Steps in the description and change nothing else in
+it; read the description first and stop if the human changed it since
+sign-off (with `deliver-story` installed, `goals.mjs apply` does both).
+
+## The walkthrough: the change, explained so it can be followed without reading all the code
+
+The human owns code they may no longer read line by line. The walkthrough
+lets them follow it anyway: changes grouped by the Test Step they serve, a
+note beside each block of lines, and every note saying what it rests on. The
+board opens it full screen from its *The change* card; it shows the code
+from git and the mutant outcomes per line, so the walkthrough holds only
+words and line numbers, never code.
+
+Start `story-loop:worker-sonnet` with: `git diff <base>...HEAD`, `LOOP json`
+(tasks with the files and Test Steps they serve, findings, mutants, quality
+signals, the lane's hard decisions), the verify results and the build
+reports (the hypothesis that held, for a bug). It writes
+`.start-story/<story>/walkthrough.json`:
+
+```json
+{
+  "summary": [
+    {"label": "What users saw", "text": "…"},
+    {"label": "Cause", "text": "…", "basis": "proven", "evidence": "spec/x_spec.rb:14 fails on the old code"},
+    {"label": "Fix", "text": "…"},
+    {"label": "Guard left behind", "text": "…", "basis": "proven", "evidence": "…"},
+    {"label": "Side effect to expect", "text": "…", "basis": "claim"}
+  ],
+  "hypotheses": {"facts": ["blank, no error", "< 1,000 works"], "rows": [
+    {"text": "New release", "fits": [true, false]},
+    {"text": "URL over 10 KB + helper never settles", "fits": [true, true], "held": true}]},
+  "chapters": [{"step": 1, "title": "…", "lead": "…", "changes": [
+    {"file": "app/x.rb", "what": "one sentence: what this change does",
+     "notes": [{"lines": [11, 13], "text": "…", "basis": "proven|claim|risk", "evidence": "…"}],
+     "fold": "one line, only when the change is trivial (a rename, a route verb)"}]}],
+  "tests": [{"file": "spec/x_spec.rb", "proves": "the behaviour it protects"}],
+  "gaps": [{"where": "x.rb:24", "text": "what no test covers, and whether on purpose"}]
+}
+```
+
+- **Summary first**, for a feature: goal, how, proven by, hard decisions as
+  built, guard left behind, side effect to expect. For a bug: what users
+  saw, cause, why it showed that way, fix, guard, side effect.
+- **`hypotheses` only for a bug**: the facts as columns, every explanation
+  weighed as a row, the one that held marked. It shows the human why this
+  fix and not another.
+- **Notes sit on new-file line numbers** near the changed lines. Explain
+  every block that is not obvious, and a single line on its own when it
+  carries the logic. Write for someone who knows the product, not this
+  code: what it does and why, not what the syntax says.
+- **`basis` is the point.** `proven` only with `evidence` naming the test,
+  browser check or killed mutant that shows it; `claim` is your reading;
+  `risk` marks what the human should look at (a hard decision, a surviving
+  mutant, a parked finding, a line no test covers). Never `proven` from
+  reading the code.
+- `gaps` names every surviving or accepted mutant and every uncovered
+  branch, with the reason.
+
+**The map comes first.** In the `standard` and `heavy` lanes the walkthrough
+opens with the map of how the change was built; the human reads that before
+any code, and opens a component to see its lines. Read `stages/map.md`, start
+`story-loop:advisor-fable` with job `map`, and save its answer as
+`.start-story/<story>/map.json`. It uses the ids of the map that was signed,
+and says why wherever the build differs from it. A practice it marks `breaks`
+that nobody chose is a finding: record it (`"source":"map"`) and settle it
+like any other before the report.
+
+Then `LOOP walkthrough .start-story/<story>/walkthrough.json --map .start-story/<story>/map.json`.
+It refuses a walkthrough that misses a changed file, puts a note far from any
+changed line, or says `proven` without evidence, and a map that leaves a
+changed file out, names a pattern or practice outside the catalog or differs
+from the signed plan without a reason; fix what it names and run it again.
+After the retro, `LOOP ledger` lists what the catalog lacked (`gaps`); tell the
+human about one that shows in two or more runs, with the entry you would add
+to `.devloops/patterns.json`.
+It records the walkthrough for HEAD; after any new commit, write and record
+it again.
+
+`LOOP pass report` — refused unless the reviews' evidence covers HEAD, every
+fetched Copilot comment has a finding and no finding is open, HEAD is
+published, required CI passed on it, the report for it is confirmed on
+the PR with its comment id, and a walkthrough is recorded for HEAD. Then
+tell the human, in this order: what needs their
+decision (parked findings), what was verified, and that the PR is ready for
+review — another developer approves, a human merges. Point them at *Walk
+through this change* on the board: the map first, the code behind each
+component, and whatever the map marks as not in the signed plan. Then go straight on to the retro: the run
+does not wait for the reviewer.

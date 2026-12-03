@@ -1,0 +1,43 @@
+# 3 · quality
+
+What a machine can say about the diff is settled before any reviewer, model or
+human, spends attention on it. Everything is committed; run:
+
+```bash
+QUALITY --lint '<lint command for the changed files>' [--lint '<another>']
+QUALITY --no-lint "<why this repo has no linter for these files>"
+```
+
+Give it the repo's own linters on the files this change touched
+(`bundle exec rubocop app/x.rb`, `npx eslint a.js`); structural measures such
+as complexity come from them. It records, for this exact code tree:
+
+- **lint**: every command must exit 0. Fix the offense, never the rule: a new
+  `rubocop:disable` is itself a signal below.
+- **signals in the added lines** (what was there before is not this change's):
+  `lint-disable` (a linter or type checker switched off in place),
+  `skipped-test` (skipped, pending or focused), `workaround-comment` (a comment
+  that explains a shortcut instead of removing it: "for now", "hack", TODO),
+  and `size` (the diff's code, test files not counted, is over the lane's
+  budget); and from what the diff takes out of the tests: `deleted-test`,
+  `fewer-tests` and `fewer-assertions` (a test file that lost more tests or
+  assertions than it gained). A folded redundant test is accepted naming the test
+  that still protects the behaviour; a weakened test is restored.
+
+Each signal has an id (`file:line:kind`, or `size`). Remove it (a worker fixes
+the root cause; then `LOOP back quality build "<what>"` if code changes, commit,
+run again), or, only when it is right as it stands:
+`LOOP quality accept <id> "<why>"`. `size` is accepted with what made it grow
+(`"over by 120 lines: drag-and-drop order and the preview, added at sign-off"`);
+it never stops the run. It heads the report's *needs your decision* list, where
+the human accepts it or asks for a split. Accepted signals are named in the
+report. `LOOP pass quality "<lint clean · n signals accepted>"`: refused
+while lint fails, a signal is undecided, or the results cover older code or
+another base. The stage is never skipped: with nothing flagged it passes as it is.
+
+Every recorded run replaces the one before, also after the stage passed: a
+run whose lint fails takes the gate back to failing, and while a run is still
+going the gate waits for it. Publication, readiness, the report and the board
+read that decision, not the stage's old `passed`. To look without changing
+anything, `QUALITY --explore --lint '<command>'`. The base is the run's: a
+`--base` that differs is refused.

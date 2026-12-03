@@ -19,8 +19,8 @@ gh pr list --repo <repo> --search "<n> in:body" --state all --json number,title,
 ```
 
 A PR that already closes this issue → stop and ask the human before drafting a
-second one. To adopt it, follow *A PR already exists* in the skill's contract
-stage (contract is never skipped).
+second one. To adopt it, follow *A PR already exists* in `stages/contract.md`
+(contract is never skipped).
 
 Pull repo context only for paths, components or labels the issue names. Write
 `.start-story/gh-<n>.md` with the seven sections every contract has:
@@ -61,7 +61,7 @@ mentions, a UI change with no design. Patch the file and show what changed.
 
 ## 3. Sign-off (no side effects)
 
-Write the sign-off page as the skill's contract stage describes under *The
+Write the sign-off page as `stages/contract.md` describes under *The
 sign-off page: one place to read and approve*: the goals, the planned map, the
 hard decisions, what is left out, and in `setup` the branch, the base, the PR
 title, who will be the author (`gh api user --jq .login`) and the same

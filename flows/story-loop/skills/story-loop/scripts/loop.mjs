@@ -16,6 +16,8 @@ import { appendLedger, readLedger, summary as ledgerSummary, lessons as ledgerLe
 import { acquire } from './lease.mjs'
 
 export const GRAPH = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'graph.json'), 'utf8'))
+// Each stage's instructions are a file of their own, read when the stage starts (SKILL.md keeps what holds across stages).
+export const stageFile = id => resolve(dirname(fileURLToPath(import.meta.url)), '..', 'stages', `${id}.md`)
 export const SCHEMA = 4
 export const LEASE_MS = 15 * 60_000
 const DONE = new Set(['passed', 'skipped'])
@@ -1705,7 +1707,7 @@ export function status(run, root = null) {
   const board = root ? boardUrl(root) : null
   return [`story-loop ${run.story}${run.branch ? ` · ${run.branch}` : ''}${run.pr ? ` · PR ${run.pr}` : ''} · ${owner}${run.diagnostics?.enabled ? ' · diagnostics on' : ''}`, ...rows, ...ops, ...held,
     ...(board ? [`board: ${board}`] : []),
-    cur ? `next: ${now.join(' + ')}${now.length > 1 ? ' (side by side)' : ''}` : 'all stages done'].join('\n')
+    ...(cur ? [`next: ${now.join(' + ')}${now.length > 1 ? ' (side by side)' : ''}`, ...now.map(id => `  read before working on ${id}: ${stageFile(id)}`)] : ['all stages done'])].join('\n')
 }
 
 export function repoRoot() {
@@ -2456,6 +2458,8 @@ function command(root, run, verb, args) {
   // The retro is the run's last word on itself: its ledger line carries the lessons.
   if (verb === 'pass' && stage === 'retro') { try { appendLedger(root, next) } catch (error) { console.error(`loop: the ledger line could not be written (${error.message}); the run is unaffected`) } }
   console.log(status(next, root))
+  // The stage's own text, wherever this runs and after any compaction: the script knows where it lives.
+  if (verb === 'start') console.log(`Read ${stageFile(stage)} before working on ${stage}: it holds this stage's instructions.`)
   // A run whose retro passed is over: archived now, so its guards never hold up the next piece of work.
   // The human review left pending comes back later (followup); the one that settles it ends the run for good.
   const ends = verb === 'pass' && stage === 'retro' || !current(next)

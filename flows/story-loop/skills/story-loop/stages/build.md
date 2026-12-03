@@ -178,3 +178,36 @@ committed code (`LOOP verification run <id>`): a worker's "suite passed" is
 not a record. Then `LOOP pass build "<n tasks, suites run>"` — refused while a
 task is not accepted, anything is uncommitted, or a required check has no
 passing record for this code.
+
+## 6. The task list and the required checks
+
+Publish the task list for the board with
+`LOOP put tasks '[{"id":"t1","title":"…","tier":"sonnet","status":"pending"}]'` and
+update it as tasks are accepted (`running`, `accepted`, `returned`). On
+accepting a task, add the files its diff changed and the Test Steps it serves
+(`"files":["app/…"],"steps":[1,3]`), read from the diff you reviewed. The map
+says what a task meant to touch; it is not proof of what a change can break,
+so it scopes the brief and the report, never which browser checks are skipped.
+In a round back from a later stage, list the earlier tasks again with the new
+ones, so the map stays whole. Each task is stamped with the build round it was
+recorded in.
+Change a task or finding without restating the list: `LOOP put tasks` and
+`LOOP put findings` refuse a list that leaves out a recorded id (unless
+`--replace`), and `LOOP finding <id> <verdict> "<note>" [--commit <sha>]`
+changes one finding.
+
+Pass when every task is accepted, the affected suites are green and the work
+is committed: the script refuses while a task is not `accepted` or the
+checkout has uncommitted changes.
+
+**The checks the contract requires run through the trusted runner.** When the
+contract names the suites that must pass before publication, record them at
+sign-off with stable ids:
+`LOOP verification set '[{"id":"models","command":"bin/rspec spec/models","version":1}]'`
+(only what the story needs; a repo with no such list keeps the old behaviour).
+Run each with `LOOP verification run <id>`: the script runs the command itself
+on the committed code and records the tree, exit status and a sanitized log.
+Build then passes only with a passing record of every required check for the
+code as it is, and publication asks again: a later commit means running them
+again. A worker saying the suite passed is not a record. Changing the plan
+makes a new revision; records of the old one do not count for it.
