@@ -156,7 +156,11 @@ every test this story added, ask what plausible change to the code would make
 it fail, and whether another test already fails for it: the same rule proven
 again one layer up (a controller spec repeating the service spec's refusal),
 inputs that differ only in data written as separate tests, a framework or
-type guarantee restated, an expected value rebuilt with the code's own logic.
+type guarantee restated, an expected value rebuilt with the code's own logic,
+a test whose only assertion is that something the change removed is gone (it
+verified the change once and protects nothing after; keep it only when the
+absence is the requirement, a permission or hidden data, otherwise remove it
+before the commit and name it in the report).
 Have a worker fold a redundant test into the one that already covers it (merge,
 do not just delete), then commit and run the mutants again like any test
 change. Never trimmed: authorization, input validation, personal data, money,

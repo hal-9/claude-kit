@@ -129,6 +129,11 @@ those names. If it lists none, `LOOP block build "story-loop workers not loaded;
   that can: the service or model spec owns the rule, the request or controller
   spec only its mapping to HTTP (status, message), the component test only
   what the user sees. Inputs that differ only in data → one parametrized test.
+  A test whose only assertion is that something the change removed is gone
+  verified the change but protects nothing afterwards: write it only when the
+  absence is the requirement (a permission withdrawn, data that must stay
+  hidden); otherwise the worker removes it before the commit and names it in
+  the report.
   Never trimmed: authorization, input validation, personal data, money, data
   integrity, and regression tests for a real bug (a review finding included).
   When the repo has a `writing-tests` skill, the brief names it. The worker's
