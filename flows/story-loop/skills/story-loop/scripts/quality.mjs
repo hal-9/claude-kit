@@ -14,6 +14,7 @@
 //   skipped-test        a test skipped, pending or focused
 //   workaround-comment  a comment that explains a shortcut instead of removing it
 //   size                the diff's code (test files not counted) is larger than the lane the human signed off
+//   lane                a run outside the heavy lane changes what the lane table calls hard to undo (HARD_PATH)
 // and from what the diff takes out of the tests (a weakened test passes as easily as a fixed one):
 //   deleted-test        a test file deleted
 //   fewer-tests         a test file declares fewer tests than before
@@ -33,6 +34,11 @@ const fail = message => { throw new Error(message) }
 // ponytail: a fixed margin for carrying the human's size acceptance to grown code.
 const SIZE_CARRY = 1.25
 const GENERATED = /(^|\/)(package-lock\.json|yarn\.lock|bun\.lockb?|Gemfile\.lock|pnpm-lock\.yaml|schema\.rb|structure\.sql)$|\.snap$|\.min\.(js|css)$/
+// What the lane table calls hard to undo, read from the changed paths: migrations and schema files
+// for certain, and paths that plainly name auth, billing or payments.
+// ponytail: path words are a heuristic; it misses hard changes in plainly named files and
+// flags harmless ones in an auth folder. A diff-aware rule (a new column, a changed route) if it misleads.
+export const HARD_PATH = /(^|\/)(db\/migrate|migrations?)\/|(^|\/)(schema\.rb|structure\.sql|schema\.prisma)$|(^|[\/_.-])(auth|oauth|authentication|authorization|billing|payments?)([\/_.-]|$)/i
 const COMMENT = String.raw`(?:#|//|/\*|\*|<!--|-#|--)`
 const SIGNALS = [
   ['lint-disable', /rubocop:(?:disable|todo)|eslint-disable|@ts-(?:ignore|expect-error|nocheck)|stylelint-disable|haml-lint:disable|#\s*noqa\b|#\s*type:\s*ignore/, () => true],
@@ -134,6 +140,10 @@ function main(argv) {
     const budget = GRAPH.lanes[lane]?.diff_lines ?? null
     if (budget !== null && code(size) > budget)
       flags.size = { kind: 'size', text: `${code(size)} changed lines of code (+${size.tests} in tests); the ${lane} lane was signed off for ${budget}. Split the story, or have the human accept the size` }
+    // The lane was proposed from the story text and signed; the diff is what was built. Re-signing into heavy clears it.
+    const hard = lane && lane !== 'heavy' ? git('diff', '--name-only', range).split('\n').filter(f => f && HARD_PATH.test(f)) : []
+    if (hard.length)
+      flags.lane = { kind: 'lane', text: `the ${lane} lane, but this changes what the lane table calls hard to undo: ${hard.slice(0, 5).join(', ')}${hard.length > 5 ? `, and ${hard.length - 5} more` : ''}. Re-sign into heavy with the human, or accept with why it is not` }
     const lint = opt.lint.map(command => {
       // ponytail: the command is the conductor's, run as written in the repo root.
       const r = spawnSync('sh', ['-c', command], { cwd: root, encoding: 'utf8', timeout: 10 * 60_000, maxBuffer: 32 << 20 })

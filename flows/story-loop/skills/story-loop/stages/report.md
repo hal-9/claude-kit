@@ -44,7 +44,7 @@ this run still had open.
 The report is what the human reviewer reads instead of re-deriving the change:
 their time is the scarce part, so it costs them less to read than it cost you
 to write. Lead with what they should look at, in this order: what needs their
-decision (a size over the lane's budget, parked findings, findings left open
+decision (a size over the lane's budget, a lane signal, parked findings, findings left open
 at the round cap, accepted quality signals, a skipped Copilot review, hard
 decisions as built), the flow chart from `.start-story/<story>/flow.md` in a `mermaid`
 block (GitHub renders it) with what changed in it marked, then the evidence.

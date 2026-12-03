@@ -15,7 +15,7 @@ import {
   SCHEMA, REVIEW_SCHEMA,
 } from '../skills/story-loop/scripts/loop.mjs'
 import { readLedger, summary, lessons, usage, ledgerFile, readHandled, ledgerEntry, stageDurations, typicalDurations } from '../skills/story-loop/scripts/ledger.mjs'
-import { signalsFor } from '../skills/story-loop/scripts/quality.mjs'
+import { signalsFor, HARD_PATH } from '../skills/story-loop/scripts/quality.mjs'
 import { repo, withRun, PNG, B, ENV, META, LANE, greenEvidence } from './helpers.mjs'
 
 const LOOP = fileURLToPath(new URL('../skills/story-loop/scripts/loop.mjs', import.meta.url))
@@ -835,6 +835,26 @@ test('tests added in test review are checked by the quality gate then, not found
   assert.equal(quality(dir, '--lint', 'true').status, 1)
   assert.equal(load(dir).evidence.quality.dispositions.size, undefined)
   assert.deepEqual(staleStages(dir, load(dir)), ['quality'])
+})
+
+test('a story outside the heavy lane that touches what is hard to undo raises the lane signal; re-signing into heavy clears it', () => {
+  assert.deepEqual(['db/migrate/20260101_add_plan.rb', 'db/schema.rb', 'lib/auth/token.rb', 'app/controllers/payments_controller.rb', 'app/models/author.rb', 'app/models/user.rb'].map(f => HARD_PATH.test(f)),
+    [true, true, true, true, false, false])
+  const { dir, commit } = repo()
+  withRun(dir)
+  update(dir, r => { r.stages.contract.status = 'passed'; r.stages.build.status = 'passed'; return r })
+  mkdirSync(join(dir, 'db', 'migrate'), { recursive: true })
+  commit('db/migrate/20260101_add_plan.rb', 'add_column :users, :plan, :string\n')
+  assert.equal(cli(dir, 'start', 'quality').status, 0)
+  const out = quality(dir, '--no-lint', 'no linter here')
+  assert.match(out.stdout, /SIGNAL\s+lane\s+the standard lane, but this changes what the lane table calls hard to undo: db\/migrate\/20260101_add_plan\.rb/)
+  assert.match(cli(dir, 'pass', 'quality').stderr, /lane \(lane\)/)
+  // re-signed into heavy: the gate ran under the old lane, and runs again without the signal
+  assert.equal(cli(dir, 'put', 'lane', JSON.stringify({ ...LANE, lane: 'heavy' }), 'human: it adds a column after all').status, 0)
+  assert.match(passProblem(dir, load(dir), 'quality'), /ran under the standard lane, the story is now heavy/)
+  assert.equal(quality(dir, '--no-lint', 'no linter here').status, 0)
+  assert.equal(load(dir).evidence.quality.flags.lane, undefined)
+  assert.equal(cli(dir, 'pass', 'quality').status, 0)
 })
 
 test('a diff larger than the signed-off lane is a signal that stands with a reason and goes to the human review', () => {

@@ -585,6 +585,9 @@ export function evidenceProblem(root, run, id, subject = subjectOf(root, run)) {
     case 'quality': {
       const q = run.evidence?.quality
       if (!q) return 'no quality results for this attempt (run quality.mjs)'
+      // The size budget and the lane signal belong to the lane the gate ran under; a re-signed story is measured again.
+      const lane = run.lane?.lane
+      if (q.size?.lane && lane && q.size.lane !== lane) return `the quality gate ran under the ${q.size.lane} lane, the story is now ${lane}; run quality.mjs again`
       return identityProblem(q, subject, 'quality results') ?? qualityProblem(q)
     }
     case 'test_review': {

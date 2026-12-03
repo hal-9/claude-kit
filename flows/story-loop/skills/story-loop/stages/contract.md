@@ -87,6 +87,11 @@ your reason; the human decides.
   test is sized by the behaviour it protects (test review judges that). The
   quality gate flags code over the budget: a story that outgrows its lane is
   split or re-signed, not quietly grown.
+- **The lane meets the diff.** The lane is proposed from the story text; the
+  quality gate checks it against what was built. A story outside `heavy` whose
+  diff touches a migration, a schema file or a path that names auth, billing or
+  payments raises the `lane` signal (`stages/quality.md`): re-signed into
+  `heavy`, or accepted with why it is not hard to undo.
 
 ## The sign-off page: one place to read and approve
 
