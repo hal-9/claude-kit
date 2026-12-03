@@ -1560,7 +1560,8 @@ export function humanReviewProblem(run) {
   const mapped = new Set(mine.map(f => String(f.comment)))
   const missing = fetched.ids.filter(id => !mapped.has(String(id)))
   if (missing.length) return `${missing.length} of ${fetched.ids.length} reviewer comments have no finding (ids: ${missing.join(', ')}); record each with "source":"human-review","comment":"<id>"`
-  return findingsProblem(mine) ?? (['MERGED', 'CLOSED'].includes(fetched.pr_state) ? null
+  // A round with no code change ends here, not at a retro: its comments are learned from all the same.
+  return findingsProblem(mine) ?? lessonsProblem(run) ?? (['MERGED', 'CLOSED'].includes(fetched.pr_state) ? null
     : `PR ${run.pr} was ${String(fetched.pr_state ?? 'open').toLowerCase()} when the comments were last fetched; the review round ends when a human merges or closes it. Wait (loop.mjs wait human_review human "<what is open>") and fetch again after`)
 }
 
@@ -1582,11 +1583,12 @@ export function lessonsProblem(run) {
     if (l.check === 'none' ? !l.note : !l.proposal) return l.check === 'none' ? `${name} says no check can catch this; say why (note)` : `${name} names a ${l.check} check; say what it would be (proposal)`
   }
   // Friction is learned from like a correction: each item the conductor recorded is named in a lesson.
+  // So is a human reviewer's comment, whatever its verdict.
   if (!Array.isArray(run.friction)) return 'record what slowed this run down first: loop.mjs friction shows it, then loop.mjs put friction \'[{"id":"x1","what":"…"}]\' (\'[]\' when nothing did)'
   const named = new Set(lessons.flatMap(l => l.from.map(String)))
-  const corrections = [...run.friction.map(x => String(x.id)), ...(run.findings ?? []).filter(f => f.verdict === 'fixed').map(f => String(f.id)), ...(run.history ?? []).filter(h => h.to).map((_, i) => `back:${i + 1}`)] // a reopen is not a round back
+  const corrections = [...run.friction.map(x => String(x.id)), ...(run.findings ?? []).filter(f => f.verdict === 'fixed' || f.source === 'human-review').map(f => String(f.id)), ...(run.history ?? []).filter(h => h.to).map((_, i) => `back:${i + 1}`)] // a reopen is not a round back
   const missing = corrections.filter(c => !named.has(c))
-  return missing.length ? `${missing.length} corrections have no lesson: ${missing.join(', ')}; each fixed finding, each round sent back and each friction item is named in a lesson's "from"` : null
+  return missing.length ? `${missing.length} corrections have no lesson: ${missing.join(', ')}; each fixed finding, each human reviewer's comment, each round sent back and each friction item is named in a lesson's "from"` : null
 }
 
 // One friction event for the run's feed: small on purpose, no output, no file contents.

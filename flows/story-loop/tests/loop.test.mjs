@@ -860,6 +860,11 @@ test('the human review round ends at merge with every reviewer comment settled',
     { id: 'h2', source: 'human-review', comment: 'review-5', severity: 'question', verdict: 'rejected', note: 'answered in the thread' }]
   assert.match(humanReviewProblem(run), /h1 is fix_requested/)
   run.findings[0] = { ...run.findings[0], verdict: 'fixed', commit: 'abc' }
+  // every reviewer comment is learned from, whatever its verdict: check none with a note is the honest "nothing"
+  run.friction = []
+  run.lessons = [{ id: 'l1', pattern: 'scope-name', from: ['h1'], check: 'review', proposal: 'review aspect: scope names' }]
+  assert.match(humanReviewProblem(run), /1 corrections have no lesson: h2/)
+  run.lessons.push({ id: 'l2', pattern: 'question-answered', from: ['h2'], check: 'none', note: 'a question, answered; nothing to build' })
   assert.match(humanReviewProblem(run), /was open when the comments were last fetched/)
   run.human_review.comments.pr_state = 'MERGED'
   assert.equal(humanReviewProblem(run), null)
@@ -1352,6 +1357,9 @@ test('git output keeps its leading spaces and is not capped at 1 MB', () => {
 test('a reopen is not a round back: the retro asks no lesson for it and the ledger keeps only real rounds', () => {
   const run = { ...newRun('sc-1'), findings: [], history: [{ reopened: 'verify', attempt: 1, reason: 'list changed' }, { from: 'second_review', to: 'build', reason: 'r1' }] }
   assert.match(lessonsProblem({ ...run, lessons: [], friction: [] }) ?? '', /back:1/)
+  // a human reviewer's comment needs a lesson whatever its verdict; another source's rejected finding does not
+  const reviewed = { ...run, history: [], friction: [], findings: [{ id: 'h1', source: 'human-review', verdict: 'rejected', note: 'n' }, { id: 'r1', source: 'codex', verdict: 'rejected', note: 'n' }] }
+  assert.match(lessonsProblem({ ...reviewed, lessons: [] }), /1 corrections have no lesson: h1;/)
   assert.doesNotMatch(lessonsProblem({ ...run, lessons: [], friction: [] }) ?? '', /back:2/)
   assert.deepEqual(ledgerEntry('/nowhere', run).backs.map(b => `${b.from}>${b.to}`), ['second_review>build'])
 })

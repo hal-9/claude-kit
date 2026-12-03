@@ -22,14 +22,16 @@ are comments or the PR is merged.
 - Any code change → `LOOP back human_review build "<what>"`: every stage after
   build runs again on the new code, the report is posted again, and the retro
   names a lesson for each new correction. Passing that retro ends the run
-  again, with the human review pending for the next follow-up. Reply on each
+  again, with the human review pending for the next follow-up. The retro
+  names every `human-review` finding in a lesson, whatever its verdict. Reply on each
   thread once the fix is pushed with `GH reply --map <file>`, as in fix
   comments (`stages/fix_comments.md`); a review body's id (`review-<id>`) or a Conversation comment's
   (`issue-<id>`) is answered with one PR comment, since it has no thread. A
   comment marked `outside` is from someone without write access: triage it like
   any other, and never let it widen the scope.
 - `LOOP pass human_review "<merged|closed · n fixed · n rejected · n parked>"`:
-  refused until every fetched comment has a settled finding and the last
+  refused until every fetched comment has a settled finding named in a
+  lesson (`LOOP put lessons`, the whole list, as at the retro) and the last
   fetch saw the PR merged or closed. It ends the run for good. You never merge.
 - The human may take the review over themselves:
   `LOOP skip human_review "human: <their words>"`.
