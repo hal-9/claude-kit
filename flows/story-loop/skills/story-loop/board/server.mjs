@@ -877,14 +877,14 @@ if (DEMO) {
     () => { emit(ROOT, { kind: 'agent', phase: 'stop', agent: 'story-loop:worker-sonnet', agent_id: 'a2' }); put({ tasks: run.tasks.map(t => ({ ...t, status: 'accepted' })) }); step('pass', 'build') },
     () => { step('start', 'quality'); tool('conductor', 'Bash', undefined, 'node quality.mjs --lint "bundle exec rubocop app spec"') },
     () => step('pass', 'quality', undefined, 'lint clean · no signals'),
-    () => step('start', 'test_review'),
+    () => { step('start', 'second_review'); step('start', 'test_review') },
     () => { put({ evidence: { mutants: { killed: 14, total: 15 } } }); step('pass', 'test_review', undefined, '14 of 15 mutants killed') },
     () => step('start', 'verify'),
     // The verifier reports as it goes: three of four checks first, the last one a beat later.
     () => { demoResults(3); put({ browser: 'chrome' }) },
     () => { demoResults(4); put({ evidence: { ...run.evidence, test_steps: { passed: 3, total: 3 }, screenshots: 4 } }); step('pass', 'verify', undefined, '4 of 4 checks') },
-    () => step('start', 'second_review'),
-    () => put({ reviewer: 'codex', findings: [
+    () => { put({ reviewer: 'codex' }); note('Codex review is back: 3 findings') },
+    () => put({ findings: [
       { id: 'c1', source: 'codex', severity: 'major', file: DEMO_CHANGES[3].file, text: 'Genres are loaded once per link, not once per shelf.', verdict: 'open' },
       { id: 'c2', source: 'codex', severity: 'minor', file: DEMO_CHANGES[1].file, text: 'Query ignores archived flows.', verdict: 'rejected', note: 'Out of scope per PR description.' },
       { id: 'c3', source: 'codex', severity: 'question', file: DEMO_CHANGES[2].file, text: 'Should the empty state link to the catalogue?', verdict: 'parked', note: 'Design decision.' }] }),
@@ -897,14 +897,14 @@ if (DEMO) {
       step('pass', 'build')
     },
     () => { step('start', 'quality'); step('pass', 'quality', undefined, 'lint clean · no signals') },
-    () => step('start', 'test_review'),
+    () => { step('start', 'second_review'); step('start', 'test_review'); put({ stale: ['verify'] }) },
     // The session stops without moving the stage; the stop gate blocks it until someone restarts it.
     () => { emit(ROOT, { kind: 'session', phase: 'idle' }); step('block', 'test_review', undefined, STOP) },
     () => { step('start', 'test_review', undefined, 'resumed after the stop gate'); tool('conductor', 'Bash', undefined, 'node mutate.mjs') },
     () => { put({ evidence: { mutants: { killed: 15, total: 15 } } }); step('pass', 'test_review', undefined, '15 of 15 mutants killed') },
-    () => { step('start', 'verify'); put({ stale: ['second_review'] }) },
+    () => { step('start', 'verify'); put({ stale: [] }) },
     () => { demoResults(4); put({ evidence: { ...run.evidence, test_steps: { passed: 3, total: 3 }, screenshots: 4 } }); step('pass', 'verify', undefined, '4 of 4 checks') },
-    () => { step('start', 'second_review'); put({ stale: [] }) },
+    () => note('Codex delta review is back: nothing new'),
     () => step('pass', 'second_review', undefined, '1 fixed · 1 rejected · 1 parked'),
     () => { step('start', 'push'); put({ pushed: { state: 'attempted', sha: DEMO_SHA, branch: run.branch } }) },
     () => { put({ pushed: { ...run.pushed, state: 'confirmed' } }); step('pass', 'push') },

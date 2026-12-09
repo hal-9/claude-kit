@@ -550,3 +550,24 @@ test('the board takes "agree" on a finding: the human accepts the agent\'s call'
   assert.equal(res.status, 200, await res.clone().text())
   assert.equal((await post({ kind: 'agree', text: 'no finding' })).status, 400, 'agree is about one finding')
 })
+
+test('the board stands on the station that was started, not on the first one of a side-by-side group', () => {
+  const page = readFileSync(join(dirname(SERVER), 'index.html'), 'utf8')
+  const src = page.slice(page.indexOf('const LIVE_RANK'), page.indexOf('// ---------- the cast'))
+  const graph = JSON.parse(readFileSync(join(dirname(SERVER), '../scripts/graph.json'), 'utf8'))
+  const { liveStages, currentStage } = new Function('S', `${src}\nreturn { liveStages, currentStage }`)({ graph })
+  const run = set => ({ stages: Object.fromEntries(graph.stages.map(s => [s.id, { status: 'pending', ...set[s.id] }])) })
+  const passed = Object.fromEntries(['contract', 'build', 'quality'].map(id => [id, { status: 'passed' }]))
+  // round one: only the second review is started, test review and verify wait for its triage
+  let r = run({ ...passed, second_review: { status: 'running' } })
+  assert.deepEqual(liveStages(r), ['second_review'])
+  assert.equal(currentStage(r), 'second_review')
+  // several at once: all are live; the one that needs the human is the one the headline stands on
+  r = run({ ...passed, test_review: { status: 'running' }, second_review: { status: 'waiting', waiting_on: 'human' } })
+  assert.deepEqual(liveStages(r), ['second_review', 'test_review'])
+  assert.equal(currentStage(r), 'second_review')
+  // nothing started yet: the first station that is not done
+  assert.deepEqual(liveStages(run(passed)), ['second_review'])
+  assert.equal(currentStage(run(Object.fromEntries(graph.stages.map(s => [s.id, { status: 'passed' }])))), undefined)
+  assert.equal(currentStage(null), undefined)
+})

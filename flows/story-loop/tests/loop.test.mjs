@@ -425,8 +425,9 @@ test('H01: a new run of the same story never passes on the previous run\'s brows
 test('H02: a review is an artifact for one attempt and one code tree; the last attempt\'s never passes the next', () => {
   const { dir, git, commit } = repo()
   withRun(dir, { findings: [{ id: 'r1', source: 'codex', severity: 'minor', verdict: 'rejected', note: 'out of scope' }] })
+  // everything ahead of push is passed except the stage itself, wherever it sits in its side-by-side group
   const before = stage => update(dir, run => {
-    for (const id of GRAPH.stages.map(s => s.id)) { if (id === stage) break; run.stages[id].status = 'passed' }
+    for (const id of GRAPH.stages.map(s => s.id)) { if (id === 'push') break; if (id !== stage) run.stages[id].status = 'passed' }
     return run
   })
   const answer = (name, text) => { const file = join(dir, '.start-story', name); writeFileSync(file, text); return file }
@@ -1166,9 +1167,9 @@ test('a check with a Figma frame or a prototype passes only when the page was co
   assert.match(verifyProblem(root, run), /prototype capture/)
 })
 
-test('test review, verify and the second review run side by side; push waits for all three', () => {
+test('the second review, test review and verify run side by side; push waits for all three', () => {
   let run = done(newRun('sc-1'), 'contract', 'build', 'quality')
-  assert.deepEqual(active(run), ['test_review', 'verify', 'second_review'])
+  assert.deepEqual(active(run), ['second_review', 'test_review', 'verify'])
   run = move(move(run, 'start', 'verify'), 'start', 'second_review')
   assert.throws(() => move(run, 'start', 'push'), /not the current stage/)
   run = done(run, 'test_review')
@@ -1183,7 +1184,7 @@ test('test review, verify and the second review run side by side; push waits for
   // the stop gate lets go only when every stage that may run is waiting or blocked
   run = done(newRun('sc-1'), 'contract', 'build', 'quality')
   run = move(move(run, 'start', 'test_review'), 'wait', 'test_review', 'background', 'mutants')
-  assert.match(stopReason(run), /stage "verify" is pending/)
+  assert.match(stopReason(run), /stage "second_review" is pending/)
 })
 
 test('between the contract and the human review the loop waits on the human only for what is critical', () => {

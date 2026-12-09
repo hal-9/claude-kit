@@ -336,6 +336,16 @@ body[data-mood="warn"] .edge-label { background: var(--bg-warn); }
 .stage[data-status="waiting"][data-on="human"] .stage-label { color: var(--warn-ink); }
 .stage[data-status="waiting"][data-on="copilot"] .dot { border-color: var(--wait); }
 .stage.received .dot { animation: receive 900ms var(--ease); }
+/* where the run is now: a name plate, filled while the station works, so it reads without the crew */
+.stage[data-live] .dot { transform: scale(1.45); }
+.stage[data-live] .stage-label { margin-top: 12px; padding: 1px 9px; border-radius: 9px; border: 1.5px solid var(--ink-3); color: var(--ink); font-weight: 650; }
+.stage[data-live][data-status="running"] .stage-label { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.stage[data-live][data-status="blocked"] .stage-label { background: var(--bad); border-color: var(--bad); color: var(--bg); }
+.stage[data-live][data-status="waiting"][data-on="human"] .stage-label { background: var(--warn); border-color: var(--warn); color: oklch(22% 0.008 70); }
+/* stations that run side by side share one line under their names: their order on the rail is not a sequence */
+.stage[data-par]::after { content: ""; position: absolute; left: 0; right: 0; top: calc(100% + 8px); border-top: 1.5px solid var(--line-2); padding-top: 3px; font-size: 11.5px; color: var(--ink-3); white-space: nowrap; text-align: left; pointer-events: none; }
+.stage[data-par="start"]::after { content: "side by side, in any order"; left: 10px; }
+.stage[data-par="end"]::after { right: 10px; }
 
 /* A station opens what its stage ended with. */
 .stage-hit { position: absolute; inset: -14px 0 -4px; border: 0; background: none; border-radius: 12px; cursor: pointer; padding: 0; }
@@ -422,10 +432,16 @@ h3 .count { color: var(--ink-3); font-weight: 450; }
 /* tasks */
 .tasks li { display: flex; align-items: baseline; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 15px; }
 .tasks li:first-child { border-top: 0; }
-.t-mark { flex: none; width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--line-2); transform: translateY(1px); }
-.tasks li[data-status="running"] .t-mark { border-color: var(--accent); background: var(--accent); }
-.tasks li[data-status="accepted"] .t-mark, .tasks li[data-status="done"] .t-mark, .tasks li[data-status="passed"] .t-mark { border-color: var(--ink-2); background: var(--ink-2); }
-.tasks li[data-status="failed"] .t-mark, .tasks li[data-status="blocked"] .t-mark { border-color: var(--bad); background: var(--bad); }
+/* Four looks that never share a shape: waiting is a dashed ring, working a turning ring, done a green tick, stuck a red mark. */
+.t-mark { flex: none; display: grid; place-items: center; width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; border: 1.5px dashed var(--line-2); font-size: 10px; font-weight: 800; line-height: 1; color: var(--bg); transform: translateY(1px); }
+.tasks li[data-state="running"] .t-mark { border: 2px solid var(--line-2); border-top-color: var(--ink); animation: spin 1s linear infinite; }
+.tasks li[data-state="running"] .t-title { color: var(--ink); font-weight: 620; }
+.tasks li[data-state="done"] .t-mark { border: 0; background: var(--ok); }
+.tasks li[data-state="done"] .t-mark::before { content: "✓"; }
+.tasks li[data-state="done"] .t-title { color: var(--ink-3); }
+.tasks li[data-state="failed"] .t-mark { border: 0; background: var(--bad); }
+.tasks li[data-state="failed"] .t-mark::before { content: "!"; }
+.tasks li[data-state="pending"] .t-title { color: var(--ink-3); }
 .t-title { flex: 1; min-width: 0; }
 .t-tier, .t-status { font-size: 13.5px; color: var(--ink-3); }
 
@@ -514,6 +530,8 @@ button.link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .now .tasks { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
 .now .tasks li, .now .tasks li:first-child { padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 15px; gap: 8px; align-items: center; }
 .now .tasks li.muted { border: 0; }
+.now .tasks li[data-state="running"] { border-color: var(--ink-3); }
+.now .tasks li[data-state="failed"] { border-color: var(--bad); }
 .now .t-title { flex: none; }
 .now .t-status { display: none; }
 
@@ -1158,7 +1176,7 @@ details.history .h-ev { display: block; font-size: 13px; color: var(--ink-3); }
   .graph { padding-top: 44px; }
   .edges, .edge-label { display: none; }
   .crew .char:not([data-role="conductor"]) { display: none; }
-  .stage-label, .stage-sub, .stage-ext, .stage-round { display: none; }
+  .stage-label, .stage-sub, .stage-ext, .stage-round, .stage[data-par]::after { display: none; }
   .stage[data-current] .stage-label { display: block; position: absolute; top: calc(var(--st) + 2px); left: 50%; transform: translateX(-50%); white-space: nowrap; }
   .stage:first-child[data-current] .stage-label { left: 0; transform: none; }
   .stage:last-child[data-current] .stage-label { left: auto; right: 0; transform: none; }
@@ -1623,7 +1641,19 @@ const fmtDur = ms => {
 const nowMs = () => S.replay ? Date.parse(S.replay.ts) : Date.now()
 const since = iso => iso ? nowMs() - Date.parse(iso) : 0
 const clock = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) }
-const currentStage = run => run && S.graph?.stages.find(s => !['passed', 'skipped'].includes(run.stages?.[s.id]?.status))?.id
+// The stations being worked on now. Test review, verify and the second review run side by side and
+// start in any order, so the first station that is not done may be one nobody has started: the
+// started ones of its group are live, and only when none is started is it the first itself.
+const LIVE_RANK = st => st.status === 'waiting' && st.waiting_on === 'human' ? 0 : { blocked: 1, running: 2, waiting: 3 }[st.status]
+function liveStages(run) {
+  const first = run && S.graph?.stages.find(s => !['passed', 'skipped'].includes(run.stages?.[s.id]?.status))?.id
+  if (!first) return []
+  const group = S.graph.parallel?.find(g => g.includes(first)) ?? [first]
+  const started = S.graph.stages.map(s => s.id).filter(id => group.includes(id) && LIVE_RANK(run.stages?.[id] ?? {}) != null)
+  return started.length ? started : [first]
+}
+// The one the headline, the clock and the conductor stand on: whoever needs the human first, then what runs.
+const currentStage = run => liveStages(run).sort((a, b) => LIVE_RANK(run.stages[a]) - LIVE_RANK(run.stages[b]))[0]
 
 // ---------- the cast ----------
 const NS = 'http://www.w3.org/2000/svg'
@@ -1636,7 +1666,8 @@ function ico(name, cls) {
   svg.append(use)
   return svg
 }
-const WORKER_ROLES = new Set(['haiku', 'sonnet', 'opus', 'opus-max'])
+// A role that belongs to one station stands there, whatever was current when its agent started.
+const ROLE_STAGE = { verifier: 'verify', sceptic: 'second_review', copilot: 'copilot_review' }
 const SIZE = { conductor: 46, 'opus-max': 42, opus: 38, sonnet: 35, haiku: 30, verifier: 35, sceptic: 35, copilot: 35, helper: 28 }
 let blinkSeed = 0
 function makeChar(role, size) {
@@ -1692,7 +1723,7 @@ function crewMembers() {
   const out = [{ id: 'conductor', role: 'conductor', stage: cur, state: c.cstate ?? 'idle', tool: c.ctool }]
   for (const w of S.workers.values()) {
     if (w.id === 'conductor') continue
-    out.push({ id: w.id, role: w.role, stage: WORKER_ROLES.has(w.role) ? 'build' : (w.stage ?? cur), state: w.cstate ?? 'idle', tool: w.ctool })
+    out.push({ id: w.id, role: w.role, stage: ROLE_STAGE[w.role] ?? w.stage ?? cur, state: w.cstate ?? 'idle', tool: w.ctool })
   }
   const st = id => run.stages?.[id]?.status
   const busy = id => ['running', 'waiting', 'blocked'].includes(st(id))
@@ -1797,6 +1828,8 @@ function buildStages() {
     const li = el('li', { class: 'stage', title: s.hint, dataset: { id: s.id, status: 'pending' } },
       dot, el('span', { class: 'stage-label', text: s.label }), result, ext, sub, state, hit)
     stageEls[s.id] = { li, dot, sub, round, state, badge, result, ext, hit }
+    const par = S.graph.parallel?.find(g => g.includes(s.id))
+    if (par) li.dataset.par = s.id === par[0] ? 'start' : s.id === par.at(-1) ? 'end' : 'mid'
     list.append(li)
   }
 }
@@ -1858,6 +1891,7 @@ function renderStages() {
   const run = S.run
   const stages = S.graph.stages
   const cur = run ? currentStage(run) : null
+  const live = run ? liveStages(run) : []
   const curIndex = stages.findIndex(s => s.id === cur)
   const curRunning = cur && run.stages?.[cur]?.status === 'running'
   const statusAt = i => run?.stages?.[stages[i]?.id]?.status ?? 'pending'
@@ -1869,6 +1903,7 @@ function renderStages() {
     const e = stageEls[s.id]
     e.li.dataset.status = st.status
     e.li.toggleAttribute('data-current', s.id === cur)
+    e.li.toggleAttribute('data-live', live.includes(s.id))
     // A stage being redone is not stale any more; every other stale stage stops reading as done.
     const stale = staleSet.has(s.id) && st.status !== 'running'
     e.li.toggleAttribute('data-stale', stale)
@@ -1885,7 +1920,7 @@ function renderStages() {
     if (S.booted && e.prev && e.prev !== 'passed' && st.status === 'passed' && !stale && !reduced.matches) { e.li.classList.remove('just-passed'); void e.li.offsetWidth; e.li.classList.add('just-passed') }
     e.prev = st.status
     const who = st.waiting_on === 'human' ? 'Needs you' : `Waiting on ${st.waiting_on === 'copilot' ? 'Copilot' : st.waiting_on}`
-    const result = s.id === cur
+    const result = live.includes(s.id)
       ? { running: cap(s.hint), waiting: `${who}${st.reason ? `: ${st.reason}` : ''}`, blocked: blockedResult(st.reason) }[st.status] ?? ''
       : st.status === 'blocked' ? blockedResult(st.reason) : ['passed', 'skipped'].includes(st.status) ? cap(st.reason ?? '') : ''
     e.result.textContent = result
@@ -1916,6 +1951,11 @@ function stateOf(run) {
   if (['timeout', 'failed'].includes(run.copilot?.state)) return { line: 'Copilot needs you.', tone: 'warn', reason: 'The Copilot review did not come back.' }
   if (st.status === 'waiting') return { line: `Waiting on ${st.waiting_on === 'copilot' ? 'Copilot' : st.waiting_on}.`, tone: 'wait',
     reason: `${cap(st.reason || hint)}. Nothing to do yet; the loop picks up when it lands.` }
+  const running = liveStages(run).filter(id => run.stages[id].status === 'running')
+  if (running.length > 1) {
+    const [head, ...rest] = running.map(id => DOING[id] ?? label(id))
+    return { line: `${[head, ...rest.map(s => s.toLowerCase())].join(', ')}.`, reason: 'Side by side, on the same commit.' }
+  }
   return { line: `${DOING[cur] ?? label(cur)}.`, round: st.rounds > 0 ? st.rounds + 1 : 0, reason: cap(st.reason || hint) }
 }
 // The headline stays on one line: full size when it fits, otherwise only as much smaller as it needs.
@@ -2590,11 +2630,14 @@ function renderFeed() {
 }
 
 // ---------- tasks, findings, evidence ----------
+// Every task status falls in one of four looks; the counter counts the same "done" the pills show.
+const taskState = t => ['accepted', 'done', 'passed'].includes(t.status) ? 'done' : t.status === 'running' ? 'running' : ['failed', 'blocked'].includes(t.status) ? 'failed' : 'pending'
 function renderTasks() {
   const tasks = S.run?.tasks ?? []
-  const done = tasks.filter(t => ['accepted', 'done', 'passed'].includes(t.status)).length
-  $('tasks-count').textContent = tasks.length ? `${done} of ${tasks.length} done` : ''
-  $('tasks').replaceChildren(...(tasks.length ? tasks.map(t => el('li', { dataset: { status: t.status } },
+  const done = tasks.filter(t => taskState(t) === 'done').length
+  const working = tasks.filter(t => taskState(t) === 'running').length
+  $('tasks-count').textContent = tasks.length ? `${done} of ${tasks.length} done${working ? ` · ${working} working` : ''}` : ''
+  $('tasks').replaceChildren(...(tasks.length ? tasks.map(t => el('li', { dataset: { state: taskState(t) }, title: t.status },
     el('span', { class: 't-mark', 'aria-hidden': 'true' }), el('span', { class: 't-title', text: t.title }),
     t.tier ? el('span', { class: 't-tier', text: t.tier }) : null, el('span', { class: 't-status', text: t.status }))) :
     [el('li', { class: 'muted', text: 'Tasks appear once the build stage splits the work.' })]))

@@ -11,7 +11,7 @@ https://github.com/user-attachments/assets/8fd32352-b685-4285-bec4-0ec235eb44a2
 /story-loop review SC-12345 # later, in any session: take up the reviewers' comments on that run's PR
 ```
 
-> **Status: 0.28, experimental, in a supervised pilot.** What has been checked, and how:
+> **Status: 0.29, experimental, in a supervised pilot.** What has been checked, and how:
 >
 > - **Fixture tests** (`node --test tests/*.test.mjs`): the scripts against real git, bare repositories standing in for GitHub, a fake `gh` and a fake `claude`.
 > - **By hand:** the board in a real browser.
@@ -25,7 +25,7 @@ https://github.com/user-attachments/assets/8fd32352-b685-4285-bec4-0ec235eb44a2
 ```mermaid
 flowchart LR
   A[1 Contract] --> B[2 Build] --> Q[3 Quality gate]
-  Q --> C[4 Test review] & D[5 Browser verify] & E[6 Second review]
+  Q --> E[4 Second review] & C[5 Test review] & D[6 Browser verify]
   C & D & E --> F[7 Push]
   F --> G[8 Copilot review] --> H[9 Fix comments] --> I[10 Report] --> K[11 Retro]
   K -. "the run ends; later: /story-loop review" .-> J[12 Human review]
@@ -42,9 +42,9 @@ Each stage name links to the instructions the agent follows for it. The agent do
 | 1 | [Contract](skills/story-loop/stages/contract.md) | The agent drafts the PR description from the story or issue and asks about real gaps. An advisor on a stronger model reads the plan against the lessons and hard decisions of earlier runs. The agent proposes a lane and shows the plan on one page. | This version of the plan was put to you on that page, and you approved it. A draft PR carries the plan; the lane, the hard decisions, the browser checks and the feature-flag answer are recorded. |
 | 2 | [Build](skills/story-loop/stages/build.md) | The plan is split into tasks. In the standard and heavy lanes, a worker that has not seen the plan first writes one failing acceptance test per Test Step. Workers on Haiku, Sonnet or Opus then build test-first, each told which existing file to copy. The conductor reads every diff, not the worker's report. | Every task is accepted and committed, and each suite the contract requires has passed through the script's own runner on this code. |
 | 3 | [Quality gate](skills/story-loop/stages/quality.md) | The repo's linters run on the changed files, and the diff is read for signals: a linter switched off, a skipped test, a comment excusing a shortcut, tests deleted or weakened, a changed acceptance test, code over the lane's budget, a hard-to-undo path in a story that is not `heavy`. | Lint exits 0 for this exact code, and each signal is removed or accepted with a recorded reason. |
-| 4 | [Test review](skills/story-loop/stages/test_review.md) | Mutation testing on the diff: each changed line is broken on purpose in a throwaway copy, to see whether a test fails because of it. New tests are read for redundant ones. | Every mutant of the diff is accounted for: killed, or left with a recorded reason. No run is inconclusive. |
-| 5 | [Browser verify](skills/story-loop/stages/verify.md) | An agent that has seen neither the code nor the plan runs every check you approved in a real browser: per Test Step, the viewports, locales, user types and flag arms that can change the outcome. A check that names a Figma frame or a prototype is compared with it. | Every approved check is reported exactly once as a pass, with the URL it ended on and a real screenshot, for this code. |
-| 6 | [Second review](skills/story-loop/stages/second_review.md) | A model from another vendor tries to break the change: Codex by default, any reviewer CLI you name, or a fresh Claude on another model. Beside it run a standards angle (the repo's documented rules and common smells) and every review angle the repo defines in `.devloops`. | Every finding has a severity and a verdict: fixed with its commit, rejected with a reason, or parked for you. One finding per defect, however many sources named it. |
+| 4 | [Second review](skills/story-loop/stages/second_review.md) | A model from another vendor tries to break the change: Codex by default, any reviewer CLI you name, or a fresh Claude on another model. Beside it run a standards angle (the repo's documented rules and common smells) and every review angle the repo defines in `.devloops`. | Every finding has a severity and a verdict: fixed with its commit, rejected with a reason, or parked for you. One finding per defect, however many sources named it. |
+| 5 | [Test review](skills/story-loop/stages/test_review.md) | Mutation testing on the diff: each changed line is broken on purpose in a throwaway copy, to see whether a test fails because of it. New tests are read for redundant ones. | Every mutant of the diff is accounted for: killed, or left with a recorded reason. No run is inconclusive. |
+| 6 | [Browser verify](skills/story-loop/stages/verify.md) | An agent that has seen neither the code nor the plan runs every check you approved in a real browser: per Test Step, the viewports, locales, user types and flag arms that can change the outcome. A check that names a Figma frame or a prototype is compared with it. | Every approved check is reported exactly once as a pass, with the URL it ended on and a real screenshot, for this code. |
 | 7 | [Push](skills/story-loop/stages/push.md) | The checked commit is published to the story branch, and nothing else. | Every gate still holds for that commit, and the remote reads back at it. |
 | 8 | [Copilot review](skills/story-loop/stages/copilot_review.md) | The PR is marked ready for review, so CI that skips drafts starts. GitHub Copilot's review is requested and awaited in the background, 15 minutes at most. | Copilot reviewed exactly that commit, or its silence is recorded as a skip. |
 | 9 | [Fix comments](skills/story-loop/stages/fix_comments.md) | Every Copilot comment is triaged like any finding and answered on its thread; only fixed threads are resolved. Any code change goes back to Build. | Every fetched comment has a settled finding. |

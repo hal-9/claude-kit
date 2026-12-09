@@ -337,9 +337,9 @@ that relies on another's text names that file and heading.
 | 1 | `contract` | the story to a signed-off plan, a lane and a draft PR | `stages/contract.md` (a GitHub issue: also `stages/contract-github.md`) |
 | 2 | `build` | tasks, tiers, workers building test-first | `stages/build.md` |
 | 3 | `quality` | lint and signals on the diff, each decided | `stages/quality.md` |
-| 4 | `test_review` | mutants on the diff, redundant tests folded | `stages/test_review.md` |
-| 5 | `verify` | the blind browser verifier, one check per Test Step | `stages/verify.md` |
-| 6 | `second_review` | another model and the angles try to break it | `stages/second_review.md` |
+| 4 | `second_review` | another model and the angles try to break it | `stages/second_review.md` |
+| 5 | `test_review` | mutants on the diff, redundant tests folded | `stages/test_review.md` |
+| 6 | `verify` | the blind browser verifier, one check per Test Step | `stages/verify.md` |
 | 7 | `push` | the checked commit to the story branch | `stages/push.md` |
 | 8 | `copilot_review` | the PR leaves draft, Copilot reviews | `stages/copilot_review.md` |
 | 9 | `fix_comments` | every Copilot comment triaged and answered | `stages/fix_comments.md` |
@@ -352,7 +352,7 @@ who judges; the verdicts), used by the second review, fix comments and the
 human review, and `stages/map.md` (the map of how the feature is built), used
 by the contract and the report.
 
-## Side by side: test review, verify, second review
+## Side by side: second review, test review, verify
 
 Once quality passes, `LOOP status` marks three stages with `>`.
 
