@@ -593,6 +593,25 @@ details.activity#activity { margin-top: 40px; }
 .panel .finding[data-verdict="parked"] { border-color: var(--warn); }
 .panel .finding[data-verdict="open"], .panel .finding[data-verdict="fix_requested"] { border-color: var(--accent); }
 .panel .finding .f-file, .panel .finding .f-note, .panel .f-actions, .panel .f-form, .panel .f-sent { grid-column: auto; }
+/* A finding as one decision: the headline, then labelled lines in plain words; code folded under Details. */
+.finding.f-card { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.f-card > * { grid-column: auto; }
+.f-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.f-angle { font-size: 13px; color: var(--ink-3); }
+.f-fold { margin-left: auto; }
+.f-title { margin: 0; font-size: 1.05em; font-weight: 600; color: var(--ink); text-wrap: pretty; }
+.f-line { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); gap: 2px 12px; font-size: 0.93em; color: var(--ink-2); }
+.f-label { color: var(--ink-3); font-size: 0.9em; padding-top: 1px; }
+.f-details { font-size: 13.5px; color: var(--ink-3); }
+.f-details summary { cursor: pointer; width: max-content; }
+.f-details p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.f-details .f-body { color: var(--ink-2); white-space: pre-wrap; }
+.f-card .f-actions { grid-column: auto; align-items: center; }
+.finding.f-row, .panel .fgroup h3 + .finding.f-row { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-top: 1px solid var(--line); cursor: pointer; }
+.finding.f-row .f-text { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.finding.f-row:hover .f-text { color: var(--ink); }
+.panel .finding.f-row, .panel .fgroup h3 + .finding.f-row { grid-column: 1 / -1; padding: 10px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+@media (max-width: 560px) { .f-line { grid-template-columns: minmax(0, 1fr); } }
 .panel .tested { gap: 20px; }
 .panel .t-step, .panel .t-step + .t-step { padding: 18px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); gap: 14px; }
 .panel .t-text { font-size: 16.5px; }
@@ -2035,7 +2054,7 @@ function findingsSummary(all) {
     el('div', { class: 'who' }, sources.map(src => el('span', { class: 'who-one' }, SOURCE_ROLE[src] === null ? null : makeChar(SOURCE_ROLE[src] ?? 'sceptic', 24), `${SOURCE_NAME[src] ?? cap(String(src))} ${all.filter(f => f.source === src).length}`))),
     top ? el('button', { type: 'button', class: 'nudge', onclick: () => openFindings('attention') },
       el('span', { class: `chip ${VERDICT[top.verdict] ?? ''}` }, ico(VERDICT_ICON[top.verdict] ?? 'open'), top.verdict === 'parked' ? 'needs your call' : 'open'),
-      el('span', { class: 'nudge-text', text: top.text }),
+      el('span', { class: 'nudge-text', text: findingText(top) }),
       all.filter(needsYouFinding).length > 1 ? el('span', { class: 'nudge-more', text: `and ${all.filter(needsYouFinding).length - 1} more` }) : null) : null,
   ]
 }
@@ -2387,7 +2406,7 @@ function needsYou() {
     what: run.copilot.state === 'timeout' ? 'Copilot did not review in time. Request it again on the PR or tell the agent to go on without it.' : 'Requesting the Copilot review failed.',
     aside: run.copilot.error })
   // A parked finding is the reviewer's call at review, not something holding the run: listed, but no "Needs you".
-  for (const f of run.findings ?? []) if (f.verdict === 'parked') out.push({ kind: 'Parked finding', soft: true, what: f.text, aside: [f.file && baseName(f.file), f.note].filter(Boolean).join(' · ') })
+  for (const f of run.findings ?? []) if (f.verdict === 'parked') out.push({ kind: 'Parked finding', soft: true, what: findingText(f), aside: [f.file && baseName(f.file), f.note].filter(Boolean).join(' · ') })
   return out
 }
 let attentionKey = ''
@@ -2583,13 +2602,27 @@ function renderTasks() {
 const VERDICT = { fixed: 'ok', parked: 'warn', open: 'accent', fix_requested: 'accent', rejected: '' }
 const UNSETTLED = new Set(['open', 'fix_requested'])
 const SEVERITY = { blocker: 'bad', major: 'warn', minor: '', nit: '', question: '' }
-const FF = { open: null, kind: null, draft: '', sent: {}, filter: 'all' }
+const FF = { open: null, kind: null, draft: '', sent: {}, filter: 'all', expanded: new Set() }
+// What a finding says, whatever field its producer wrote (reviews write title, older runs text).
+const findingText = f => f.title ?? f.text ?? f.id
+// The angle a finding came from (sources <reviewer>/<angle>/<id>), for the cards under "Angles".
+const angleOf = f => String(f.sources?.[0] ?? '').split('/')[1] ?? null
+// The agent's call on a finding, in words, with its reason.
+function agentCall(f) {
+  const why = f.note ? `: ${f.note}` : ''
+  if (f.verdict === 'fixed') return `Fixed${f.commit ? ` in ${shortSha(f.commit) || f.commit}` : ''}${f.note && !/^fixed in /i.test(f.note) ? `: ${f.note}` : ''}`
+  if (f.verdict === 'rejected') return `Not a defect${why}`
+  if (f.verdict === 'parked') return `Leave it for now, you decide${why}`
+  if (f.verdict === 'duplicate') return `Same as ${f.duplicate_of ?? 'another finding'}`
+  if (f.verdict === 'fix_requested') return `Being fixed in the next build round${why}`
+  return 'Not judged yet'
+}
 const FILTERS = [['all', 'All', () => true], ['attention', 'Needs you', needsYouFinding], ['fixed', 'Fixed', f => f.verdict === 'fixed'], ['rejected', 'Rejected', f => f.verdict === 'rejected']]
 let findingsKey = ''
 function renderFindings(force) {
   const every = S.run?.findings ?? []
   const box = $('findings')
-  const key = JSON.stringify([every, FF.open, FF.kind, FF.sent, FF.filter])
+  const key = JSON.stringify([every, FF.open, FF.kind, FF.sent, FF.filter, [...FF.expanded]])
   if (key === findingsKey && !force) return
   findingsKey = key
   const draft = box.querySelector('.f-form textarea')
@@ -2601,17 +2634,50 @@ function renderFindings(force) {
   if (!every.length) { box.replaceChildren(el('p', { class: 'muted', text: 'No review findings yet. Findings from both reviews land here with their verdicts.' })); return }
   if (!all.length) { box.replaceChildren(el('p', { class: 'muted', text: FF.filter === 'attention' ? 'Nothing waits on you. Every finding is fixed or rejected with a reason.' : 'No findings with this verdict.' })); return }
   const groups = [...new Set(['codex', 'copilot', ...all.map(f => f.source)])].filter(s => all.some(f => f.source === s))
+  // What needs you first, the gravest first; the settled rest after it, one line each.
+  const order = (a, b) => needsYouFinding(b) - needsYouFinding(a) || (SEV_RANK[a.severity] ?? 5) - (SEV_RANK[b.severity] ?? 5)
   box.replaceChildren(...groups.map(src => el('div', { class: 'fgroup' },
     el('h3', null, SOURCE_ROLE[src] === null ? null : makeChar(SOURCE_ROLE[src] ?? 'sceptic', 26), SOURCE_NAME[src] ?? cap(String(src))),
-    all.filter(f => f.source === src).map(f => el('div', { class: 'finding', dataset: { verdict: f.verdict } },
-      el('span', { class: `chip ${VERDICT[f.verdict] ?? ''}` }, VERDICT_ICON[f.verdict] ? ico(VERDICT_ICON[f.verdict]) : null, String(f.verdict ?? '').replace(/_/g, ' ')),
-      el('span', { class: 'f-text' }, f.severity ? el('span', { class: `chip ${SEVERITY[f.severity] ?? ''}`, title: 'Severity' }, f.severity) : null, f.text),
-      f.file ? el('span', { class: 'f-file mono', title: f.file, text: baseName(f.file) }) : null,
-      f.note || f.commit ? el('span', { class: 'f-note', text: [f.note, f.verdict === 'fixed' && f.commit && `fixed in ${shortSha(f.commit) || f.commit}`].filter(Boolean).join(' \u00b7 ') }) : null,
-      FF.sent[f.id] ? el('p', { class: 'confirm f-sent', text: FF.sent[f.id] }) : null,
-      FF.open === f.id ? findingForm(f) : el('div', { class: 'f-actions' },
-        el('button', { type: 'button', class: 'quiet', onclick: () => openFindingForm(f.id, 'wrong') }, 'This is wrong'),
-        ['rejected', 'parked'].includes(f.verdict) ? el('button', { type: 'button', class: 'quiet', onclick: () => openFindingForm(f.id, 'fix') }, 'Fix it after all') : null))))))
+    all.filter(f => f.source === src).sort(order).map(findingCard))))
+}
+// One finding as one decision: what could go wrong, what it means, the agent's call and what a fix
+// costs, in plain words; the code (file, line, the reviewer's own wording) folded under Details.
+// A settled finding is one line until it is opened.
+function findingCard(f) {
+  const verdict = el('span', { class: `chip ${VERDICT[f.verdict] ?? ''}` }, VERDICT_ICON[f.verdict] ? ico(VERDICT_ICON[f.verdict]) : null, String(f.verdict ?? '').replace(/_/g, ' '))
+  const severity = f.severity ? el('span', { class: `chip ${SEVERITY[f.severity] ?? ''}`, title: 'Severity' }, f.severity) : null
+  const angle = angleOf(f)
+  const open = needsYouFinding(f) || FF.expanded.has(f.id) || FF.open === f.id || FF.sent[f.id]
+  if (!open) return el('button', { type: 'button', class: 'finding f-row', dataset: { verdict: f.verdict }, 'aria-expanded': 'false', title: 'Show what it means and the agent\u2019s call',
+    onclick: () => { FF.expanded.add(f.id); renderFindings() } }, verdict, el('span', { class: 'f-text', text: findingText(f) }), severity)
+  const line = (label, text) => text ? el('div', { class: 'f-line' }, el('span', { class: 'f-label', text: label }), el('span', { text })) : null
+  const where = f.file ? `${f.file}${f.line ? `:${f.line}` : ''}` : null
+  const details = where || f.body || f.sources?.length ? el('details', { class: 'f-details' }, el('summary', null, 'Details'),
+    where ? el('p', { class: 'mono', text: where }) : null,
+    f.body ? el('p', { class: 'f-body', text: f.body }) : null,
+    f.sources?.length ? el('p', { class: 'f-src', text: `Raised by ${f.sources.map(x => String(x).replace(/@.*$/, '')).join(', ')}` }) : null) : null
+  const parked = f.verdict === 'parked'
+  return el('div', { class: 'finding f-card', dataset: { verdict: f.verdict } },
+    el('div', { class: 'f-head' }, verdict, severity, angle && f.source !== angle ? el('span', { class: 'f-angle', text: angle.replace(/[-_]+/g, ' ') }) : null,
+      !needsYouFinding(f) ? el('button', { type: 'button', class: 'quiet f-fold', 'aria-expanded': 'true', onclick: () => { FF.expanded.delete(f.id); renderFindings() } }, 'Fold') : null),
+    el('p', { class: 'f-title', text: findingText(f) }),
+    line('What it means', f.impact ?? (needsYouFinding(f) ? 'Not written up yet: the agent says what this means once it has judged it.' : null)),
+    line('Agent\u2019s call', agentCall(f)),
+    f.verdict !== 'fixed' ? line('If you fix it', f.fix_cost) : null,
+    details,
+    FF.sent[f.id] ? el('p', { class: 'confirm f-sent', text: FF.sent[f.id] }) : null,
+    FF.open === f.id ? findingForm(f) : el('div', { class: 'f-actions' },
+      parked ? el('button', { type: 'button', class: 'primary', onclick: () => agreeWith(f) }, 'Agree') : null,
+      parked || f.verdict === 'rejected' ? el('button', { type: 'button', class: parked ? '' : 'quiet', onclick: () => openFindingForm(f.id, 'fix') }, parked ? 'Fix it now' : 'Fix it after all') : null,
+      el('button', { type: 'button', class: 'quiet', onclick: () => openFindingForm(f.id, 'wrong') }, 'This is wrong\u2026')))
+}
+async function agreeWith(f) {
+  try {
+    await sendNote({ kind: 'agree', finding: f.id, text: `Agreed with the call on ${f.id}: ${agentCall(f)}` })
+    FF.sent[f.id] = afterSend()
+  } catch (x) { FF.sent[f.id] = `${cap(x.message)}.` }
+  setTimeout(() => { delete FF.sent[f.id]; renderFindings() }, 8000)
+  renderFindings(true)
 }
 function openFindingForm(id, kind) {
   FF.open = id; FF.kind = kind; FF.draft = ''
@@ -2804,7 +2870,7 @@ const agentAway = () => S.idle || ['away', 'none'].includes($('session').dataset
 const afterSend = () => agentAway()
   ? 'Queued. The agent is idle, so copy the handover note under Your notes.'
   : 'Queued. The agent picks it up at its next step.'
-const KIND = { change: 'Change this', wrong: 'This is wrong', fix: 'Fix it after all', note: 'Note' }
+const KIND = { change: 'Change this', wrong: 'This is wrong', fix: 'Fix it after all', note: 'Note', agree: 'Agree' }
 // Who conducts this run: the owner's lease is renewed by its hooks; 15 quiet minutes means away.
 const LEASE_MS = 15 * 60_000
 function renderSession() {
@@ -2824,7 +2890,7 @@ const notesSeen = new Set()
 function noteTarget(n) {
   if (n.finding) {
     const f = S.run?.findings?.find(x => x.id === n.finding)
-    const t = f?.text ?? n.finding
+    const t = f ? findingText(f) : n.finding
     return `Finding: ${t.length > 60 ? t.slice(0, 59) + '\u2026' : t}`
   }
   return n.file ? baseName(n.file) : 'The whole change'

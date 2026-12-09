@@ -40,7 +40,7 @@ const f = (id, title, severity = 'major') => ({ id, severity, title })
 test('a reviewer id reused in a later round is a new finding, never merged into the earlier one', () => {
   const r = atReview()
   ok(r.answer('codex', [{ angle: 'standards', status: 'complete', findings: [f('st1', 'round one: missing owner check')] }]))
-  ok(cli(r.dir, 'finding', 'r1', 'rejected', 'the before_action checks the owner'))
+  ok(cli(r.dir, 'finding', 'r1', 'rejected', 'the before_action checks the owner', '--impact', 'any editor could edit any flow, if it were real'))
   const first = r.id
   r.nextRound()
   const out = ok(r.answer('codex', [{ angle: 'standards', status: 'complete', findings: [f('st1', 'round two: a different defect')] }])).stdout
@@ -225,4 +225,32 @@ test('the ledger counts an angle\'s findings under its angle, whatever name the 
   ] }
   assert.deepEqual(ledgerEntry('/nowhere', run).findings,
     { 'angle standards:rejected': 1, 'angle query-performance:fixed': 1, 'angle security:rejected': 1, 'codex:fixed': 1, 'copilot:fixed': 1 })
+})
+
+// ---- findings the human decides on -------------------------------------------------
+test('the reviewer\'s explanation is kept on import', () => {
+  const r = atReview()
+  ok(r.answer('codex', [{ angle: 'standards', status: 'complete', findings: [{ ...f('st1', 'a'), body: 'Copying from grade 7 counts steps against grade 7, not this page\'s grade.' }] }]))
+  assert.match(load(r.dir).findings[0].body, /counts steps against grade 7/)
+})
+
+test('a parked finding says what it means and what a fix costs, in plain words, before the review passes', () => {
+  const r = atReview()
+  ok(r.answer('codex', [{ angle: 'standards', status: 'complete', findings: [f('st1', 'fit count uses the wrong grade', 'major'), f('st2', 'name', 'minor')] }]))
+  ok(cli(r.dir, 'finding', 'r1', 'parked', 'changes a signed decision'))
+  ok(cli(r.dir, 'finding', 'r2', 'rejected', 'style'))
+  assert.match(passProblem(r.dir, load(r.dir), 'second_review'), /r1 is parked: say what it means for users or the team \(impact\) and what a fix would cost \(fix_cost\)/)
+  ok(cli(r.dir, 'finding', 'r1', 'parked', 'changes a signed decision', '--impact', 'Editors may publish a flow that seems to fit but does not; rare.', '--fix-cost', 'One more build round; the publish check changes too.'))
+  const [one] = load(r.dir).findings
+  assert.deepEqual([one.impact, one.fix_cost], ['Editors may publish a flow that seems to fit but does not; rare.', 'One more build round; the publish check changes too.'])
+  assert.equal(passProblem(r.dir, load(r.dir), 'second_review'), null)
+})
+
+test('a major finding rejected without saying what it means is refused; a minor one is not', () => {
+  const r = atReview()
+  ok(r.answer('codex', [{ angle: 'standards', status: 'complete', findings: [f('st1', 'owner check missing', 'major')] }]))
+  ok(cli(r.dir, 'finding', 'r1', 'rejected', 'the before_action checks it'))
+  assert.match(passProblem(r.dir, load(r.dir), 'second_review'), /r1 is a rejected major: say what it would mean for users or the team \(impact\)/)
+  ok(cli(r.dir, 'finding', 'r1', 'rejected', 'the before_action checks it', '--impact', 'Any editor could change another editor\'s flow, if it were real.'))
+  assert.equal(passProblem(r.dir, load(r.dir), 'second_review'), null)
 })

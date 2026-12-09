@@ -431,6 +431,7 @@ Handle each one, then record it: `LOOP note done <id> "<what you did>"`.
 | `answer to your question`, `human: yes` | Do what the question asked, recording the human's word where a command takes one (`LOOP quality accept size "human: yes, accept 1058 lines"`), then carry on with the stage |
 | `answer to your question`, `human: no — <text>` | The text is what to do instead: follow it like any note below (a change request, a question, a contract change). Never treat a no as a yes with conditions |
 | A finding's verdict is wrong (`this is wrong` / `fix it after all` on a finding) | Change that finding's verdict and note in `LOOP put findings`; if it now needs a fix, treat it as a change request |
+| `agree` on a finding | The human accepts your call: keep the verdict, add `human: agreed` to its note (`LOOP finding <id> <verdict> "<note> · human: agreed"`) |
 | An explanation was wrong, or a question | Check the code. If the code is right, answer in the `note done` result. If the note uncovers a defect, treat it as a change request |
 | A change request ("do this differently") | Add a finding with `"source":"human"`, `"severity":"major"`, `"verdict":"fix_requested"`, then `LOOP back <current stage> build "human: <the request>"`. During build, add it as a task instead. The stages after build run again, both reviews included |
 | It contradicts the PR description | Do not build it yet. `LOOP wait <current stage> human "critical: note <id> changes the contract: <what differs>"` and ask whether the description changes; the human edits or approves the edit |

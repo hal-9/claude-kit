@@ -1073,6 +1073,10 @@ export function findingsProblem(findings, all = findings) {
     if (f.verdict === 'fixed' && !f.commit) return `${name} is fixed but names no commit that fixed it`
     if (['rejected', 'parked'].includes(f.verdict) && !f.note) return `${name} is ${f.verdict} without a reason (note)`
     if (f.verdict === 'parked' && f.severity === 'blocker') return `${name} is a blocker; a blocker is fixed or rejected with a reason, never parked`
+    // The human decides on these from the board without reading the code: the plain-words fields are what they read.
+    const plain = '(in plain words, no code: the human decides from them on the board; loop.mjs finding <id> <verdict> "<note>" --impact "…" --fix-cost "…")'
+    if (f.verdict === 'parked' && (!f.impact?.trim?.() || !f.fix_cost?.trim?.())) return `${name} is parked: say what it means for users or the team (impact) and what a fix would cost (fix_cost) ${plain}`
+    if (f.verdict === 'rejected' && ['blocker', 'major'].includes(f.severity) && !f.impact?.trim?.()) return `${name} is a rejected ${f.severity}: say what it would mean for users or the team (impact) ${plain}`
     if (f.verdict === 'duplicate') {
       const canonical = all.find(x => x.id === f.duplicate_of)
       if (!canonical || canonical.id === f.id) return `${name} is a duplicate but names no other finding it duplicates (duplicate_of)`
@@ -1128,6 +1132,7 @@ export function reviewArtifactProblem(data, requestId) {
 export const sourceFindings = (reviewer, data) => data.angles.flatMap(a => a.findings.map(f => ({
   id: `${reviewer}/${a.angle}/${f.id}`, angle: a.angle, severity: f.severity, title: String(f.title).slice(0, 300),
   file: typeof f.file === 'string' ? f.file : null, line: Number.isInteger(f.line) ? f.line : null,
+  ...(typeof f.body === 'string' && f.body.trim() ? { body: f.body.slice(0, 2000) } : {}),
 })))
 // What every angle is told besides its prompt and the diff (sc-159631: 18 of 22 angle findings were
 // rejected, most for re-raising a finding an earlier round had rejected or for arguing with a decision
@@ -2303,7 +2308,7 @@ function command(root, run, verb, args) {
       // Source findings become findings to triage, as the reviewer wrote them: none is retyped from memory.
       const known = new Set((r.findings ?? []).flatMap(f => f.sources ?? []))
       let k = (r.findings ?? []).length
-      const added = sources.filter(f => !known.has(f.id)).map(f => ({ id: `r${++k}`, source: reviewer, sources: [f.id], severity: f.severity, title: f.title, file: f.file, line: f.line, verdict: 'open' }))
+      const added = sources.filter(f => !known.has(f.id)).map(f => ({ id: `r${++k}`, source: reviewer, sources: [f.id], severity: f.severity, title: f.title, file: f.file, line: f.line, ...(f.body ? { body: f.body } : {}), verdict: 'open' }))
       return { ...r, reviewer, review, reviews: [...(r.reviews ?? []), review], findings: [...(r.findings ?? []), ...added] }
     })
     const v = next.review
@@ -2484,7 +2489,7 @@ function command(root, run, verb, args) {
     }
     const opt = name => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args[i + 1] }
     let [id, verdict, ...rest] = args.filter((a, i) => !a.startsWith('--') && !args[i - 1]?.startsWith('--'))
-    id && verdict || fail('usage: loop.mjs finding <id> <open|fix_requested|fixed|rejected|parked> "<note>" [--commit <sha>] [--severity <s>] [--introduced yes|no] | finding <id> duplicate --of <canonical>')
+    id && verdict || fail('usage: loop.mjs finding <id> <open|fix_requested|fixed|rejected|parked> "<note>" [--commit <sha>] [--severity <s>] [--introduced yes|no] [--impact "<what it means, plain words>"] [--fix-cost "<what a fix costs>"] | finding <id> duplicate --of <canonical>')
     VERDICTS.includes(verdict) || fail(`verdict is one of: ${VERDICTS.join(', ')}`)
     opt('introduced') === undefined || ['yes', 'no'].includes(opt('introduced')) || fail('--introduced is yes (this change caused it) or no (it was there before)')
     // A fix is a commit on this branch, not on the base: one that does not exist, or that the base already has, fixed nothing here.
@@ -2501,7 +2506,8 @@ function command(root, run, verb, args) {
       const f = (r.findings ?? []).find(x => x.id === id) ?? byReviewerId(r, id)
       id = f.id
       const next = { ...f, verdict, ...(rest.length ? { note: rest.join(' ') } : {}), ...(opt('commit') ? { commit: opt('commit') } : {}), ...(opt('severity') ? { severity: opt('severity') } : {}),
-        ...(opt('introduced') ? { introduced: opt('introduced') === 'yes' } : {}) }
+        ...(opt('introduced') ? { introduced: opt('introduced') === 'yes' } : {}),
+        ...(opt('impact') ? { impact: opt('impact').slice(0, 400) } : {}), ...(opt('fix-cost') ? { fix_cost: opt('fix-cost').slice(0, 400) } : {}) }
       // A repeat keeps its sources and points at the canonical finding, whose triage then answers for both.
       if (verdict === 'duplicate') {
         const of = opt('of') ?? fail('a duplicate names the canonical finding: loop.mjs finding <id> duplicate --of <canonical>')

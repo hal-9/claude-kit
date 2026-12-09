@@ -34,6 +34,24 @@ from elsewhere (the browser, your own reading) are added with
 `severity` is `blocker`, `major`, `minor`, `nit` or `question`; `introduced`
 says whether this change caused it.
 
+**Write for the human who has not read the code.** The board shows each
+finding as a decision: its title, what it means, your call and what a fix
+costs; file, line and the reviewer's wording are folded away. So for a
+`parked` finding, and for a `blocker` or `major` you reject, add in plain
+words (no file names, no code):
+
+- `--impact "<what it means for users or the team, and how likely>"`
+  ("Editors may publish a flow that seems to fit but doesn't. Rare: only after
+  copying from another grade.");
+- for a parked one also `--fix-cost "<what fixing it now costs>"` ("One more
+  build round, about 30 minutes; the publish check changes too.").
+
+The `note` is your reason, said so that someone outside the code follows it:
+"changes a decision you signed (one rule for the publish check and the fit
+count)", not "PublishCheck#steps_in_grade is the complement". The gate refuses
+a parked finding without both fields and a rejected blocker or major without
+`impact`.
+
 | Verdict | When | What happens |
 | --- | --- | --- |
 | `fix_requested` | a real defect with one clear fix | goes back to build; becomes `fixed` with `"commit":"<sha>"` once the fix is in |

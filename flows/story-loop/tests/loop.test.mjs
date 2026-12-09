@@ -230,7 +230,8 @@ test('findings need a severity and a settled verdict with its reason or fix', ()
   assert.match(findingsProblem([f({ commit: undefined })]), /names no commit/)
   assert.match(findingsProblem([f({ verdict: 'rejected' })]), /without a reason/)
   assert.match(findingsProblem([f({ verdict: 'parked', severity: 'blocker', note: 'later' })]), /never parked/)
-  assert.equal(findingsProblem([f({ verdict: 'parked', severity: 'question', note: 'design call' })]), null)
+  assert.match(findingsProblem([f({ verdict: 'parked', severity: 'question', note: 'design call' })]), /is parked: say what it means/)
+  assert.equal(findingsProblem([f({ verdict: 'parked', severity: 'question', note: 'design call', impact: 'editors see two buttons', fix_cost: 'a small change, no new round' })]), null)
 })
 
 test('stages pass on evidence, not on a success message', () => {

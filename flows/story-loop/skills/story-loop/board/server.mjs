@@ -444,7 +444,9 @@ async function steer(req, res) {
   const { file, finding, kind, text: note, context } = await body(req)
   const run = readJson(P.active)
   if (!run) return text(res, 409, 'no active run')
-  if (!['note', 'wrong', 'change', 'fix'].includes(kind)) return text(res, 400, 'unknown kind')
+  if (!['note', 'wrong', 'change', 'fix', 'agree'].includes(kind)) return text(res, 400, 'unknown kind')
+  // agree: the human accepts the agent's call on one finding (a parked one waits on exactly that).
+  if (kind === 'agree' && !finding) return text(res, 400, 'agree names the finding it is about')
   if (typeof note !== 'string' || !note.trim()) return text(res, 400, 'write what the agent should do')
   if (file && !changes(run).some(c => c.file === file)) return text(res, 400, 'that file is not part of this change')
   if (finding && !run.findings?.some(f => f.id === finding)) return text(res, 400, 'unknown finding')

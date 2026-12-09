@@ -540,3 +540,13 @@ test('the page asks nothing of the outside: its fonts are files beside it, serve
   assert.equal(Buffer.from(await font.arrayBuffer()).subarray(0, 4).toString(), 'wOF2')
   for (const bad of ['nope.woff2', '..%2Fserver.mjs', 'OFL-Archivo.txt', '../index.html']) assert.equal((await fetch(`${base}/fonts/${bad}`)).status, 404, bad)
 })
+
+test('the board takes "agree" on a finding: the human accepts the agent\'s call', async t => {
+  const { dir } = repo()
+  withRun(dir, { findings: [{ id: 'r1', source: 'angles', severity: 'major', title: 'fit count', verdict: 'parked', note: 'signed decision', impact: 'rare wrong count', fix_cost: 'one round' }] })
+  const { base } = await board(t, dir, 75)
+  const post = body => fetch(`${base}/api/steer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const res = await post({ kind: 'agree', finding: 'r1', text: 'Agreed: leave it for now.' })
+  assert.equal(res.status, 200, await res.clone().text())
+  assert.equal((await post({ kind: 'agree', text: 'no finding' })).status, 400, 'agree is about one finding')
+})

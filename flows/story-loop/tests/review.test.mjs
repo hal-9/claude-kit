@@ -46,7 +46,8 @@ test('a blocker the reviewer reported cannot be dropped from triage', () => {
   update(dir, r => ({ ...r, findings: [{ ...finding }] }))
   // A blocker is never parked; a withdrawal is recorded, not deleted.
   assert.match(cli(dir, 'finding', 'r1', 'parked', 'later').stdout + cli(dir, 'pass', 'second_review').stderr, /never parked/)
-  ok(cli(dir, 'finding', 'r1', 'rejected', 'reviewer withdrew it: the route checks ownership in a before_action'))
+  assert.match(cli(dir, 'finding', 'r1', 'rejected', 'reviewer withdrew it: the route checks ownership in a before_action').stdout + cli(dir, 'pass', 'second_review').stderr, /rejected blocker: say what it would mean/)
+  ok(cli(dir, 'finding', 'r1', 'rejected', 'reviewer withdrew it: the route checks ownership in a before_action', '--impact', 'If it were real, any user could edit any order.'))
   ok(cli(dir, 'pass', 'second_review'))
 })
 
