@@ -7,12 +7,13 @@
 //   jest    npx jest --json --outputFile=$STORY_LOOP_REPORT <files>
 //   vitest  npx vitest run --reporter=json --outputFile=$STORY_LOOP_REPORT <files>
 //   rspec   bundle exec rspec --format json --out $STORY_LOOP_REPORT <files>
+//   bun     bun test --reporter=junit --reporter-outfile=$STORY_LOOP_REPORT <files>
 //   exit    no report: only the exit code. Never chosen silently; every failure is then
 //           checked against the unmutated code before it counts (kill_kind "exit-code").
 // A report that is missing or does not parse is "inconclusive", never a kill.
 import { fileURLToPath } from 'node:url'
 
-export const ADAPTERS = ['node', 'jest', 'vitest', 'rspec', 'exit']
+export const ADAPTERS = ['node', 'jest', 'vitest', 'rspec', 'bun', 'exit']
 export const NODE_REPORTER = fileURLToPath(new URL('./reporters/node-json.mjs', import.meta.url))
 
 // The adapter a command names on its face, or null (the caller must then say --adapter).
@@ -22,6 +23,7 @@ export function detectAdapter(command) {
   if (/\bjest\b/.test(c) && c.includes('STORY_LOOP_REPORT')) return 'jest'
   if (/\bvitest\b/.test(c) && c.includes('STORY_LOOP_REPORT')) return 'vitest'
   if (/\brspec\b/.test(c) && c.includes('STORY_LOOP_REPORT')) return 'rspec'
+  if (/\bbun\b[^|;&]*\btest\b/.test(c) && c.includes('STORY_LOOP_REPORT')) return 'bun'
   return null
 }
 
@@ -39,6 +41,7 @@ export function parseReport(adapter, text) {
   if (adapter === 'node') return parseNode(text)
   if (adapter === 'jest' || adapter === 'vitest') return parseJest(text)
   if (adapter === 'rspec') return parseRspec(text)
+  if (adapter === 'bun') return parseJunit(text)
   throw new Error(`adapter ${adapter} has no report`)
 }
 
@@ -92,6 +95,38 @@ function parseRspec(text) {
   if ((data.summary?.errors_outside_of_examples_count ?? 0) > 0)
     failures.push({ name: 'outside of examples', kind: data.examples.length ? 'setup' : 'collection', message: String(data.messages ?? '') })
   return { tests: data.examples.length, failures }
+}
+
+// JUnit XML as bun writes it: nested <testsuite>s (file, then describe blocks), one <testcase> per
+// test with a <failure type=…> or <skipped/>. A hook failure is a testcase bun names "(unnamed)".
+// A file that fails to load is left out of bun's report: the run then exits nonzero with no failure
+// listed, which judge() calls inconclusive. ponytail: a tag scanner for the shape bun writes, not an XML parser.
+const XML_ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
+const unxml = s => String(s ?? '').replace(/&(?:#(\d+)|#x([0-9a-f]+)|(\w+));/gi, (m, d, h, n) => d ? String.fromCodePoint(Number(d)) : h ? String.fromCodePoint(parseInt(h, 16)) : XML_ENTITY[n] ?? m)
+const attr = (tag, name) => { const m = tag.match(new RegExp(`\\s${name}="([^"]*)"`)); return m ? unxml(m[1]) : null }
+function parseJunit(text) {
+  if (!/<testsuites?\b/.test(text)) throw new Error('no testsuites')
+  const suites = [], failures = []
+  let tests = 0, current = null
+  for (const [tag] of String(text).matchAll(/<\/?(?:testsuite|testcase|failure|error|skipped)\b[^>]*>/g)) {
+    const name = tag.match(/^<\/?(\w+)/)[1], closing = tag.startsWith('</'), empty = tag.endsWith('/>')
+    if (name === 'testsuite') { closing ? suites.pop() : suites.push(attr(tag, 'name')); continue }
+    if (name === 'testcase') {
+      if (closing) { if (current && !current.skipped) tests++; current = null; continue }
+      current = { name: [...suites, attr(tag, 'name')].join(' > '), noLine: attr(tag, 'line') === null }
+      if (empty) { tests++; current = null }
+      continue
+    }
+    if (!current || closing) continue
+    if (name === 'skipped') { current.skipped = true; continue }
+    const type = attr(tag, 'type') ?? '', message = attr(tag, 'message') ?? ''
+    const kind = /TimeoutError/.test(type) || /timed out/i.test(message) ? 'timeout'
+      : /AssertionError/.test(type) ? 'assertion'
+      : current.noLine && /\(unnamed\)$/.test(current.name) ? 'setup'
+      : BUILD.test(`${type}: ${message}`) ? 'build' : 'runtime'
+    failures.push({ name: current.name, kind, message: `${type}: ${message}` })
+  }
+  return { tests, failures }
 }
 
 // What one run of the test command says about a mutant, before any clean recheck:

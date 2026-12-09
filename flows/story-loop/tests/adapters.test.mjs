@@ -3,7 +3,7 @@
 // jest/vitest and rspec report readers on their documented JSON shapes.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync, readFileSync, mkdtempSync, existsSync } from 'node:fs'
+import { writeFileSync, readFileSync, mkdtempSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -47,6 +47,7 @@ test('big', () => { assert.equal(big(11), true); assert.equal(big(5), false) })
   const r = result(out.stdout)
   assert.deepEqual([r.killed, r.valid, r.infra], [0, 0, 2], 'no assertion ran, so nothing is a kill')
   assert.equal(r.stats.rechecks, 2, 'each setup failure was checked against clean code, which failed too')
+  assert.match(out.stdout, /failing on clean code: big \(setup\)/, 'the test that failed on clean code is named, the lead to follow')
   assert.match(mutantsProblem(load(dir).evidence.mutants), /inconclusive/)
 })
 
@@ -150,4 +151,106 @@ test('jest/vitest and rspec reports are read by what failed, not by the exit cod
   assert.equal(judge({ code: 0 }, 'rspec', { tests: 0, failures: [] }).outcome, 'no_tests')
   assert.equal(judge({ code: 0 }, 'exit', null).outcome, 'survived')
   assert.equal(judge({ code: 3 }, 'exit', null).recheck, true)
+})
+
+// Bun writes JUnit XML (`bun test --reporter=junit`); shape taken from bun 1.4's own output.
+const BUN_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="6" failures="4" skipped="1">
+  <testsuite name="a.test.ts" file="a.test.ts" tests="6">
+    <testcase name="passes" classname="" time="0" file="a.test.ts" line="2" assertions="1" />
+    <testcase name="asserts" classname="" time="0" file="a.test.ts" line="3" assertions="1">
+      <failure type="AssertionError" message="expect(received).toBe(expected)&#10;&#10;Expected: 2">AssertionError: expect(received).toBe(expected)</failure>
+    </testcase>
+    <testcase name="throws &amp; &quot;quotes&quot;" classname="" time="0" file="a.test.ts" line="4" assertions="0">
+      <failure type="TypeError" message="null is not an object (evaluating &apos;null.x&apos;)">TypeError</failure>
+    </testcase>
+    <testcase name="slow" classname="" time="0.1" file="a.test.ts" line="5" assertions="0">
+      <failure type="TimeoutError" message="test timed out" />
+    </testcase>
+    <testcase name="skipped" classname="" time="0" file="a.test.ts" line="6" assertions="0">
+      <skipped />
+    </testcase>
+    <testsuite name="outer" file="a.test.ts" line="7" tests="1">
+      <testsuite name="hooked" file="a.test.ts" line="7" tests="1">
+        <testcase name="(unnamed)" classname="hooked &gt; outer" time="0" file="a.test.ts" assertions="0">
+          <failure type="Error" message="hook boom">Error: hook boom</failure>
+        </testcase>
+      </testsuite>
+    </testsuite>
+  </testsuite>
+</testsuites>
+`
+
+test('bun: the JUnit report is read by what failed, nested suites name the test, skipped tests count for nothing', () => {
+  const report = parseReport('bun', BUN_XML)
+  assert.equal(report.tests, 5)
+  assert.deepEqual(report.failures.map(f => [f.name, f.kind]), [
+    ['a.test.ts > asserts', 'assertion'],
+    ['a.test.ts > throws & "quotes"', 'runtime'],
+    ['a.test.ts > slow', 'timeout'],
+    ['a.test.ts > outer > hooked > (unnamed)', 'setup'],
+  ])
+  assert.match(report.failures[1].message, /evaluating 'null\.x'/)
+  assert.deepEqual(judge({ code: 1 }, 'bun', report), { outcome: 'killed', kill_kind: 'assertion' })
+  assert.equal(judge({ code: 1 }, 'bun', parseReport('bun', BUN_XML.replace(/<testcase name="asserts"[\s\S]*?<\/testcase>/, ''))).recheck, true)
+  assert.throws(() => parseReport('bun', '<html>not a report</html>'))
+  assert.equal(detectAdapter('bun test --reporter=junit --reporter-outfile=$STORY_LOOP_REPORT src/a.test.ts'), 'bun')
+  assert.equal(detectAdapter('bun test src/a.test.ts'), null, 'no report written: the adapter must be named')
+})
+
+const BUN = 'bun test --reporter=junit --reporter-outfile=$STORY_LOOP_REPORT'
+const hasBun = spawnSync('bun', ['--version']).status === 0
+
+test('bun: an assertion kill needs no clean recheck; the run is read from bun\'s own report', { skip: !hasBun && 'bun is not installed' }, () => {
+  const { dir } = project({ 'calc.mjs': 'export const big = n => false\n' }, {
+    'calc.mjs': 'export const big = n => n > 10\n',
+    'calc.test.mjs': "import { test, expect } from 'bun:test'\nimport { big } from './calc.mjs'\ntest('big', () => { expect(big(11)).toBe(true); expect(big(10)).toBe(false) })\n",
+  })
+  const run = mutate(dir, '--test', `${BUN} ./calc.test.mjs`, 'calc.mjs')
+  assert.equal(run.status, 0, run.stderr)
+  const r = result(run.stdout)
+  assert.equal(r.stats.adapter, 'bun')
+  assert.ok(r.killed > 0)
+  assert.equal(r.stats.rechecks, 0, 'an assertion failure is the mutant\'s doing; only exit-code and runtime kills are rechecked')
+  assert.deepEqual(Object.values(load(dir).evidence.mutants.kill_kinds).filter(k => k !== 'assertion'), [])
+})
+
+test('bun: a baseline that fails because a test timed out names that test and says how to fix it', { skip: !hasBun && 'bun is not installed' }, () => {
+  const { dir } = project({ 'calc.mjs': 'export const big = n => false\n' }, {
+    'calc.mjs': 'export const big = n => n > 10\n',
+    'calc.test.mjs': "import { test, expect } from 'bun:test'\nimport { big } from './calc.mjs'\ntest('big', () => { expect(big(11)).toBe(true) })\ntest('slow focus recheck', async () => { await new Promise(r => setTimeout(r, 400)) }, 50)\n",
+  })
+  const run = mutate(dir, '--test', `${BUN} ./calc.test.mjs`, 'calc.mjs')
+  assert.equal(run.status, 1)
+  assert.match(run.stderr, /timed out on unmutated code: calc\.test\.mjs > slow focus recheck/)
+  assert.match(run.stderr, /Make it faster or raise the per-test timeout/)
+  const logDir = join(dir, '.start-story', 'sc-1')
+  const log = JSON.parse(readFileSync(join(logDir, readdirSync(logDir).find(f => f.startsWith('mutants-'))), 'utf8'))
+  assert.deepEqual(log.failures, [{ name: 'calc.test.mjs > slow focus recheck', kind: 'timeout' }])
+})
+
+test('the disposable copy gets what .devloops worktree.entries lists, linked or copied, beside node_modules', () => {
+  const { dir, git } = project({ 'calc.mjs': 'export const big = n => false\n' }, {
+    'calc.mjs': 'export const big = n => n > 10\n',
+    'check.mjs': "import { readFileSync } from 'node:fs'\nimport { big } from './calc.mjs'\nreadFileSync('db/geo.mmdb'); readFileSync('config/database.yml')\nif (!big(11) || big(10)) process.exit(1)\n",
+    '.devloops': 'worktree:\n  entries:\n    - path: config/database.yml\n      mode: copy\n    - path: db/geo.mmdb\n      mode: link\n    - path: not/there\n      mode: link\n\ngates:\n  x: 1\n',
+  })
+  writeFileSync(join(dir, '.gitignore'), '.start-story/\nconfig/database.yml\ndb/geo.mmdb\n')
+  git('commit', '-qam', 'ignore')
+  mkdirSync(join(dir, 'config')); mkdirSync(join(dir, 'db'))
+  writeFileSync(join(dir, 'config/database.yml'), 'test: {}\n'); writeFileSync(join(dir, 'db/geo.mmdb'), 'geo')
+  const run = mutate(dir, '--adapter', 'exit', '--test', 'node check.mjs', 'calc.mjs')
+  assert.equal(run.status, 0, run.stderr)
+  assert.ok(result(run.stdout).killed > 0)
+  assert.deepEqual(Object.values(load(dir).evidence.mutants.identity)[0].links, ['config/database.yml (copy)', 'db/geo.mmdb (link)', 'not/there (link)', 'node_modules (link)'])
+})
+
+test('a failing baseline names the untracked paths it could not provide', () => {
+  const { dir } = project({ 'calc.mjs': 'export const big = n => false\n' }, {
+    'calc.mjs': 'export const big = n => n > 10\n',
+    '.devloops': 'worktree:\n  entries:\n    - path: db/geo.mmdb\n      mode: link\n',
+  })
+  const run = mutate(dir, '--adapter', 'exit', '--test', 'test -f db/geo.mmdb', 'calc.mjs')
+  assert.equal(run.status, 1)
+  assert.match(run.stderr, /not in this checkout, so not in the copy: db\/geo\.mmdb/)
 })

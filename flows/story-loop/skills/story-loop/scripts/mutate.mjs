@@ -33,17 +33,18 @@
 // per slot, so a test database named after it is never shared. --budget stops starting new
 // mutants after that many seconds; what did not run is recorded as not run, and needs a
 // decision before test review passes. --explore runs and prints but records nothing.
-// --link symlinks an untracked path the tests need (node_modules is linked by default).
+// Each copy gets the untracked paths the repo's .devloops lists (worktree.entries, linked or
+// copied, as a parallel story's worktree does) and node_modules; --link adds more.
 // ponytail: mutants are textual, one operator per line, at most --max per call. Swap in
 // Stryker/mutant if a budget appears.
-import { readFileSync, writeFileSync, existsSync, mkdirSync, symlinkSync, rmSync, readdirSync, realpathSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdirSync, symlinkSync, cpSync, rmSync, readdirSync, realpathSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GRAPH, findRoot, load, emit, update, headTree, opStart, opUpdate, opEnd, diffBase, baseName, isTestFile } from './loop.mjs'
+import { GRAPH, findRoot, load, emit, update, headTree, opStart, opUpdate, opEnd, diffBase, baseName, isTestFile, worktreeEntries } from './loop.mjs'
 import { record, sanitizeOutput } from './diag.mjs'
 import { acquire, tryAcquire, release } from './lease.mjs'
 import { ADAPTERS, NODE_REPORTER, detectAdapter, parseReport, judge, settle } from './adapters.mjs'
@@ -255,6 +256,11 @@ function readReport(adapter, file) {
   try { return parseReport(adapter, readFileSync(file, 'utf8')) } catch { return null }
 }
 // Unmutated code is healthy in a slot when it exits 0 and, with a report, ran tests and failed none.
+// The tests a run reports as failed, for a message: "name (kind); …", or '' with no readable report.
+function failedTests(adapter, exec, limit = 5) {
+  const failed = readReport(adapter, exec.report)?.failures ?? []
+  return failed.slice(0, limit).map(f => `${f.name} (${f.kind})`).join('; ') + (failed.length > limit ? `; and ${failed.length - limit} more` : '')
+}
 function healthy(adapter, exec) {
   if (exec.error || exec.timedOut || exec.code !== 0) return false
   if (adapter === 'exit') return true
@@ -275,7 +281,7 @@ function leaseSlot(root, weight) {
 const pause = ms => new Promise(r => setTimeout(r, ms))
 
 async function main(argv) {
-  const opt = { timeout: 300, jobs: 1, weight: 1, files: [], link: ['node_modules'] }
+  const opt = { timeout: 300, jobs: 1, weight: 1, files: [], link: [] }
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--link') opt.link.push(argv[++i])
     else if (argv[i] === '--explore') opt.explore = true
@@ -297,6 +303,10 @@ async function main(argv) {
   for (const file of opt.files)
     if (git('status', '--porcelain', '--', file).trim()) throw new Error(`${file} has uncommitted changes; commit first, mutants are judged on committed code`)
   const tree = headTree(root)
+  // What every copy gets of the checkout's untracked files: .devloops worktree.entries, node_modules, --link.
+  const provision = [...worktreeEntries(root), { path: 'node_modules', mode: 'link' }, ...opt.link.map(path => ({ path, mode: 'link' }))]
+    .filter((e, i, all) => all.findIndex(x => x.path === e.path) === i)
+  const missing = new Set()
   // Whose evidence this will be is settled now, before any test runs, and never again.
   const runRoot = opt.explore ? null : findRoot(root)
   const runNow = runRoot ? load(runRoot) : null
@@ -315,7 +325,7 @@ async function main(argv) {
   const carry = carriedKills(runNow, { tree })
   opt.max = opt.max !== undefined ? Number(opt.max) : lane.max
   const identity = { command: opt.test, adapter, tree, merge_base: base, base_name: runNow?.base ? baseName(runNow.base) : opt.base ?? 'origin/main',
-    runtime: { node: process.version, platform: `${process.platform}-${process.arch}` }, links: opt.link, timeout_s: Number(opt.timeout) }
+    runtime: { node: process.version, platform: `${process.platform}-${process.arch}` }, links: provision.map(e => `${e.path} (${e.mode})`), timeout_s: Number(opt.timeout) }
 
   // Scope: every changed file this runner can mutate. Changed files it cannot are named, not hidden.
   const changed = git('diff', '--name-only', '--diff-filter=AMR', '-z', base, 'HEAD').split('\0').filter(Boolean)
@@ -376,11 +386,12 @@ async function main(argv) {
       git('worktree', 'add', '--detach', '--quiet', slot.worktree, 'HEAD')
       Object.assign(slot, { inside: realpathSync(slot.worktree) + sep, child: null, runs: 0, reports: join(tmpdir(), `${WORKTREE_PREFIX}${stamp}-${slot.n}-reports`) })
       mkdirSync(slot.reports, { recursive: true })
-      for (const path of opt.link) {
-        const from = resolve(root, path)
-        if (!existsSync(from) || existsSync(join(slot.worktree, path))) continue
-        mkdirSync(dirname(join(slot.worktree, path)), { recursive: true })
-        symlinkSync(from, join(slot.worktree, path))
+      for (const { path, mode } of provision) {
+        const from = resolve(root, path), to = join(slot.worktree, path)
+        if (!existsSync(from)) { missing.add(path); continue }
+        if (existsSync(to)) continue
+        mkdirSync(dirname(to), { recursive: true })
+        mode === 'copy' ? cpSync(from, to, { recursive: true }) : symlinkSync(from, to)
       }
     }
     const slots = active.slots
@@ -407,12 +418,18 @@ async function main(argv) {
         : baseline.code === 0 ? 'no readable report or no tests' : 'failed'
       note('mutate.baseline', { outcome: how, jobs: slots.length, slot: bad < 0 ? null : bad + 1, code: baseline.code ?? null, signal: baseline.signal ?? null, timed_out: Boolean(baseline.timedOut), elapsed_ms: Date.now() - began })
       if (bad >= 0) {
-        const log = keepLog('baseline_failed', { outcome: how, jobs: slots.length, slot: bad + 1, code: baseline.code ?? null, signal: baseline.signal ?? null, output: baseline.out })
+        const failures = (readReport(adapter, baseline.report)?.failures ?? []).map(({ name, kind }) => ({ name, kind }))
+        const log = keepLog('baseline_failed', { outcome: how, jobs: slots.length, slot: bad + 1, code: baseline.code ?? null, signal: baseline.signal ?? null, failures, missing: [...missing], output: baseline.out })
         if (live) opEnd(live.runRoot, live.ctx, 'baseline_failed', `the unmutated baseline did not pass (${how}${slots.length > 1 ? ` in slot ${bad + 1} of ${slots.length}` : ''}); see ${log}`)
         live = null
         const parallel = slots.length > 1 ? ` With --jobs ${slots.length} the slots run at the same time: if they share a test database or a port, run again with --jobs 1.` : ''
         const reportHint = how === 'no readable report or no tests' ? ` The ${adapter} adapter reads the report the command writes to $STORY_LOOP_REPORT; make the command write it.` : ''
-        throw new Error(`the test command fails on unmutated code in the disposable copy (${how}); fix that first, or --link the untracked files it needs.${parallel}${reportHint}\n${baseline.out.slice(-1500)}`)
+        // A test that is slow on clean code fails under load too, and turns mutant after mutant into infra: name it.
+        const slow = failures.filter(f => f.kind === 'timeout').map(f => f.name)
+        const named = slow.length ? ` ${slow.length === 1 ? 'A test' : `${slow.length} tests`} timed out on unmutated code: ${slow.join('; ')}. Make it faster or raise the per-test timeout; under load it fails on clean code and every mutant it covers ends inconclusive.`
+          : failures.length ? ` Failing on unmutated code: ${failedTests(adapter, baseline)}.` : ''
+        const missingHint = missing.size ? ` Listed in .devloops worktree.entries or --link, but not in this checkout, so not in the copy: ${[...missing].join(', ')}.` : ''
+        throw new Error(`the test command fails on unmutated code in the disposable copy (${how}); fix that first, or add the untracked files it needs to .devloops worktree.entries (or --link them).${named}${missingHint}${parallel}${reportHint}\n${baseline.out.slice(-1500)}`)
       }
     }
 
@@ -460,7 +477,11 @@ async function main(argv) {
             if (judged.recheck) {
               writeFileSync(path, original); restored = true
               stats.rechecks++; stats.baselines++
-              judged = { ...settle(judged, healthy(adapter, await runTests(opt.test, slot, Number(opt.timeout), stats))), rechecked: true }
+              const clean = await runTests(opt.test, slot, Number(opt.timeout), stats)
+              judged = { ...settle(judged, healthy(adapter, clean)), rechecked: true }
+              // Which test failed on clean code is the lead to follow (seen: a test near its timeout under load).
+              const onClean = judged.outcome === 'infra' ? failedTests(adapter, clean) : ''
+              if (onClean) judged.why += `; failing on clean code: ${onClean}`
             }
             // A failing run of code nobody could check may be a parse error, not a test catching the change.
             const outcome = judged.outcome === 'killed' && valid === null ? 'unverified' : judged.outcome

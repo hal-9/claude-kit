@@ -1,6 +1,6 @@
 {
   "name": "story-loop",
-  "version": "0.25.2",
+  "version": "0.26.0",
   "description": "story-loop in Cursor: one Shortcut story or GitHub issue, ticket to merged PR, under the same stage graph, push guard, stop gate, live board and ledger as in Claude Code.",
   "author": {
     "name": "hal-9"

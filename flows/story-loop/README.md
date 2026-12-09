@@ -11,7 +11,7 @@ https://github.com/user-attachments/assets/8fd32352-b685-4285-bec4-0ec235eb44a2
 /story-loop review SC-12345 # later, in any session: take up the reviewers' comments on that run's PR
 ```
 
-> **Status: 0.25, experimental, in a supervised pilot.** What has been checked, and how:
+> **Status: 0.26, experimental, in a supervised pilot.** What has been checked, and how:
 >
 > - **Fixture tests** (`node --test tests/*.test.mjs`): the scripts against real git, bare repositories standing in for GitHub, a fake `gh` and a fake `claude`.
 > - **By hand:** the board in a real browser.
@@ -355,7 +355,7 @@ Everything is plain Node with no dependencies. The build stage is adapted from [
 | `NOT CURRENT: <gate>: <why>` | A gate that passed earlier no longer holds for the code as it is now; the reason says which check to run again. Publication and `github.mjs ready` refuse until it holds |
 | `required CI ... unknown` | The base branch's required checks could not be read (no permission, or GitHub answered 404); tell the agent which checks are required. Ask again after changing the base |
 | `N slop signals need a decision` | Remove each one at its cause and run `quality.mjs` again, or record why it stands: `loop.mjs quality accept <id> "<reason>"` |
-| `say how to read this test command's results: --adapter` | Make the test command write its JSON report to `$STORY_LOOP_REPORT` (see the [test review](skills/story-loop/stages/test_review.md) stage), or pass `--adapter exit` knowingly |
+| `say how to read this test command's results: --adapter` | Make the test command write its report to `$STORY_LOOP_REPORT` (see the [test review](skills/story-loop/stages/test_review.md) stage), or pass `--adapter exit` knowingly |
 | `record where the browser will test` | Start the app from the checkout and record it: `loop.mjs put environment '{"url":"http://127.0.0.1:3000","kind":"local"}'` |
 | `N corrections have no lesson` | The retro names a lesson for every fixed finding, round sent back, human reviewer's comment and friction item: `loop.mjs put lessons '[…]'` |
 | `PR ... was open when the comments were last fetched` | The human review round ends at merge or close; merge it (or tell the agent you take the review from here), then run `/story-loop review <story>` again |

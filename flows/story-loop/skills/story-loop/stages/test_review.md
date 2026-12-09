@@ -4,7 +4,7 @@ Everything is committed (the quality gate passed on a clean checkout). For every
 source file with behaviour, run the mutants against the tests that cover it:
 
 ```bash
-node ${CLAUDE_SKILL_DIR}/scripts/mutate.mjs --test '<command running the covering tests>' [--adapter node|jest|vitest|rspec|exit] [--link config/database.yml] <file>...
+node ${CLAUDE_SKILL_DIR}/scripts/mutate.mjs --test '<command running the covering tests>' [--adapter node|jest|vitest|rspec|bun|exit] [--link <untracked path>] <file>...
 ```
 
 **The runner's report decides, not its exit code.** A test command that exits
@@ -19,6 +19,7 @@ it per run) and the adapter reads what failed:
 | Jest | `npx jest --json --outputFile=$STORY_LOOP_REPORT <files>` | `jest` (recognised) |
 | Vitest | `npx vitest run --reporter=json --outputFile=$STORY_LOOP_REPORT <files>` | `vitest` (recognised) |
 | RSpec | `bundle exec rspec --format json --out $STORY_LOOP_REPORT <files>` | `rspec` (recognised) |
+| Bun | `bun test --reporter=junit --reporter-outfile=$STORY_LOOP_REPORT <files>` | `bun` (recognised) |
 | anything else | the plain command | `exit`, said explicitly |
 
 A command the script does not recognise is refused until you name the
@@ -28,9 +29,12 @@ only if that clean run passes — slower, and still weaker than a report. A
 structured adapter whose command writes no report is refused at the baseline.
 
 It works in a throwaway git worktree of HEAD, so the checkout is never touched,
-even when it is killed. `node_modules` is linked into that copy; `--link` any
-other untracked file the tests need (if the unmutated baseline fails there, it
-says so). The diff is taken against the run's base; a `--base` that gives
+even when it is killed. That copy gets the untracked paths `.devloops` lists
+under `worktree.entries` (linked or copied) and `node_modules`; `--link` adds
+one more for this call, but a path the tests always need belongs in
+`.devloops`. If the unmutated baseline fails there, it says so, names the tests
+that failed (a test that timed out first: it fails on clean code under load and
+turns its mutants inconclusive) and the listed paths the checkout lacks. The diff is taken against the run's base; a `--base` that gives
 another merge base is refused (change the base with `LOOP put base`, which
 decides every diff-scoped gate again). The result is recorded as this
 attempt's evidence for the code tree and merge base it ran on, with the
