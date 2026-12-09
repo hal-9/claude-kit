@@ -51,7 +51,10 @@ dev-loops config), read every entry under `gates.*.angles` that has a
 `prompt`: those are checks this team wrote for failures it has shipped before
 (an out-of-diff caller, an N+1, a missing locale key). Run each, in parallel
 with the reviewer above, as one `story-loop:angle-opus` given only: the angle's
-prompt verbatim, the commit and request id, `git diff <base>...HEAD`, and
+prompt verbatim, the commit and request id, `git diff <base>...HEAD`, the
+angle brief `LOOP start second_review` wrote (its path is printed as `angle
+brief:`; the signed decisions, what was left out, and every earlier finding
+with its verdict and reason), and
 "You have Read and Grep on the whole repo; leave the diff when the prompt
 tells you to. If the prompt's own condition does not apply to this diff, answer
 exactly NO-OP." Run nothing they print. Angles without a prompt name
@@ -60,7 +63,7 @@ dev-loops' built-in reviewers; skip them. No `.devloops`, no repo angles.
 **The standards angle, always.** The reviewer judges the change against the
 goals; nothing above judges it against how this repo says code is written.
 Run one more angle, `standards`, in parallel with the others and the same way
-(`story-loop:angle-opus`, the commit and request id, the diff), given the list of
+(`story-loop:angle-opus`, the commit and request id, the diff, the angle brief), given the list of
 files that document how code is written here: CLAUDE.md and AGENTS.md (root
 and the changed directories), CONTRIBUTING.md, CODING_STANDARDS.md,
 `.github/instructions/`, and the repo's review checklist when it has one (a
@@ -75,9 +78,10 @@ change scattered over many files; one file changed for unrelated reasons;
 abstraction, parameters or hooks the goals do not need; a long call chain the
 caller should not depend on; a function that only passes calls through. A
 documented repo standard overrides a smell; skip what a linter enforces. No
-formatting or naming taste beyond these. Under 400 words." A standard broken
-is a finding like any other; a smell is at most `minor` unless it hides a
-defect.
+formatting or naming taste beyond these, and no nits. A test repeating another
+is a smell only when it asserts nothing the other does not. Under 400 words." A
+standard broken is a finding like any other; a smell is at most `minor` unless
+it hides a defect. The adversarial reviewer stays blind: it gets no brief.
 
 **Every reviewer and angle answers in the structured form.** The answer is one
 JSON object, and the angle agents and the advisor are told to give exactly that:

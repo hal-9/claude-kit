@@ -2,11 +2,12 @@
 // what to do next costs another round, and one that names one problem of five costs five.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import { writeFileSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { load, update, passProblem, findingsProblem, mapProblem, walkthroughProblem, signoffProblem, REVIEW_SCHEMA } from '../skills/story-loop/scripts/loop.mjs'
+import { load, update, passProblem, findingsProblem, mapProblem, walkthroughProblem, signoffProblem, angleBrief, REVIEW_SCHEMA } from '../skills/story-loop/scripts/loop.mjs'
+import { ledgerEntry } from '../skills/story-loop/scripts/ledger.mjs'
 import { repo, withRun } from './helpers.mjs'
 
 const LOOP = fileURLToPath(new URL('../skills/story-loop/scripts/loop.mjs', import.meta.url))
@@ -178,4 +179,50 @@ test('second review passes when its duplicate points at a Copilot finding', () =
   update(r.dir, run => ({ ...run, findings: [...run.findings, { id: 'r2', source: 'copilot', comment: 11, severity: 'major', title: 'focusable tag', verdict: 'open' }] }))
   ok(cli(r.dir, 'finding', 'r1', 'duplicate', '--of', 'r2'))
   assert.equal(passProblem(r.dir, load(r.dir), 'second_review'), null)
+})
+
+// ---- what every angle is told ----------------------------------------------------
+test('angleBrief: the signed decisions, what was left out, and the earlier verdicts with their reasons', () => {
+  const run = { lane: { hard: ['stacked on PR 1'] }, findings: [
+    { id: 'r1', sources: ['angles/standards/st1'], verdict: 'rejected', title: 'test harness repeated', note: 'per-component test files are the convention' },
+    { id: 'r2', sources: ['codex/adversarial/c1@q2'], verdict: 'fixed', title: 'wrong grade', commit: 'abc' },
+    { id: 'r3', sources: ['angles/standards/st2'], verdict: 'open', title: 'still open' },
+  ] }
+  const signoff = { decisions: [{ title: 'Copy into this grade', chose: 'the existing endpoint', over: 'a new endpoint', why: 'the server owns its URLs' }], out: ['Changes to the copy logic itself'] }
+  const brief = angleBrief(run, signoff, 'req-1')
+  for (const p of [/Copy into this grade: chose the existing endpoint over a new endpoint/, /stacked on PR 1/, /Changes to the copy logic itself/,
+    /r1 rejected \(angles\/standards\/st1\): test harness repeated — per-component test files are the convention/, /r2 fixed \(codex\/adversarial\/c1\)/, /at most a `question`/, /reason no longer holds/])
+    assert.match(brief, p)
+  assert.doesNotMatch(brief, /still open/, 'an open finding is the current review\'s, not history')
+  assert.equal(angleBrief({ findings: [] }, null, 'req-1'), null)
+})
+
+test('start second_review writes the angle brief and says where it is', () => {
+  const r = atReview()
+  ok(r.answer('codex', [{ angle: 'standards', status: 'complete', findings: [f('st1', 'harness repeated')] }]))
+  ok(cli(r.dir, 'finding', 'r1', 'rejected', 'per-component test files are the convention'))
+  const run = load(r.dir)
+  const signoffFile = join(r.dir, '.start-story', run.story, 'signoff.json')
+  writeFileSync(signoffFile, JSON.stringify({ ...JSON.parse(readFileSync(signoffFile, 'utf8')), decisions: [{ title: 'One lock', chose: 'one write lock', over: 'a lock per control', why: 'simpler' }] }))
+  update(r.dir, x => { x.stages.second_review.status = 'blocked'; return x })
+  writeFileSync(join(r.dir, 'orders.js'), 'export const edit = (user, order) => order.owner === user\n')
+  spawnSync('git', ['commit', '-qam', 'fix'], { cwd: r.dir })
+  const out = ok(cli(r.dir, 'start', 'second_review')).stdout
+  const path = out.match(/angle brief: (\S+)/)?.[1]
+  assert.ok(path, out)
+  const brief = readFileSync(path, 'utf8')
+  assert.match(brief, /One lock: chose one write lock over a lock per control/)
+  assert.match(brief, /r1 rejected \(codex\/standards\/st1\): harness repeated — per-component test files are the convention/)
+})
+
+test('the ledger counts an angle\'s findings under its angle, whatever name the answers were recorded under', () => {
+  const run = { story: 'sc-1', stages: {}, findings: [
+    { id: 'r1', source: 'angles', sources: ['angles/standards/st1'], verdict: 'rejected' },
+    { id: 'r2', source: 'angles', sources: ['angles/query-performance/qp1'], verdict: 'fixed' },
+    { id: 'r3', source: 'angle-security', sources: ['angle-security/security/s1@q2'], verdict: 'rejected' },
+    { id: 'r4', source: 'codex', sources: ['codex/adversarial/c1'], verdict: 'fixed' },
+    { id: 'r5', source: 'copilot', comment: 1, verdict: 'fixed' },
+  ] }
+  assert.deepEqual(ledgerEntry('/nowhere', run).findings,
+    { 'angle standards:rejected': 1, 'angle query-performance:fixed': 1, 'angle security:rejected': 1, 'codex:fixed': 1, 'copilot:fixed': 1 })
 })

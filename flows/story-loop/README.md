@@ -11,7 +11,7 @@ https://github.com/user-attachments/assets/8fd32352-b685-4285-bec4-0ec235eb44a2
 /story-loop review SC-12345 # later, in any session: take up the reviewers' comments on that run's PR
 ```
 
-> **Status: 0.26, experimental, in a supervised pilot.** What has been checked, and how:
+> **Status: 0.27, experimental, in a supervised pilot.** What has been checked, and how:
 >
 > - **Fixture tests** (`node --test tests/*.test.mjs`): the scripts against real git, bare repositories standing in for GitHub, a fake `gh` and a fake `claude`.
 > - **By hand:** the board in a real browser.

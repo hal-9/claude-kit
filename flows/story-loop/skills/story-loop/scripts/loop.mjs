@@ -1129,6 +1129,24 @@ export const sourceFindings = (reviewer, data) => data.angles.flatMap(a => a.fin
   id: `${reviewer}/${a.angle}/${f.id}`, angle: a.angle, severity: f.severity, title: String(f.title).slice(0, 300),
   file: typeof f.file === 'string' ? f.file : null, line: Number.isInteger(f.line) ? f.line : null,
 })))
+// What every angle is told besides its prompt and the diff (sc-159631: 18 of 22 angle findings were
+// rejected, most for re-raising a finding an earlier round had rejected or for arguing with a decision
+// the human signed). The signed decisions, what was left out on purpose, and the earlier verdicts with
+// their reasons. null when there is nothing to tell.
+export function angleBrief(run, signoff, requestId) {
+  const plain = src => String(src).replace(/@.*$/, '')
+  const cut = (text, n = 240) => { const t = String(text ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t }
+  const decided = [...(signoff?.decisions ?? []).map(d => `- ${d.title}: chose ${d.chose} over ${d.over}. ${cut(d.why)}`), ...(run.lane?.hard ?? []).map(h => `- ${h}`)]
+  const out = (signoff?.out ?? []).map(o => `- ${o}`)
+  const earlier = (run.findings ?? []).filter(f => f.verdict && f.verdict !== 'open' && f.verdict !== 'fix_requested')
+    .map(f => `- ${f.id} ${f.verdict}${f.sources?.length ? ` (${f.sources.map(plain).join(', ')})` : ''}: ${cut(f.title, 160)}${f.note ? ` — ${cut(f.note)}` : ''}`)
+  if (!decided.length && !out.length && !earlier.length) return null
+  return [`# What review request ${requestId} already knows`, '', 'Context for judging the diff, not findings.',
+    ...(decided.length ? ['', '## Signed at sign-off', 'The human approved these. Disagreeing with one is at most a `question` that names it, never a defect.', ...decided] : []),
+    ...(out.length ? ['', '## Left out on purpose', 'Not a finding that these are missing.', ...out] : []),
+    ...(earlier.length ? ['', '## Earlier findings and their verdicts', 'Do not raise one again unless its reason no longer holds for this code; then name its id and say why.', ...earlier] : []),
+  ].join('\n') + '\n'
+}
 // Why the reviews recorded for `request` do not yet account for it, or null. Independent of
 // the order answers arrived in: an angle counts once any answer for it completed (or said
 // no_op), and every source finding of every answer must be triaged.
@@ -2696,6 +2714,12 @@ function command(root, run, verb, args) {
     console.log(`review request: ${id}  for commit ${commit?.slice(0, 12)}  (record the answer with: loop.mjs review <reviewer> <file> --request ${id})`)
     if (scope?.scope === 'delta') console.log(`review scope: delta since ${scope.since.slice(0, 12)}; confirm ${scope.confirm.join(', ')} are closed and look for what the fix broke (${scope.why})`)
     else if (scope) console.log(`review scope: full, blind (${scope.why})`)
+    const brief = angleBrief(next, readSignoff(root, next), id)
+    if (brief) {
+      const file = join(runDir(root, next), `angle-brief-${id}.md`)
+      writeFileSync(file, brief)
+      console.log(`angle brief: ${file}  (give it to every angle with its prompt and the diff)`)
+    }
   }
 }
 

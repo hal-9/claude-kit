@@ -100,6 +100,12 @@ function decisionsOf(root, run) {
   return hard.length || signed.length ? { hard, signed: signed.map(d => ({ title: d.title, chose: d.chose, over: d.over, why: d.why })) } : null
 }
 
+// Where a finding came from, for the hit rate by source: an angle reviewer's findings under their angle
+// (sources <reviewer>/<angle>/<id>), whatever name the answers were recorded under ("angles" in 0.25.2).
+const findingSource = f => {
+  const [reviewer, angle] = String(f.sources?.[0] ?? '').split('/')
+  return /^angles?\b|^angle-/.test(String(f.source ?? reviewer)) && angle ? `angle ${angle}` : f.source ?? 'unknown'
+}
 // What one run adds to the ledger. Counts only; no code, and no text beyond the lessons, the friction items, the cleanup entries and the hard decisions.
 export function ledgerEntry(root, run, { ended = false, now = new Date().toISOString() } = {}) {
   const events = jsonl(join(root, '.start-story', 'events.jsonl'))
@@ -111,7 +117,7 @@ export function ledgerEntry(root, run, { ended = false, now = new Date().toISOSt
     started_at: run.started_at, recorded_at: now, ended, stage: current, pr: run.pr ?? null, pr_state: run.pr_state?.state ?? null,
     stages: Object.fromEntries(Object.entries(run.stages).map(([id, s]) => [id, { status: s.status, rounds: s.rounds ?? 0, attempt: s.attempt ?? 1 }])),
     backs: (run.history ?? []).filter(h => h.to).map(h => ({ from: h.from, to: h.to, reason: h.reason, human: /^human:/i.test(h.reason ?? '') })),
-    findings: count(findings, f => `${f.source ?? 'unknown'}:${f.verdict}`),
+    findings: count(findings, f => `${findingSource(f)}:${f.verdict}`),
     tasks: count(run.tasks ?? [], t => `${t.tier ?? 'unknown'}:${t.returns ? 'returned' : 'first_time'}`),
     mutants: outcomes.length ? count(outcomes, o => o) : null,
     quality: run.evidence?.quality ? { flags: count(Object.values(run.evidence.quality.flags ?? {}), f => f.kind), size: run.evidence.quality.size } : null,
