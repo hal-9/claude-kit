@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { load, update, passProblem, mapProblem, walkthroughProblem, signoffProblem, REVIEW_SCHEMA } from '../skills/story-loop/scripts/loop.mjs'
+import { load, update, passProblem, findingsProblem, mapProblem, walkthroughProblem, signoffProblem, REVIEW_SCHEMA } from '../skills/story-loop/scripts/loop.mjs'
 import { repo, withRun } from './helpers.mjs'
 
 const LOOP = fileURLToPath(new URL('../skills/story-loop/scripts/loop.mjs', import.meta.url))
@@ -157,4 +157,25 @@ test('the sign-off page names every problem in one refusal', () => {
   const problem = signoffProblem(s)
   for (const p of [/setup 1 needs a label and a value/, /term 1 needs "word"/, /map: edge e needs a label/]) assert.match(problem, p)
   assert.match(problem, /^3 problems: /)
+})
+
+test('a finding may duplicate one from the other review: second review and fix comments both accept it', () => {
+  const copilot = { id: 'r1', source: 'copilot', comment: 11, severity: 'major', title: 'focusable tag', verdict: 'fixed', commit: 'abc' }
+  const verifier = { id: 'r2', source: 'verify', severity: 'major', title: 'tag not focusable', verdict: 'duplicate', duplicate_of: 'r1' }
+  const findings = [copilot, verifier]
+  // As the second-review gate sees it (its own findings, the Copilot one only as the canonical).
+  assert.equal(findingsProblem(findings.filter(f => f.source !== 'copilot'), findings), null)
+  // And the other way round, for fix comments.
+  const back = [{ ...copilot, verdict: 'duplicate', duplicate_of: 'r2' }, { ...verifier, verdict: 'fixed', commit: 'abc', duplicate_of: undefined }]
+  assert.equal(findingsProblem(back.filter(f => f.source === 'copilot'), back), null)
+  // A duplicate of nothing is still refused.
+  assert.match(findingsProblem([{ ...verifier, duplicate_of: 'r9' }], findings), /names no other finding/)
+})
+
+test('second review passes when its duplicate points at a Copilot finding', () => {
+  const r = atReview()
+  ok(r.answer('codex', [{ angle: 'standards', status: 'complete', findings: [f('st1', 'tag not focusable')] }]))
+  update(r.dir, run => ({ ...run, findings: [...run.findings, { id: 'r2', source: 'copilot', comment: 11, severity: 'major', title: 'focusable tag', verdict: 'open' }] }))
+  ok(cli(r.dir, 'finding', 'r1', 'duplicate', '--of', 'r2'))
+  assert.equal(passProblem(r.dir, load(r.dir), 'second_review'), null)
 })

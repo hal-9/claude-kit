@@ -619,7 +619,7 @@ export function evidenceProblem(root, run, id, subject = subjectOf(root, run)) {
       if (request.tree !== subject.tree) return 'the code changed since this review was requested (tests are code too); run loop.mjs start second_review again and review this code'
       if (!request.merge_base) return 'the review request was made before 0.21 and names no base for its diff; run loop.mjs start second_review again'
       if (subject.merge_base && request.merge_base !== subject.merge_base) return `the review covered the diff from ${shortSha(request.merge_base)}, but the run's base ${subject.base} gives ${shortSha(subject.merge_base)} now; run loop.mjs start second_review again`
-      return reviewProblem(root, run, request) ?? findingsProblem((run.findings ?? []).filter(f => f.source !== 'copilot'))
+      return reviewProblem(root, run, request) ?? findingsProblem((run.findings ?? []).filter(f => f.source !== 'copilot'), run.findings)
     }
   }
   return null
@@ -1061,7 +1061,9 @@ function designProblem(r, check) {
 
 const SEVERITY = ['blocker', 'major', 'minor', 'nit', 'question']
 const VERDICTS = ['open', 'fix_requested', 'fixed', 'rejected', 'parked', 'duplicate']
-export function findingsProblem(findings) {
+// `findings` are the ones this gate settles; a duplicate's canonical may be any of the run's
+// findings (`all`): a verifier finding can repeat a Copilot comment, and the other way round.
+export function findingsProblem(findings, all = findings) {
   for (const f of findings) {
     const name = `finding ${f.id ?? '(no id)'}`
     if (!f.id) return `${name} needs an id`
@@ -1072,7 +1074,7 @@ export function findingsProblem(findings) {
     if (['rejected', 'parked'].includes(f.verdict) && !f.note) return `${name} is ${f.verdict} without a reason (note)`
     if (f.verdict === 'parked' && f.severity === 'blocker') return `${name} is a blocker; a blocker is fixed or rejected with a reason, never parked`
     if (f.verdict === 'duplicate') {
-      const canonical = findings.find(x => x.id === f.duplicate_of)
+      const canonical = all.find(x => x.id === f.duplicate_of)
       if (!canonical || canonical.id === f.id) return `${name} is a duplicate but names no other finding it duplicates (duplicate_of)`
       if (canonical.verdict === 'duplicate') return `${name} is a duplicate of ${canonical.id}, which is a duplicate itself; name the canonical finding`
     }
@@ -1605,7 +1607,7 @@ export function humanReviewProblem(run) {
   const missing = fetched.ids.filter(id => !mapped.has(String(id)))
   if (missing.length) return `${missing.length} of ${fetched.ids.length} reviewer comments have no finding (ids: ${missing.join(', ')}); record each with "source":"human-review","comment":"<id>"`
   // A round with no code change ends here, not at a retro: its comments are learned from all the same.
-  return findingsProblem(mine) ?? lessonsProblem(run) ?? (['MERGED', 'CLOSED'].includes(fetched.pr_state) ? null
+  return findingsProblem(mine, run.findings ?? []) ?? lessonsProblem(run) ?? (['MERGED', 'CLOSED'].includes(fetched.pr_state) ? null
     : `PR ${run.pr} was ${String(fetched.pr_state ?? 'open').toLowerCase()} when the comments were last fetched; the review round ends when a human merges or closes it. Wait (loop.mjs wait human_review human "<what is open>") and fetch again after`)
 }
 
@@ -1794,7 +1796,7 @@ export function passProblem(root, run, stage) {
       return run.copilot?.review?.commit && run.copilot.review.commit === run.pushed?.sha ? null
         : 'no Copilot review for the published commit yet (github.mjs copilot-wait)'
     case 'fix_comments':
-      return commentsProblem(run) ?? findingsProblem((run.findings ?? []).filter(f => f.source === 'copilot')) ?? stale() ??
+      return commentsProblem(run) ?? findingsProblem((run.findings ?? []).filter(f => f.source === 'copilot'), run.findings) ?? stale() ??
         (run.pushed?.sha === head ? null : 'HEAD is not published; a code fix goes back to build')
     case 'report':
       // The last gate looks again at everything, not at the labels earlier stages left.
