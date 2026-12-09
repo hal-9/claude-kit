@@ -94,7 +94,11 @@ name the angles this review must answer: `LOOP angles standards <repo angles…>
 Record each answer as it comes: `LOOP review <reviewer> <file> --request <the id>`.
 The script keeps each answer as a file of its own under `reviews/`, never
 overwritten, and turns every finding into a finding to triage, with the
-reviewer's id kept in `sources` (`codex/security/s1`). It refuses:
+reviewer's id kept in `sources` (`codex/security/s1`), and prints which loop
+id each one became (`r7 ← codex/security/s1`). `LOOP finding` takes either id:
+the reviewer's (`s1` or `codex/security/s1`) when it names one finding of the
+current request. A reviewer id that an earlier request already used is a new
+finding (`codex/security/s1@<request>`), never folded into the old one. It refuses:
 
 - JSON that does not parse or is not the schema (nothing is recorded; the
   review stays open — a broken answer is never "no findings");
@@ -103,7 +107,9 @@ reviewer's id kept in `sources` (`codex/security/s1`). It refuses:
   reviewed the older code. `LOOP start second_review` again makes a new
   request for the new code; run the reviewer again on it;
 - the exact answer that is already on record: reading an old answer file again
-  is not a new review.
+  is not a new review;
+- a second answer for the same request that reuses a reviewer id: give its
+  findings new ids.
 
 The stage passes only when every angle named with `LOOP angles` (or, with none
 named, every angle that answered) completed or said no_op in some answer, every

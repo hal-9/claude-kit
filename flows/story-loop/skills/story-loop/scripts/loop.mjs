@@ -151,6 +151,9 @@ export function move(run, verb, stage, arg, reason, now = new Date().toISOString
 
   switch (verb) {
     case 'start':
+      // A sibling of the running parallel group that already passed runs again by reopen (its evidence went stale).
+      if (DONE.has(st.status) && groupOf(stage).includes(cur) && stage !== cur)
+        fail(`"${stage}" already passed on this attempt; to run it again on the changed code: loop.mjs reopen ${stage} "<why>"`)
       mustBeCurrent()
       Object.assign(st, { status: 'running', started_at: now, reason: undefined, waiting_on: undefined })
       break
@@ -219,7 +222,7 @@ export function move(run, verb, stage, arg, reason, now = new Date().toISOString
       next.claims = Object.fromEntries(Object.entries(next.claims ?? {}).filter(([k]) => !k.startsWith(`${stage}:`)))
       break
     default:
-      fail(`unknown verb "${verb}" (start | pass | skip | block | wait | back | reopen)`)
+      fail(unknownVerb(verb))
   }
   next.stop_blocks = 0
   return next
@@ -1229,17 +1232,20 @@ export function changedRanges(root, base) {
 // a claim without a citation is shown as the agent's reading, never as fact.
 const BASIS = ['proven', 'claim', 'risk']
 const NEAR = 3
-export function walkthroughProblem(w, ranges, { exists, planned, catalog: entries } = {}) {
+export function walkthroughProblem(w, ranges, opts) { return joinProblems(walkthroughProblems(w, ranges, opts)) }
+export function walkthroughProblems(w, ranges, { exists, planned, catalog: entries } = {}) {
   const str = v => typeof v === 'string' && v.trim().length > 0
-  if (!w || typeof w !== 'object' || Array.isArray(w)) return 'the walkthrough must be one JSON object'
+  if (!w || typeof w !== 'object' || Array.isArray(w)) return ['the walkthrough must be one JSON object']
   const { summary, hypotheses, chapters, tests = [], gaps = [] } = w
-  if (!Array.isArray(summary) || !summary.length) return 'summary: list what users saw, the cause or goal, the fix, the guard left behind and the side effect to expect'
-  for (const [i, s] of summary.entries()) {
+  const out = []
+  if (!Array.isArray(summary) || !summary.length) out.push('summary: list what users saw, the cause or goal, the fix, the guard left behind and the side effect to expect')
+  else for (const [i, s] of summary.entries()) out.push((() => {
     if (!str(s?.label) || !str(s?.text)) return `summary ${i + 1} needs a label and a text`
     if (s.basis !== undefined && !BASIS.includes(s.basis)) return `summary ${i + 1}: basis is one of ${BASIS.join(', ')}`
     if (s.basis === 'proven' && !str(s.evidence)) return `summary ${i + 1} says proven: name the evidence (a test, a check id, a mutant)`
-  }
-  if (hypotheses !== undefined) {
+    return null
+  })())
+  if (hypotheses !== undefined) out.push((() => {
     const { facts, rows } = hypotheses ?? {}
     if (!Array.isArray(facts) || !facts.length || !facts.every(str)) return 'hypotheses.facts must be a list of facts'
     if (!Array.isArray(rows) || !rows.length) return 'hypotheses.rows must list the explanations that were weighed'
@@ -1248,22 +1254,24 @@ export function walkthroughProblem(w, ranges, { exists, planned, catalog: entrie
       if (!Array.isArray(r.fits) || r.fits.length !== facts.length || !r.fits.every(f => typeof f === 'boolean')) return `hypothesis ${i + 1}: fits needs one true or false per fact (${facts.length})`
       if (r.held && !r.fits.every(Boolean)) return `hypothesis ${i + 1} is marked held but contradicts a fact`
     }
-  }
-  if (!Array.isArray(chapters) || !chapters.length) return 'chapters: group the changes by the Test Step they serve'
+    return null
+  })())
+  if (!Array.isArray(chapters) || !chapters.length) return [...out, 'chapters: group the changes by the Test Step they serve'].filter(Boolean)
   const explained = new Set()
   for (const [ci, c] of chapters.entries()) {
     const where = `chapter ${ci + 1}`
-    if (!str(c?.title)) return `${where} needs a title`
-    if (c.step !== undefined && c.step !== null && !(Number.isInteger(c.step) && c.step > 0)) return `${where}: step is the Test Step number, or null`
-    if (!Array.isArray(c.changes) || !c.changes.length) return `${where} has no changes`
+    if (!str(c?.title)) out.push(`${where} needs a title`)
+    if (c?.step !== undefined && c?.step !== null && !(Number.isInteger(c.step) && c.step > 0)) out.push(`${where}: step is the Test Step number, or null`)
+    if (!Array.isArray(c?.changes) || !c.changes.length) { out.push(`${where} has no changes`); continue }
     for (const [xi, x] of c.changes.entries()) {
       const at = `${where}, change ${xi + 1}`
-      if (!str(x?.file) || !(x.file in ranges)) return `${at}: ${x?.file ?? 'the file'} is not part of this change`
-      if (!str(x.what)) return `${at} (${x.file}) needs "what": one sentence on what it does`
+      if (!str(x?.file) || !(x.file in ranges)) { out.push(`${at}: ${x?.file ?? 'the file'} is not part of this change`); continue }
+      explained.add(x.file)
+      if (!str(x.what)) out.push(`${at} (${x.file}) needs "what": one sentence on what it does`)
       const notes = x.notes ?? []
-      if (!Array.isArray(notes)) return `${at}: notes must be a list`
-      if (!notes.length && !str(x.fold)) return `${at} (${x.file}): add notes on its lines, or "fold" with one line when the change is trivial`
-      for (const [ni, n] of notes.entries()) {
+      if (!Array.isArray(notes)) { out.push(`${at}: notes must be a list`); continue }
+      if (!notes.length && !str(x.fold)) out.push(`${at} (${x.file}): add notes on its lines, or "fold" with one line when the change is trivial`)
+      for (const [ni, n] of notes.entries()) out.push((() => {
         const nat = `${at} (${x.file}), note ${ni + 1}`
         const [a, b] = Array.isArray(n?.lines) ? n.lines : []
         if (!Number.isInteger(a) || !Number.isInteger(b) || a < 1 || b < a) return `${nat}: lines is [first, last], new-file line numbers`
@@ -1271,18 +1279,17 @@ export function walkthroughProblem(w, ranges, { exists, planned, catalog: entrie
         if (!str(n.text)) return `${nat} needs a text`
         if (!BASIS.includes(n.basis)) return `${nat}: basis is proven (with evidence), claim (your reading) or risk (the human should look)`
         if (n.basis === 'proven' && !str(n.evidence)) return `${nat} says proven: name the evidence (a test, a check id, a mutant)`
-      }
-      explained.add(x.file)
+        return null
+      })())
     }
   }
-  if (!Array.isArray(tests) || !tests.every(t => str(t?.file) && str(t?.proves))) return 'tests: each entry names a file and what it proves'
-  for (const t of tests) { if (!(t.file in ranges)) return `tests: ${t.file} is not part of this change`; explained.add(t.file) }
-  if (!Array.isArray(gaps) || !gaps.every(g => str(g?.where) && str(g?.text))) return 'gaps: each entry names where and what is not covered'
+  if (!Array.isArray(tests) || !tests.every(t => str(t?.file) && str(t?.proves))) out.push('tests: each entry names a file and what it proves')
+  else for (const t of tests) { if (!(t.file in ranges)) out.push(`tests: ${t.file} is not part of this change`); else explained.add(t.file) }
+  if (!Array.isArray(gaps) || !gaps.every(g => str(g?.where) && str(g?.text))) out.push('gaps: each entry names where and what is not covered')
   const missing = Object.keys(ranges).filter(f => !explained.has(f))
-  if (missing.length) return `not in the walkthrough: ${missing.join(', ')}. Every changed file is in a chapter (or, for a test file, under tests)`
-  if (w.map === undefined) return null
-  const problem = mapProblem(w.map, { ranges, exists, planned, catalog: entries, tests: tests.map(t => t.file) })
-  return problem ? `map: ${problem}` : null
+  if (missing.length) out.push(`not in the walkthrough: ${missing.join(', ')}. Every changed file is in a chapter (or, for a test file, under tests)`)
+  if (w.map !== undefined) out.push(...mapProblems(w.map, { ranges, exists, planned, catalog: entries, tests: Array.isArray(tests) ? tests.map(t => t?.file) : [] }).map(p => `map: ${p}`))
+  return out.filter(Boolean)
 }
 
 // ---- the map and the sign-off page -----------------------------------------------
@@ -1377,24 +1384,31 @@ export function mapDrift(planned, built) {
   return out
 }
 
+// Every problem at once, so one round of fixes answers all of them: "a", or "3 problems: (1) a (2) b (3) c".
+// (sc-159631 paid five refusals in a row for five problems of one walkthrough.)
+export const joinProblems = list => { const p = list.filter(Boolean); return p.length <= 1 ? p[0] ?? null : `${p.length} problems: ${p.map((x, i) => `(${i + 1}) ${x}`).join(' ')}` }
+
 // `ranges` (the changed lines per file) makes it the map as built; without it, the plan.
-export function mapProblem(map, { ranges = null, exists = () => true, planned = null, tests = [], catalog: entries = PATTERNS } = {}) {
-  if (!map || typeof map !== 'object' || Array.isArray(map)) return 'the map must be one JSON object'
+export function mapProblem(map, opts) { return joinProblems(mapProblems(map, opts)) }
+export function mapProblems(map, { ranges = null, exists = () => true, planned = null, tests = [], catalog: entries = PATTERNS } = {}) {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return ['the map must be one JSON object']
   const { lead, layers, nodes, edges = [], flows = [], decisions = [], drift = [], gaps = [] } = map
   const known = (id, kind) => entries.some(p => p.id === id && p.kind === kind)
-  if (!short(lead, 280)) return 'lead: one or two sentences on how the feature is built (at most 280 characters)'
+  const out = []
+  if (!short(lead, 280)) out.push('lead: one or two sentences on how the feature is built (at most 280 characters)')
   if (!Array.isArray(layers) || layers.length < 2 || layers.length > 5 || !layers.every(l => short(l, 24)))
-    return 'layers: two to five column names, left to right the way a request travels (Client, Entry points, Domain, Data & outside)'
-  if (!Array.isArray(nodes) || !nodes.length) return 'nodes: the components this feature is made of, the untouched ones it talks to included'
-  if (nodes.length > MAP_MAX) return `nodes: ${nodes.length} components is not an overview; group them into at most ${MAP_MAX}`
+    out.push('layers: two to five column names, left to right the way a request travels (Client, Entry points, Domain, Data & outside)')
+  const width = Array.isArray(layers) ? layers.length : 0
+  if (!Array.isArray(nodes) || !nodes.length) return [...out, 'nodes: the components this feature is made of, the untouched ones it talks to included']
+  if (nodes.length > MAP_MAX) return [...out, `nodes: ${nodes.length} components is not an overview; group them into at most ${MAP_MAX}`]
   const ids = new Set(), owner = new Map()
-  for (const [i, n] of nodes.entries()) {
+  for (const [i, n] of nodes.entries()) out.push((() => {
     const at = `node ${typeof n?.id === 'string' ? n.id : i + 1}`
     if (!MAP_ID.test(n?.id ?? '')) return `${at}: id is a short lowercase slug (digest-job)`
     if (ids.has(n.id)) return `${at}: the id is used twice`
     ids.add(n.id)
     if (!short(n.name, 40) || !short(n.kind, 32)) return `${at} needs a name as the code calls it and a kind (Controller, Service object, Table)`
-    if (!Number.isInteger(n.layer) || n.layer < 0 || n.layer >= layers.length) return `${at}: layer is the index of its column, 0 to ${layers.length - 1}`
+    if (!Number.isInteger(n.layer) || n.layer < 0 || n.layer >= width) return `${at}: layer is the index of its column, 0 to ${width - 1}`
     if (!NODE_STATES.includes(n.state)) return `${at}: state is one of ${NODE_STATES.join(', ')}`
     if (!short(n.what, 160)) return `${at} needs "what": what it does for this feature, in one sentence (at most 160 characters)`
     if (!short(n.why, 200)) return `${at} needs "why": why this sits here and not elsewhere (at most 200 characters)`
@@ -1416,31 +1430,34 @@ export function mapProblem(map, { ranges = null, exists = () => true, planned = 
       if (!['follows', 'breaks'].includes(p.state)) return `${at}, practice ${p.id}: state is follows or breaks`
       if (!short(p.how, 200)) return `${at}, practice ${p.id} needs "how": where the code ${p.state} it, in one sentence`
     }
-    if (!ranges) continue
+    if (!ranges) return null
     const changed = files.filter(f => f in ranges)
     if (n.state === 'existing' && changed.length) return `${at} is marked existing, but ${changed[0]} changed`
     if (n.state !== 'existing' && !changed.length) return `${at} is marked ${n.state}, but none of its files changed; name its changed files or mark it existing`
     const lost = files.find(f => !(f in ranges) && !exists(f))
     if (lost) return `${at}: ${lost} is not a file in this checkout`
     for (const f of changed) { if (owner.has(f)) return `${f} is in two components (${owner.get(f)}, ${n.id}); a file belongs to one`; owner.set(f, n.id) }
-  }
-  if (!Array.isArray(edges)) return 'edges must be a list'
+    return null
+  })())
+  if (!Array.isArray(edges)) out.push('edges must be a list')
+  const edgeList = Array.isArray(edges) ? edges : []
   const calls = new Set()
-  for (const [i, e] of edges.entries()) {
+  for (const [i, e] of edgeList.entries()) out.push((() => {
     const at = `edge ${typeof e?.id === 'string' ? e.id : i + 1}`
     if (!MAP_ID.test(e?.id ?? '') || calls.has(e.id)) return `${at}: id is a short lowercase slug, used once`
     calls.add(e.id)
     if (!ids.has(e.from) || !ids.has(e.to) || e.from === e.to) return `${at}: from and to are two different node ids`
     if (!short(e.label, 24)) return `${at} needs a label: the request or call as the code makes it (POST /settings, deliver_later), at most 24 characters`
     if (!NODE_STATES.includes(e.state)) return `${at}: state is one of ${NODE_STATES.join(', ')}`
-    if (!ranges || e.state === 'existing') continue
+    if (!ranges || e.state === 'existing') return null
     const [, file, line] = String(e.at ?? '').match(/^(.+):(\d+)$/) ?? []
     if (!file) return `${at} is ${e.state}: name the line where the call is made, "at":"<file>:<line>"`
     if (!(file in ranges)) return `${at}: ${file} is not part of this change`
     if (!ranges[file].some(([s, end]) => Number(line) <= end + NEAR && Number(line) >= s - NEAR)) return `${at}: line ${line} is not near any changed line of ${file}`
-  }
-  if (!Array.isArray(flows) || (edges.length > 0 && !flows.length)) return 'flows: one per Test Step, each a path over the edges with a sentence per hop'
-  for (const [i, f] of flows.entries()) {
+    return null
+  })())
+  if (!Array.isArray(flows) || (edgeList.length > 0 && !flows.length)) out.push('flows: one per Test Step, each a path over the edges with a sentence per hop')
+  for (const [i, f] of (Array.isArray(flows) ? flows : []).entries()) out.push((() => {
     const at = `flow ${i + 1}`
     if (!short(f?.title, 60)) return `${at} needs a title (at most 60 characters)`
     if (f.step !== undefined && f.step !== null && !(Number.isInteger(f.step) && f.step > 0)) return `${at}: step is the Test Step number, or null`
@@ -1449,28 +1466,28 @@ export function mapProblem(map, { ranges = null, exists = () => true, planned = 
       if (!calls.has(hop?.edge)) return `${at}, hop ${j + 1}: "${hop?.edge}" is not an edge id`
       if (!short(hop.text, 200)) return `${at}, hop ${j + 1} needs a sentence on what travels and why`
     }
-  }
-  const dp = decisionsProblem(decisions)
-  if (dp) return dp
-  if (!Array.isArray(drift) || !drift.every(d => short(d?.what, 80) && short(d?.why, 240))) return 'drift: each entry names what differs from the plan and why ({"what":…,"why":…})'
+    return null
+  })())
+  out.push(...decisionsProblems(decisions))
+  if (!Array.isArray(drift) || !drift.every(d => short(d?.what, 80) && short(d?.why, 240))) out.push('drift: each entry names what differs from the plan and why ({"what":…,"why":…})')
   // What the catalog has no entry for is said, never forced into the nearest label.
-  if (!Array.isArray(gaps) || gaps.length > 6 || !gaps.every(g => ids.has(g?.node) && short(g.name, 60) && short(g.why, 200))) return 'gaps: at most 6, each names a node, what you would call the pattern or practice, and why it matters here ({"node":…,"name":…,"why":…})'
+  if (!Array.isArray(gaps) || gaps.length > 6 || !gaps.every(g => ids.has(g?.node) && short(g.name, 60) && short(g.why, 200))) out.push('gaps: at most 6, each names a node, what you would call the pattern or practice, and why it matters here ({"node":…,"name":…,"why":…})')
   if (ranges) {
     const missing = Object.keys(ranges).filter(f => !owner.has(f) && !tests.includes(f))
-    if (missing.length) return `not on the map: ${missing.join(', ')}. Every changed file belongs to one component (a test file is under the walkthrough's tests instead)`
+    if (missing.length) out.push(`not on the map: ${missing.join(', ')}. Every changed file belongs to one component (a test file is under the walkthrough's tests instead)`)
   }
   if (planned) {
-    const open = mapDrift(planned, map).filter(d => !drift.some(x => x.what === d.what))
-    if (open.length) return `not as signed: ${open.map(d => d.text).join('; ')}. Build what was signed, or say why it differs: "drift":[${open.map(d => `{"what":"${d.what}","why":"…"}`).join(',')}]`
+    const open = mapDrift(planned, map).filter(d => !(Array.isArray(drift) ? drift : []).some(x => x.what === d.what))
+    if (open.length) out.push(`not as signed: ${open.map(d => d.text).join('; ')}. Build what was signed, or say why it differs: "drift":[${open.map(d => `{"what":"${d.what}","why":"…"}`).join(',')}]`)
   }
-  return null
+  return out.filter(Boolean)
 }
 
 // A decision names what was chosen and what it was chosen over: without the alternative
 // there is nothing to judge.
-function decisionsProblem(decisions, max = 8) {
-  if (!Array.isArray(decisions) || decisions.length > max) return `decisions is a list of at most ${max}`
-  for (const [i, d] of decisions.entries()) {
+function decisionsProblems(decisions, max = 8) {
+  if (!Array.isArray(decisions) || decisions.length > max) return [`decisions is a list of at most ${max}`]
+  return decisions.map((d, i) => {
     const at = `decision ${i + 1}`
     if (!short(d?.title, 80)) return `${at} needs a title (at most 80 characters)`
     if (!short(d.chose, 200) || !short(d.over, 200)) return `${at} (${d.title}) names what was chosen and what it was chosen over ("chose", "over"), at most 200 characters each`
@@ -1478,46 +1495,53 @@ function decisionsProblem(decisions, max = 8) {
     if (d.advisor !== undefined && !short(d.advisor, 240)) return `${at} (${d.title}): advisor is where the advisor disagreed, in one or two sentences`
     if (d.basis !== undefined && !BASIS.includes(d.basis)) return `${at} (${d.title}): basis is one of ${BASIS.join(', ')}`
     if (d.basis === 'proven' && !short(d.evidence, 300)) return `${at} (${d.title}) says proven: name the evidence`
-  }
-  return null
+    return null
+  }).filter(Boolean)
 }
 
 // The page the human approves: what they get, how it is built, what is hard to undo,
 // what is left out. Short on purpose (the caps below are the design): the whole
 // description stays on the PR, one link away.
-export function signoffProblem(s, { exists = () => true, catalog: entries } = {}) {
-  if (!s || typeof s !== 'object' || Array.isArray(s)) return 'the sign-off must be one JSON object'
-  const { goals, lane, branch, base, map, decisions = [], out = [], assumptions = [], screens = [], setup = [], terms = [] } = s
-  if (!Array.isArray(goals) || !goals.length || goals.length > 7) return 'goals: one line per Test Step, at most 7'
-  for (const [i, g] of goals.entries()) {
+export function signoffProblem(s, opts) { return joinProblems(signoffProblems(s, opts)) }
+export function signoffProblems(s, { exists = () => true, catalog: entries } = {}) {
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return ['the sign-off must be one JSON object']
+  const { goals, lane, branch, base, map, decisions = [], out: left = [], assumptions = [], screens = [], setup = [], terms = [] } = s
+  const out = []
+  if (!Array.isArray(goals) || !goals.length || goals.length > 7) out.push('goals: one line per Test Step, at most 7')
+  else for (const [i, g] of goals.entries()) out.push((() => {
     if (!(Number.isInteger(g?.step) && g.step > 0)) return `goal ${i + 1}: step is the Test Step number`
     if (!short(g.text, 160)) return `goal ${i + 1} needs a text of one line (at most 160 characters)`
     if (!short(g.proof, 60)) return `goal ${i + 1} needs "proof": what will show it (browser check, request spec), at most 60 characters`
-  }
-  if (!Object.keys(GRAPH.lanes).includes(lane?.lane)) return `lane.lane is one of: ${Object.keys(GRAPH.lanes).join(', ')}`
-  if (!short(lane.why, 200)) return 'lane needs why (at most 200 characters)'
-  if (lane.flag !== false && !short(lane.flag, 80)) return 'lane needs "flag": the feature flag this ships behind, or false'
-  if (!short(branch, 200) || !short(base, 200)) return 'branch and base: the story branch this run will push to, and the branch it starts from'
-  if (map === undefined && lane.lane !== 'light') return `the ${lane.lane} lane needs the map: how the feature will be built (stages/map.md)`
-  if (map !== undefined) { const problem = mapProblem(map, { exists, catalog: entries }); if (problem) return `map: ${problem}` }
-  const dp = decisionsProblem(decisions, 6)
-  if (dp) return dp
-  for (const [name, list] of [['out', out], ['assumptions', assumptions]])
-    if (!Array.isArray(list) || list.length > 6 || !list.every(x => short(x, 160))) return `${name}: at most 6 lines of at most 160 characters`
-  if (!Array.isArray(screens) || screens.length > 8 || !screens.every(x => short(x?.title, 60) && urlOf(x.url))) return 'screens: at most 8, each a title and a web link to the design or mock-up'
+    return null
+  })())
+  out.push((() => {
+    if (!Object.keys(GRAPH.lanes).includes(lane?.lane)) return `lane.lane is one of: ${Object.keys(GRAPH.lanes).join(', ')}`
+    if (!short(lane.why, 200)) return 'lane needs why (at most 200 characters)'
+    if (lane.flag !== false && !short(lane.flag, 80)) return 'lane needs "flag": the feature flag this ships behind, or false'
+    return null
+  })())
+  if (!short(branch, 200) || !short(base, 200)) out.push('branch and base: the story branch this run will push to, and the branch it starts from')
+  if (map === undefined && lane?.lane !== 'light') out.push(`the ${lane?.lane ?? 'chosen'} lane needs the map: how the feature will be built (stages/map.md)`)
+  if (map !== undefined) out.push(...mapProblems(map, { exists, catalog: entries }).map(p => `map: ${p}`))
+  out.push(...decisionsProblems(decisions, 6))
+  for (const [name, list] of [['out', left], ['assumptions', assumptions]])
+    if (!Array.isArray(list) || list.length > 6 || !list.every(x => short(x, 160))) out.push(`${name}: at most 6 lines of at most 160 characters`)
+  if (!Array.isArray(screens) || screens.length > 8 || !screens.every(x => short(x?.title, 60) && urlOf(x.url))) out.push('screens: at most 8, each a title and a web link to the design or mock-up')
   // The story's words against the code's names: one line each, like the rest of the page.
-  if (!Array.isArray(terms) || terms.length > 8) return 'terms: at most 8, each the story\'s word, what it is in the code, and what it is not'
-  for (const [i, t] of terms.entries()) {
+  if (!Array.isArray(terms) || terms.length > 8) out.push('terms: at most 8, each the story\'s word, what it is in the code, and what it is not')
+  else for (const [i, t] of terms.entries()) out.push((() => {
     if (!short(t?.word, 40) || !short(t.code, 160)) return `term ${i + 1} needs "word" (the story's, at most 40 characters) and "code" (what it is in the code, at most 160)`
     if (t.not !== undefined && !short(t.not, 160)) return `term ${i + 1} (${t.word}): "not" is what it is not, at most 160 characters`
-  }
-  if (!Array.isArray(setup) || setup.length > 10) return 'setup: at most 10 rows'
-  for (const [i, x] of setup.entries()) {
+    return null
+  })())
+  if (!Array.isArray(setup) || setup.length > 10) out.push('setup: at most 10 rows')
+  else for (const [i, x] of setup.entries()) out.push((() => {
     if (!short(x?.label, 32) || !short(x.value, 160)) return `setup ${i + 1} needs a label and a value (Browser: Chrome)`
     if (x.same !== undefined && typeof x.same !== 'boolean') return `setup ${i + 1}: same is true when it is what the last run here used`
     if (x.ask !== undefined && !short(x.ask, 200)) return `setup ${i + 1}: ask is the question the human must answer`
-  }
-  return null
+    return null
+  })())
+  return out.filter(Boolean)
 }
 
 export const readSignoff = (root, run) => { try { return JSON.parse(readFileSync(join(runDir(root, run), 'signoff.json'), 'utf8')) } catch { return null } }
@@ -1612,6 +1636,10 @@ export function lessonsProblem(run) {
 }
 
 // Levenshtein distance, for "did you mean" lists.
+// The verbs a conductor reaches for; an unknown one is answered with the nearest.
+const VERBS = ['start', 'pass', 'skip', 'block', 'wait', 'back', 'reopen', 'finding', 'review', 'angles', 'put', 'mutant', 'walkthrough', 'signoff',
+  'verification', 'checks', 'note', 'inbox', 'handled', 'ledger', 'patterns', 'friction', 'followup', 'quality', 'recover', 'end', 'worktree', 'diagnostics']
+const unknownVerb = verb => `unknown verb "${verb}"; did you mean "${[...VERBS].sort((a, b) => editDistance(verb, a) - editDistance(verb, b))[0]}"? (moves: start | pass | skip | block | wait | back | reopen)`
 export function editDistance(a, b) {
   let row = Array.from({ length: b.length + 1 }, (_, j) => j)
   for (let i = 1; i <= a.length; i++) {
@@ -2242,7 +2270,14 @@ function command(root, run, verb, args) {
       existsSync(kept) && fail(`${kept} is already on record`)
       mkdirSync(dirname(kept), { recursive: true })
       writeFileSync(kept, output)
-      const sources = data ? sourceFindings(reviewer, data) : []
+      // Reviewer ids are only unique within one answer. The same id from an earlier request is another
+      // finding (kept apart as <id>@<request>); the same id twice for one request is refused, never merged.
+      const recordedBy = new Map((r.reviews ?? []).flatMap(v => (v.sources ?? []).map(src => [src, v.request])))
+      const sources = (data ? sourceFindings(reviewer, data) : []).map(f => {
+        if (!recordedBy.has(f.id)) return f
+        recordedBy.get(f.id) === request.id && fail(`${f.id} is already recorded for request ${request.id}; a second answer for the same request gives its findings new ids. Nothing was recorded`)
+        return { ...f, id: `${f.id}@${request.id}` }
+      })
       const review = { reviewer, request: request.id, attempt: request.attempt, tree: request.tree, commit: request.commit, sha256, output: kept, at: new Date().toISOString(),
         structured: Boolean(data), ...(data ? { angles: Object.fromEntries(data.angles.map(a => [a.angle, a.status])), sources: sources.map(f => f.id), transcribes: data.transcribes ?? null } : {}) }
       // Source findings become findings to triage, as the reviewer wrote them: none is retyped from memory.
@@ -2255,7 +2290,10 @@ function command(root, run, verb, args) {
     record(root, 'review.recorded', { reviewer, request: v.request, tree: v.tree, commit: v.commit, sha256, stage: 'second_review', attempt: v.attempt, structured: v.structured, angles: v.angles, sources: v.sources?.length ?? null })
     emit(root, { kind: 'note', text: `review by ${reviewer} recorded for ${v.commit?.slice(0, 7)}${v.structured ? `: ${v.sources.length} finding${v.sources.length === 1 ? '' : 's'}` : ' (free text: transcribe it)'}` })
     console.log(`review by ${reviewer} recorded for ${v.commit?.slice(0, 7)} (request ${v.request})`)
-    if (v.structured && v.sources.length) console.log(`${v.sources.length} source finding${v.sources.length === 1 ? '' : 's'} added for triage: loop.mjs finding <id> <verdict> "<note>" (repeats: loop.mjs finding <id> duplicate --of <canonical>)`)
+    if (v.structured && v.sources.length) {
+      console.log(`${v.sources.length} source finding${v.sources.length === 1 ? '' : 's'} added for triage: loop.mjs finding <id> <verdict> "<note>" (repeats: loop.mjs finding <id> duplicate --of <canonical>)`)
+      for (const x of next.findings.filter(x => x.sources?.some(src => v.sources.includes(src)))) console.log(`  ${x.id} ← ${x.sources.map(src => src.replace(/@.*$/, '')).join(', ')}  ${x.title}`)
+    }
     if (!v.structured) console.log(`free text is not read as "no findings": record a structured transcription with "transcribes":"${sha256}" for the same request`)
     return
   }
@@ -2410,8 +2448,22 @@ function command(root, run, verb, args) {
   }
   // One finding changed without restating the list: loop.mjs finding <id> <verdict> "<note>" [--commit <sha>] [--severity <s>]
   if (verb === 'finding') {
+    // A reviewer's own id (st1, or codex/standards/st1) names the loop's finding when exactly one carries it,
+    // the current review request's findings first.
+    const byReviewerId = (r, given) => {
+      const plain = src => src.replace(/@.*$/, '')
+      const matches = list => list.filter(x => (x.sources ?? []).some(src => plain(src) === given || plain(src).endsWith(`/${given}`)))
+      const current = new Set((r.reviews ?? []).filter(v => v.request === r.stages.second_review?.request?.id).flatMap(v => v.sources ?? []))
+      const all = matches(r.findings ?? [])
+      const now = all.filter(x => x.sources.some(src => current.has(src)))
+      const hits = now.length ? now : all
+      hits.length || fail(`no finding "${given}"; the loop's ids are r1, r2, …. A reviewer's own id becomes one when its answer is recorded: loop.mjs review <reviewer> <file> --request <id>. Findings of your own: loop.mjs put findings`)
+      hits.length === 1 || fail(`${given} names ${hits.length} findings: ${hits.map(x => `${x.id} (${x.sources.map(plain).join(', ')})`).join(', ')}; give the loop's id`)
+      console.log(`${given} is ${hits[0].id}`)
+      return hits[0]
+    }
     const opt = name => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args[i + 1] }
-    const [id, verdict, ...rest] = args.filter((a, i) => !a.startsWith('--') && !args[i - 1]?.startsWith('--'))
+    let [id, verdict, ...rest] = args.filter((a, i) => !a.startsWith('--') && !args[i - 1]?.startsWith('--'))
     id && verdict || fail('usage: loop.mjs finding <id> <open|fix_requested|fixed|rejected|parked> "<note>" [--commit <sha>] [--severity <s>] [--introduced yes|no] | finding <id> duplicate --of <canonical>')
     VERDICTS.includes(verdict) || fail(`verdict is one of: ${VERDICTS.join(', ')}`)
     opt('introduced') === undefined || ['yes', 'no'].includes(opt('introduced')) || fail('--introduced is yes (this change caused it) or no (it was there before)')
@@ -2426,7 +2478,8 @@ function command(root, run, verb, args) {
       args[args.indexOf('--commit') + 1] = git('rev-parse', `${opt('commit')}^{commit}`)
     }
     update(root, r => {
-      const f = (r.findings ?? []).find(x => x.id === id) ?? fail(`no finding "${id}"; add new ones with loop.mjs put findings`)
+      const f = (r.findings ?? []).find(x => x.id === id) ?? byReviewerId(r, id)
+      id = f.id
       const next = { ...f, verdict, ...(rest.length ? { note: rest.join(' ') } : {}), ...(opt('commit') ? { commit: opt('commit') } : {}), ...(opt('severity') ? { severity: opt('severity') } : {}),
         ...(opt('introduced') ? { introduced: opt('introduced') === 'yes' } : {}) }
       // A repeat keeps its sources and points at the canonical finding, whose triage then answers for both.
@@ -2540,7 +2593,7 @@ function command(root, run, verb, args) {
   const [stage, ...rest] = args
   const arg = verb === 'wait' || verb === 'back' ? rest.shift() : undefined
   const reason = rest.join(' ') || undefined
-  MOVES.has(verb) || fail(`unknown verb "${verb}" (start | pass | skip | block | wait | back | reopen)`)
+  MOVES.has(verb) || fail(unknownVerb(verb))
   let before
   const next = update(root, r => {
     before = r.stages[stage]
