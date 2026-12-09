@@ -4,11 +4,12 @@
 // `github` when stories are GitHub issues)
 // Exit 1 when a blocker is left. It reads; it never installs or changes anything.
 import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GRAPH, sharedTestDatabase } from './loop.mjs'
+import { readDevloops } from './devloops.mjs'
 
 const CODEX_HOME = process.env.CODEX_HOME || join(homedir(), '.codex')
 const CODEX = join(homedir(), '.claude/plugins/marketplaces/openai-codex/plugins/codex/scripts/codex-companion.mjs')
@@ -23,7 +24,16 @@ export const system = {
     catch (error) { return { ok: false, out: `${error.stdout ?? ''}${error.stderr ?? ''}` } }
   },
   exists: existsSync,
+  read(file) { try { return readFileSync(file, 'utf8') } catch { return null } },
 }
+
+// The allow rules that let each lifecycle step run under auto mode without a prompt: one exact
+// script per rule. Auto mode drops broad ones (a wrapper followed only by a wildcard), and a
+// wildcard in the middle of a path does not match, so each names the script as the agent types it.
+// The path holds the plugin's version: after an update the rules name the old folder.
+const SCRIPTS = dirname(fileURLToPath(import.meta.url))
+export const STEP_RULES = ['loop.mjs', 'publish.mjs', 'github.mjs', 'quality.mjs', 'mutate.mjs'].map(f => `Bash(node ${join(SCRIPTS, f)}:*)`)
+const settingsFiles = cwd => [join(homedir(), '.claude', 'settings.json'), join(cwd, '.claude', 'settings.json'), join(cwd, '.claude', 'settings.local.json')]
 
 const ok = detail => ({ status: 'ok', detail })
 const blocker = (detail, fix) => ({ status: 'blocker', detail, fix })
@@ -86,6 +96,27 @@ export const CHECKS = [
     const dir = join(CODEX_HOME, 'agents')
     const missing = Object.values(GRAPH.models.codex.agents).map(a => a.name).filter(name => !s.exists(join(dir, `${name}.toml`)))
     return missing.length ? warning(`missing in ${dir}: ${missing.join(', ')}`, `Run: node ${join(dirname(fileURLToPath(import.meta.url)), 'codex-agents.mjs')}   (needed only to run story-loop from Codex CLI).`) : ok(dir)
+  }],
+  ['.devloops reads cleanly', 'the second review runs its angles, worktrees and mutant copies get its files, verify boots the app with its recipe', s => {
+    const c = (s.devloops ?? readDevloops)(s.cwd)
+    if (!c.file) return ok('none here; nothing to read')
+    const errors = c.problems.filter(p => p.level === 'error')
+    const said = c.problems.map(p => `${p.where}: ${p.what}`).join('; ')
+    if (errors.length) return blocker(`${errors.length} error${errors.length > 1 ? 's' : ''} in ${c.file}`, `Fix it, then run: node loop.mjs config   (${said})`)
+    if (c.problems.length) return warning(said, 'node loop.mjs config shows what story-loop takes from it.')
+    return ok(`${c.angles.filter(a => a.prompt && a.enabled).length} review angles`)
+  }],
+  ['Allow rules for the loop\'s scripts', 'under auto mode a step without an allow rule goes to the classifier, which can deny a push or a ready flip half way through a run', s => {
+    const allowed = new Set(settingsFiles(s.cwd).flatMap(file => {
+      const text = s.read(file)
+      if (text === null) return []
+      try { return JSON.parse(text).permissions?.allow ?? [] } catch { return [] }
+    }))
+    const missing = STEP_RULES.filter(rule => !allowed.has(rule))
+    return missing.length
+      ? warning(`${missing.length} of ${STEP_RULES.length} missing`, `Add to "permissions.allow" in ~/.claude/settings.json (needed only under auto mode, or to skip prompts): ${missing.map(r => JSON.stringify(r)).join(', ')}. ` +
+        'They name this version\'s folder: run this check again after updating story-loop.')
+      : ok('every lifecycle script is allowed')
   }],
   ['A second model for the review', 'second review: a reviewer from another vendor catches what Claude misses in its own work', s => {
     const fallback = 'Without it the second review still runs, by a fresh Claude on another model, which is weaker. '

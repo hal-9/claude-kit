@@ -153,7 +153,7 @@ test('the walkthrough names every problem in one refusal, its map\'s included', 
 })
 
 test('the sign-off page names every problem in one refusal', () => {
-  const s = { goals: [{ step: 1, text: 'g', proof: 'browser check' }], lane: { lane: 'light', why: 'small', flag: false }, branch: 'b', base: 'main',
+  const s = { goals: [{ step: 1, text: 'g', proof: 'browser check' }], actor: 'a reader', lane: { lane: 'light', why: 'small', flag: false }, branch: 'b', base: 'main',
     setup: [{ label: 'Browser' }], terms: [{ word: 'flow' }], map: { ...MAP(), edges: [{ ...MAP().edges[0], label: '' }] } }
   const problem = signoffProblem(s)
   for (const p of [/setup 1 needs a label and a value/, /term 1 needs "word"/, /map: edge e needs a label/]) assert.match(problem, p)

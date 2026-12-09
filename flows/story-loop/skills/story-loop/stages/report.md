@@ -1,6 +1,23 @@
-# 10 · report
+# 8 · report
 
-First the required CI of the published head:
+First the PR leaves draft and every reviewer is asked at once, so Copilot and
+the people review the change while CI runs:
+
+```bash
+GH ready                  # the PR leaves draft at the published commit, recorded
+GH copilot-request        # Copilot reviews the published commit; asked again after each fix until it has nothing to add (at most copilotRequests times)
+```
+
+`GH ready` checks the run before it calls GitHub at all: the publication must be
+the push stage's (never the contract's draft push), HEAD the published commit,
+and every gate must hold for it; otherwise it refuses and nothing changes. It
+leaves a PR a human already marked ready as it is; you never set a PR back to
+draft and never merge. Ask the people the repository names for this kind of
+change (CODEOWNERS, or whom the human named at the contract) with
+`gh pr edit <pr> -R <owner>/<repo> --add-reviewer <login>` when none were asked
+yet. Do not wait for any of them here: their comments are the review stage's.
+
+Then the required CI of the published head:
 
 ```bash
 GH ci                     # records pass | pending | fail | none for the PR head
@@ -193,13 +210,13 @@ to `.devloops/patterns.json`.
 It records the walkthrough for HEAD; after any new commit, write and record
 it again.
 
-`LOOP pass report` — refused unless the reviews' evidence covers HEAD, every
-fetched Copilot comment has a finding and no finding is open, HEAD is
+`LOOP pass report` — refused unless the reviews' evidence covers HEAD, no
+finding is open, the PR is marked ready for HEAD and Copilot was asked, HEAD is
 published, required CI passed on it, the report for it is confirmed on
 the PR with its comment id, and a walkthrough is recorded for HEAD. Then
 tell the human, in this order: what needs their
 decision (parked findings), what was verified, and that the PR is ready for
 review — another developer approves, a human merges. Point them at *Walk
 through this change* on the board: the map first, the code behind each
-component, and whatever the map marks as not in the signed plan. Then go straight on to the retro: the run
-does not wait for the reviewer.
+component, and whatever the map marks as not in the signed plan. Then go
+straight on to the review (`stages/review.md`).

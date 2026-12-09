@@ -12,7 +12,7 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createHash, randomBytes } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
-import { GRAPH, paths, newRun, move, save, emit, readInbox, addNote, deliver, readResults, resultsFile, readSignoff, PATTERNS, catalog, evidenceDir, runDir, staleStages, gateProblems, headCommit, headTree, verifyReport, diffBase, imageProblem, runKey } from '../scripts/loop.mjs'
+import { GRAPH, paths, newRun, move, save, emit, readInbox, addNote, deliver, readResults, resultsFile, readSignoff, PATTERNS, catalog, evidenceDir, runDir, staleStages, gateProblems, headCommit, headTree, verifyReport, diffBase, imageProblem, runKey, migrate, parkedRuns, steer as steerRun } from '../scripts/loop.mjs'
 import { record, diagDir, readEvents as readDiag } from '../scripts/diag.mjs'
 import { usage, readLedger, readHandled, typicalDurations } from '../scripts/ledger.mjs'
 import { recording, stateAt, EXPLAIN, VERBS } from './replay.mjs'
@@ -101,7 +101,7 @@ function lastEnded() {
   return best
 }
 const shownFile = () => existsSync(P.active) ? P.active : lastEnded()?.file ?? P.active
-const shown = () => readJson(shownFile())
+const shown = () => { const run = readJson(shownFile()); return run?.stages ? migrate(run) : run }
 const stamp = file => { try { const s = statSync(file); return `${s.mtimeMs}:${s.size}` } catch { return '' } }
 
 // The commit a run's change ends at: a replay's recorded end; for a run that has ended (the
@@ -179,7 +179,7 @@ function pauses(events) {
   for (const e of events) {
     if (e.kind !== 'stage' || !e.verb || !e.ts) continue
     const at = Date.parse(e.ts)
-    if (e.verb === 'wait' || e.verb === 'block' || (['pass', 'skip'].includes(e.verb) && ['retro', 'human_review'].includes(e.stage))) { since ??= at; continue }
+    if (e.verb === 'wait' || e.verb === 'block' || (['pass', 'skip'].includes(e.verb) && e.stage === 'retro')) { since ??= at; continue }
     if (since !== null) { paused_ms += at - since; since = null }
   }
   return { paused_ms, paused_since: since === null ? null : new Date(since).toISOString() }
@@ -203,12 +203,31 @@ function typical() {
   } catch { /* no earlier runs */ }
   return (TYPICAL = { runs: feeds.length, stages: feeds.length ? typicalDurations(feeds) : {} })
 }
+// Runs parked at their review, with what reviewers did on the PR since. The PR is read with gh
+// in the background, at most every five minutes a run, so a page load never waits on GitHub.
+const ACTIVITY_MS = 5 * 60_000
+const activity = new Map()
+function parkedList() {
+  if (SCRIPTED) return null
+  let list = []
+  try { list = parkedRuns(ROOT) } catch { return [] }
+  return list.map(({ story, run }) => {
+    const seen = activity.get(story)
+    if (run.pr && (!seen || Date.now() - seen.at > ACTIVITY_MS) && !seen?.busy) {
+      activity.set(story, { ...seen, at: Date.now(), busy: true })
+      import('../scripts/github.mjs').then(gh => activity.set(story, { at: Date.now(), now: gh.prActivity(ROOT, run) }))
+        .catch(error => activity.set(story, { at: Date.now(), error: error.message }))
+    }
+    return { story, pr: run.pr ?? null, title: run.title ?? null, why: run.parked?.why ?? null, since: run.parked?.at ?? null,
+      before: run.parked?.activity ?? null, now: activity.get(story)?.now ?? null }
+  })
+}
 function view(run) {
   if (!run) return run
   const stages = Object.fromEntries(Object.entries(run.stages ?? {}).map(([id, st]) => [id, waitsOnHuman(st) ? { ...st, question_id: questionId(st, signoffRev(run, id)) } : st]))
   // The gate decision publication and the CLI use: which done stages do not hold for the code now, and why.
   const gates = SCRIPTED ? Object.fromEntries((run.stale ?? []).map(id => [id, 'covered older code'])) : gateProblems(ROOT, run)
-  return { ...run, stages, run_key: runKey(run), typical: SCRIPTED ? null : typical(), ended: !SCRIPTED && !existsSync(P.active), ...pauses(readEvents()), stale: Object.keys(gates), gates, head: SCRIPTED ? 'demo' : headCommit(ROOT) }
+  return { ...run, stages, parked_runs: SCRIPTED ? run.parked_runs ?? [] : parkedList(), run_key: runKey(run), typical: SCRIPTED ? null : typical(), ended: !SCRIPTED && !existsSync(P.active), ...pauses(readEvents()), stale: Object.keys(gates), gates, head: SCRIPTED ? 'demo' : headCommit(ROOT) }
 }
 // Evidence is served over loopback only; the boundary matters only to a writer able to
 // put a symlink (or a swapped file) into the evidence folder. Only a regular image file
@@ -481,6 +500,24 @@ async function answer(req, res) {
   res.end(JSON.stringify({ id }))
 }
 
+// A steering directive from the board: pause, hold before a stage, resume, withdraw. The loop
+// enforces it at the next stage boundary; the answer says whether it is queued, in effect,
+// already asked (same) or rejected and why. It names the run the page showed: a stale page acts on nothing.
+async function directive(req, res) {
+  if (!isJson(req)) return text(res, 415, 'json only')
+  const { kind, stage, id, run: key } = await body(req)
+  const run = readJson(P.active)
+  if (!run) return text(res, 409, 'no active run to steer')
+  if (key !== runKey(run)) return text(res, 409, 'that run is no longer the active one; reload the board')
+  if (!['pause', 'hold', 'resume', 'withdraw'].includes(kind)) return text(res, 400, 'unknown directive')
+  if (kind === 'hold' && !GRAPH.stages.some(s => s.id === stage)) return text(res, 400, 'unknown stage')
+  if (kind === 'withdraw' && !/^s\d+$/.test(String(id ?? ''))) return text(res, 400, 'withdraw names a directive')
+  let out
+  try { out = steerRun(ROOT, { kind, stage, id }, 'board') } catch (error) { return text(res, 400, error.message) }
+  res.writeHead(200, { 'content-type': 'application/json' })
+  res.end(JSON.stringify({ directive: out.directive ?? null, result: out.result ?? null, ended: out.ended ?? [] }))
+}
+
 // A bundled font by its file name, or null: the name never leaves the fonts folder.
 const fontFile = name => { try { return /^[a-z0-9-]+\.woff2$/.test(name) ? readFileSync(join(HERE, 'fonts', name)) : null } catch { return null } }
 const json = (res, data) => { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)) }
@@ -573,6 +610,7 @@ createServer(async (req, res) => {
     if (url.pathname === '/api/explain' && req.method === 'POST') return await explain(req, res)
     if (url.pathname === '/api/steer' && req.method === 'POST') return await steer(req, res)
     if (url.pathname === '/api/answer' && req.method === 'POST') return await answer(req, res)
+    if (url.pathname === '/api/directive' && req.method === 'POST') return await directive(req, res)
     if (url.pathname === '/api/replay' && req.method === 'POST' && REPLAY) {
       if (!isJson(req)) return text(res, 415, 'json only')
       const { action, speed } = await body(req)
@@ -908,11 +946,12 @@ if (DEMO) {
     () => step('pass', 'second_review', undefined, '1 fixed · 1 rejected · 1 parked'),
     () => { step('start', 'push'); put({ pushed: { state: 'attempted', sha: DEMO_SHA, branch: run.branch } }) },
     () => { put({ pushed: { ...run.pushed, state: 'confirmed' } }); step('pass', 'push') },
-    () => { put({ copilot: { state: 'requested', head: DEMO_SHA }, ci: { sha: DEMO_SHA, state: 'pending', checks: [{ name: 'rspec', bucket: 'pending' }, { name: 'eslint', bucket: 'pass' }] } }); step('wait', 'copilot_review', 'copilot', 'review requested') },
-    () => { put({ copilot: { state: 'reviewed', head: DEMO_SHA }, ci: { sha: DEMO_SHA, state: 'pass', checks: [{ name: 'rspec', bucket: 'pass' }, { name: 'eslint', bucket: 'pass' }] } }); step('start', 'copilot_review'); step('pass', 'copilot_review', undefined, 'no comments') },
-    () => { step('start', 'fix_comments'); step('pass', 'fix_comments', undefined, 'no comments to fix') },
-    () => { step('start', 'report'); put({ report: { state: 'confirmed', sha: DEMO_SHA, comment_id: 1 } }) },
-    () => step('pass', 'report', undefined, 'report posted on PR 482'),
+    () => { step('start', 'report'); put({ ready: { sha: DEMO_SHA }, copilot: { state: 'requested', head: DEMO_SHA }, ci: { sha: DEMO_SHA, state: 'pending', checks: [{ name: 'rspec', bucket: 'pending' }, { name: 'eslint', bucket: 'pass' }] } }) },
+    () => { put({ ci: { sha: DEMO_SHA, state: 'pass', checks: [{ name: 'rspec', bucket: 'pass' }, { name: 'eslint', bucket: 'pass' }] }, report: { state: 'confirmed', sha: DEMO_SHA, comment_id: 1 } }) },
+    () => step('pass', 'report', undefined, 'report posted on PR 482 · Copilot and Anna asked'),
+    () => { step('start', 'review'); put({ copilot: { state: 'reviewed', head: DEMO_SHA, review: { id: 9, commit: DEMO_SHA }, comments: { review: 9, ids: [] } }, human_review: { comments: { ids: [], pr_state: 'OPEN', decision: null } } }) },
+    () => step('wait', 'review', 'reviewers', 'Anna to review'),
+    () => { put({ human_review: { comments: { ids: [], pr_state: 'OPEN', decision: 'APPROVED' } } }); step('start', 'review'); step('pass', 'review', undefined, 'approved · Copilot had no comments') },
     () => step('start', 'retro'),
     () => { put({ lessons: DEMO_LESSONS }); step('pass', 'retro', undefined, '2 lessons') },
     () => emit(ROOT, { kind: 'session', phase: 'idle' }),

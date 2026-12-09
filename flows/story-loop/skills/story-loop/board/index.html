@@ -354,6 +354,26 @@ body[data-mood="warn"] .edge-label { background: var(--bg-warn); }
 .stage-hit:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .stage[data-open] .dot { outline: 1.5px solid var(--ink); outline-offset: 4px; }
 .stage[data-open] .stage-label { color: var(--ink); }
+/* Steering: a flag planted where a directive takes effect, at the track leading into its stage.
+   Dashed amber while it waits for a safe point, solid once it holds the run. */
+.flag { position: absolute; z-index: 3; left: 0; top: calc(var(--st) / 2 - 38px); transform: translateX(-1px); display: flex; align-items: flex-start; gap: 0; pointer-events: none; }
+.flag::before { content: ""; width: 2px; height: 38px; border-radius: 1px; background: var(--warn); }
+.flag-tag { pointer-events: auto; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 11.5px; font-weight: 600; line-height: 1.5;
+  padding: 1px 4px 1px 8px; border-radius: 0 8px 8px 0; border: 1.5px dashed var(--warn); border-left: 0; background: var(--bg); color: var(--warn-ink); animation: plant 420ms var(--spring) both; transform-origin: left center; }
+.flag[data-state="in_effect"] .flag-tag { border-style: solid; background: var(--warn); color: oklch(22% 0.008 70); }
+.flag-tag button { border: 0; background: none; color: inherit; font: inherit; padding: 0 4px; border-radius: 6px; cursor: pointer; opacity: .7; }
+.flag-tag button:hover, .flag-tag button:focus-visible { opacity: 1; background: color-mix(in oklch, currentColor 14%, transparent); }
+@keyframes plant { from { opacity: 0; transform: scaleX(.4) translateY(4px); } }
+.hold-btn { position: absolute; z-index: 2; left: 50%; bottom: calc(100% + 6px); transform: translate(-50%, 4px); opacity: 0; pointer-events: none; white-space: nowrap;
+  font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; border: 1.5px dashed var(--warn); background: var(--bg); color: var(--warn-ink); cursor: pointer;
+  transition: opacity 160ms var(--ease), transform 220ms var(--ease); }
+.stage:hover .hold-btn:not([hidden]), .hold-btn:focus-visible { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.hold-btn:hover { background: var(--warn-soft); }
+.steer-btn[data-on] { border-color: var(--warn); color: var(--warn-ink); }
+.steer-row .chip.warn { background: var(--warn-soft); color: var(--warn-ink); }
+.toast { position: fixed; z-index: 50; left: 50%; bottom: 24px; transform: translateX(-50%); max-width: min(560px, 90vw); padding: 10px 16px; border-radius: 12px;
+  background: var(--ink); color: var(--bg); font-size: 14.5px; box-shadow: var(--shadow); }
+@media (prefers-reduced-motion: reduce) { .flag-tag { animation: none; } .hold-btn { transition: none; } }
 .stage-detail { margin-top: 28px; background: var(--surface); border-radius: 14px; border: 1px solid var(--line); padding: 20px 22px; display: grid; gap: 12px; font-size: 15px; transform-origin: var(--from, 50%) 0; }
 .stage-detail.opening { animation: unfold 520ms var(--ease) both; }
 
@@ -668,6 +688,11 @@ details.activity#activity { margin-top: 40px; }
 .handoff { display: grid; gap: 10px; margin-top: 18px; padding: 18px 20px; border: 1px solid var(--line-2); border-radius: 16px; background: var(--surface); max-width: 760px; }
 .handoff h2 { font-size: 19px; }
 .handoff p { margin: 0; color: var(--ink-2); font-size: 15.5px; }
+.parked { display: grid; gap: 8px; padding: 12px 0 4px; border-top: 1px solid var(--line); }
+.parked-head { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.parked-head b { font-family: var(--mono); font-size: 14.5px; letter-spacing: .02em; }
+.parked .parked-act { color: var(--ink-3); font-size: 14.5px; }
+.parked.ready .parked-act { color: var(--warn); font-weight: 600; }
 .cmd { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .cmd code { flex: 1 1 260px; min-width: 0; font-family: var(--mono); font-size: 15px; padding: 10px 14px; border-radius: 10px; background: var(--sunk); border: 1px solid var(--line); overflow-wrap: anywhere; user-select: all; }
 .top-btn { font-size: 13.5px; padding: 4px 10px; }
@@ -1414,9 +1439,10 @@ body[data-mood="warn"]::after { opacity: 1; }
 <div class="page">
   <div class="top">
     <div class="brand"><b>story-loop</b><span class="tag" id="demo" hidden>Demo replay</span></div>
-    <div class="top-right"><button type="button" class="top-btn" id="open-usage" hidden>Usage</button><button type="button" class="top-btn" id="open-log" hidden>Log</button><button type="button" class="top-btn" id="notify" hidden title="A desktop notification when the run needs you while this tab is in the background">Notify me</button><span class="session" id="session" hidden></span><span class="conn" id="conn" data-state="off">Connecting</span></div>
+    <div class="top-right"><button type="button" class="top-btn" id="open-usage" hidden>Usage</button><button type="button" class="top-btn" id="open-log" hidden>Log</button><button type="button" class="top-btn" id="notify" hidden title="A desktop notification when the run needs you while this tab is in the background">Notify me</button><span class="session" id="session" hidden></span><button type="button" class="top-btn steer-btn" id="pause-btn" hidden title="The step in progress finishes; no new stage starts until you resume">Pause</button><span class="conn" id="conn" data-state="off">Connecting</span></div>
   </div>
 
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
   <div class="offline-bar" id="offline" role="alert" hidden>The board lost its server; reconnecting. Answers wait until it is back.</div>
   <header class="story-head" id="head" hidden>
     <dl class="meta" id="meta"></dl>
@@ -1667,7 +1693,7 @@ function ico(name, cls) {
   return svg
 }
 // A role that belongs to one station stands there, whatever was current when its agent started.
-const ROLE_STAGE = { verifier: 'verify', sceptic: 'second_review', copilot: 'copilot_review' }
+const ROLE_STAGE = { verifier: 'verify', sceptic: 'second_review', copilot: 'review' }
 const SIZE = { conductor: 46, 'opus-max': 42, opus: 38, sonnet: 35, haiku: 30, verifier: 35, sceptic: 35, copilot: 35, helper: 28 }
 let blinkSeed = 0
 function makeChar(role, size) {
@@ -1698,12 +1724,12 @@ function roleOf(agent, stage) {
   if (m) return m[1]
   if (/verif/i.test(type) || stage === 'verify') return 'verifier'
   if (/^angle-/.test(type) || stage === 'second_review') return 'sceptic'
-  if (stage === 'copilot_review') return 'copilot'
+  if (stage === 'review') return 'copilot'
   return 'helper'
 }
 const SOURCE_ROLE = { copilot: 'copilot', human: null }
 const SOURCE_NAME = { codex: 'Codex', claude: 'Claude', copilot: 'Copilot', human: 'You' }
-const STAGE_ICON = { contract: 'contract', build: 'build', quality: 'steps', human_review: 'eye', retro: 'route', test_review: 'tests', verify: 'browser', second_review: 'review', codex_review: 'review', push: 'push', copilot_review: 'copilot', fix_comments: 'comments', report: 'report' }
+const STAGE_ICON = { contract: 'contract', build: 'build', quality: 'steps', review: 'eye', retro: 'route', test_review: 'tests', verify: 'browser', second_review: 'review', codex_review: 'review', push: 'push', report: 'report' }
 const AREA_ICON = { Controllers: 'route', Queries: 'db', Views: 'eye', Helpers: 'wrench', Specs: 'tests' }
 const VERDICT_ICON = { fixed: 'check', pass: 'check', rejected: 'cross', fail: 'cross', parked: 'pause', blocked: 'pause', open: 'open', fix_requested: 'wrench', missing: 'open' }
 
@@ -1731,7 +1757,7 @@ function crewMembers() {
   const synth = (id, role, stage) => busy(stage) && !has(role) && out.push({ id, role, stage, state: st(stage) === 'running' ? 'working' : 'waiting', tool: 'read' })
   synth('syn-verify', 'verifier', 'verify')
   synth('syn-second', 'sceptic', 'second_review')
-  synth('syn-copilot', 'copilot', 'copilot_review')
+  synth('syn-copilot', 'copilot', 'review')
   return out.filter(m => stageEls[m.stage])
 }
 function layoutCrew() {
@@ -1825,9 +1851,12 @@ function buildStages() {
     const state = el('span', { class: 'vh' })
     const hit = el('button', { type: 'button', class: 'stage-hit', disabled: true, 'aria-controls': 'stage-detail', 'aria-expanded': 'false',
       'aria-label': `${s.label}: show what this stage ended with`, onclick: () => toggleStageDetail(s.id) })
+    const hold = el('button', { type: 'button', class: 'hold-btn', hidden: true, title: `Stop the run before ${s.label} starts; the steps before it finish`,
+      onclick: e => { e.stopPropagation(); directive({ kind: 'hold', stage: s.id }) } }, 'Hold here')
+    const flag = el('span', { class: 'flag', hidden: true }, el('span', { class: 'flag-tag' }))
     const li = el('li', { class: 'stage', title: s.hint, dataset: { id: s.id, status: 'pending' } },
-      dot, el('span', { class: 'stage-label', text: s.label }), result, ext, sub, state, hit)
-    stageEls[s.id] = { li, dot, sub, round, state, badge, result, ext, hit }
+      dot, el('span', { class: 'stage-label', text: s.label }), result, ext, sub, state, hit, hold, flag)
+    stageEls[s.id] = { li, dot, sub, round, state, badge, result, ext, hit, hold, flag }
     const par = S.graph.parallel?.find(g => g.includes(s.id))
     if (par) li.dataset.par = s.id === par[0] ? 'start' : s.id === par.at(-1) ? 'end' : 'mid'
     list.append(li)
@@ -1847,7 +1876,7 @@ function usuallyLeft() {
   if (!(t?.runs >= 3)) return ''
   let left = 0
   for (const [id, st] of Object.entries(S.run.stages ?? {})) {
-    if (['passed', 'skipped'].includes(st.status) || id === 'human_review' || !t.stages[id]) continue
+    if (['passed', 'skipped'].includes(st.status) || id === 'review' || !t.stages[id]) continue
     left += Math.max(0, t.stages[id] - (st.status === 'running' && st.started_at ? since(st.started_at) : 0))
   }
   return left > 60_000 ? ` · usually ${fmtDur(left)} to go` : ''
@@ -1872,10 +1901,12 @@ function stageExt(id, run) {
     return { attempted: [`publishing${on(p.sha)}`], confirmed: [`published${on(p.sha)}`], failed: ['push failed \u2014 needs you', 'bad'],
       uncertain: ['push unconfirmed \u2014 check the remote', 'warn'], mismatch: ['remote has another commit \u2014 needs you', 'bad'] }[p.state] ?? [p.state]
   }
-  if (id === 'copilot_review' && run?.copilot) {
-    const c = run.copilot
-    return { requested: [`requested${c.head ? ` on${on(c.head)}` : ''}`], reviewed: [`Copilot reviewed${on(c.review?.commit)}`],
-      timeout: ['Copilot timed out \u2014 needs you', 'warn'], failed: ['Copilot request failed \u2014 needs you', 'bad'] }[c.state] ?? [c.state]
+  if (id === 'review' && run?.copilot) {
+    const c = run.copilot, d = run.human_review?.comments?.decision
+    if (d === 'APPROVED') return ['approved']
+    if (d === 'CHANGES_REQUESTED') return ['changes requested', 'warn']
+    return { requested: [`Copilot asked${c.head ? ` on${on(c.head)}` : ''}`], reviewed: [`Copilot reviewed${on(c.review?.commit)}`], off: ['Copilot done; people reviewing'],
+      timeout: ['Copilot did not answer; people reviewing', 'warn'], unable: ['Copilot could not review', 'warn'], failed: ['Copilot request failed \u2014 needs you', 'bad'] }[c.state] ?? [c.state]
   }
   if (id === 'report') {
     const ci = run?.ci && ({ pass: [`required CI passed on${on(run.ci.sha)}`], pending: [`required CI pending on${on(run.ci.sha)}`],
@@ -1929,26 +1960,82 @@ function renderStages() {
     e.round.textContent = st.rounds > 0 ? `round ${st.rounds + 1}` : ''
     e.state.textContent = `: ${st.status}${stale ? `, not current: ${run.gates?.[s.id] ?? 'covered older code'}` : ''}${st.rounds ? `, round ${st.rounds + 1}` : ''}${result ? `. ${result}` : ''}${ext?.[0] ? `. ${ext[0]}` : ''}`
     e.hit.disabled = st.status === 'pending'
+    renderFlag(s, st, e, live)
   })
   renderStageDetail()
   renderHistory()
   renderState()
 }
 
+// ---------- steering: pause and hold, enforced by the loop at a stage boundary ----------
+const OPEN_STEER = ['queued', 'in_effect']
+const openSteer = run => (run?.steering?.list ?? []).filter(d => OPEN_STEER.includes(d.state))
+const inEffect = run => openSteer(run).filter(d => d.state === 'in_effect')
+const canSteer = run => !!run && !run.ended && !S.replay && !!currentStage(run)
+// Where a pause takes effect: the first stage that has not started after the ones running now.
+function pauseAt(run) {
+  const ids = S.graph.stages.map(s => s.id), cur = currentStage(run)
+  if (!cur) return null
+  const live = liveStages(run), last = Math.max(...live.map(id => ids.indexOf(id)), ids.indexOf(cur))
+  return live.some(id => run.stages[id].status === 'running') ? ids.slice(last + 1).find(id => run.stages[id]?.status === 'pending') ?? null : cur
+}
+const steerLabel = d => d.kind === 'pause' ? 'pause' : `hold before ${label(d.stage)}`
+function renderFlag(s, st, e, live) {
+  const run = S.run, open = openSteer(run)
+  const d = open.find(x => x.kind === 'hold' && x.stage === s.id) ?? (pauseAt(run) === s.id ? open.find(x => x.kind === 'pause') : null)
+  e.flag.hidden = !d
+  e.hold.hidden = !canSteer(run) || !!d || st.status !== 'pending' || live.includes(s.id)
+  if (!d) return
+  e.flag.dataset.state = d.state
+  const tag = e.flag.firstChild
+  const words = d.state === 'in_effect' ? (d.kind === 'pause' ? 'paused here' : 'held here') : `${d.kind === 'pause' ? 'pauses' : 'holds'} here \u00b7 queued`
+  tag.replaceChildren(el('span', { text: words }),
+    el('button', { type: 'button', 'aria-label': d.state === 'in_effect' ? `Resume (${steerLabel(d)})` : `Withdraw ${steerLabel(d)}`, title: d.state === 'in_effect' ? 'Resume' : 'Withdraw',
+      onclick: ev => { ev.stopPropagation(); directive(d.state === 'in_effect' ? { kind: 'resume' } : { kind: 'withdraw', id: d.id }) } }, '\u00d7'))
+  e.flag.title = `${d.id} \u00b7 ${steerLabel(d)} \u00b7 ${d.state === 'in_effect' ? 'in effect: nothing new starts until you resume' : 'queued: takes effect when the step in progress finishes'}`
+}
+function renderPause() {
+  const b = $('pause-btn'), run = S.run
+  const pause = openSteer(run).find(d => d.kind === 'pause')
+  b.hidden = !canSteer(run) || pause?.state === 'in_effect' || inEffect(run).length > 0
+  b.toggleAttribute('data-on', !!pause)
+  b.textContent = pause ? 'Pausing\u2026 undo' : 'Pause'
+  b.onclick = () => directive(pause ? { kind: 'withdraw', id: pause.id } : { kind: 'pause' })
+}
+async function directive(payload) {
+  if (S.demo && !S.run) return
+  try {
+    const r = await fetch('/api/directive', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...payload, run: S.run?.run_key }) })
+    const said = await r.text()
+    if (!r.ok) return toast(said || `the server answered ${r.status}`)
+    const out = JSON.parse(said)
+    if (out.result === 'rejected') toast(`Not applied: ${out.directive.why}`)
+  } catch (error) { toast(`Not sent: ${error.message}`) }
+}
+function toast(message) {
+  const t = $('toast')
+  t.textContent = message
+  t.hidden = false
+  clearTimeout(toast.timer)
+  toast.timer = setTimeout(() => { t.hidden = true }, 5000)
+}
+
 // ---------- the state: one line, readable from across the room ----------
 // What each stage is doing, said as a state rather than a label.
 const DOING = { contract: 'Writing the contract', build: 'Building', quality: 'Quality gate', test_review: 'Running mutants', verify: 'Checking in the browser',
-  second_review: 'Second review', push: 'Pushing', copilot_review: 'Copilot review', fix_comments: 'Fixing comments', report: 'Reporting', human_review: 'Human review', retro: 'Writing the retro' }
+  second_review: 'Second review', push: 'Pushing', report: 'Reporting', review: 'In review', retro: 'Writing the retro' }
 function stateOf(run) {
   const cur = currentStage(run)
-  if (!cur) return { line: 'Done.', reason: 'The review is settled and the PR is merged or closed.' }
-  if (awaitingReview(run)) return { line: 'Over to review.', reason: 'The retro is done and the checkout is free. A colleague reviews the PR now; nothing here waits on it.' }
+  if (!cur) return { line: 'Done.', reason: 'The review is settled and the retro has turned it into lessons.' }
+  if (awaitingReview(run)) return { line: 'Parked.', reason: `Waiting on reviewers${run.parked?.why ? ` (${run.parked.why})` : ''}. The checkout is free; nothing here waits on it.` }
   const st = run.stages[cur], hint = S.graph.stages.find(s => s.id === cur)?.hint
+  const held = inEffect(run)
+  if (held.length) return { line: 'Paused.', tone: 'warn', reason: `You ${held[0].kind === 'pause' ? 'paused the run' : `held the run before ${label(held[0].stage)}`}. The step in progress finished; nothing new starts until you resume.` }
   // the question itself and its answer buttons sit right below, in the attention list
   if (st.status === 'waiting' && st.waiting_on === 'human') return { line: 'Needs you.', tone: 'warn', reason: `${label(cur)} waits for your answer.` }
   if (st.status === 'blocked') return { line: 'Blocked.', tone: 'bad', reason: `${label(cur)} cannot go on until it is unblocked.` }
   if (['failed', 'mismatch', 'uncertain'].includes(run.pushed?.state)) return { line: 'Push needs you.', tone: 'warn', reason: 'GitHub does not hold the pushed commit.' }
-  if (['timeout', 'failed'].includes(run.copilot?.state)) return { line: 'Copilot needs you.', tone: 'warn', reason: 'The Copilot review did not come back.' }
+  if (run.copilot?.state === 'failed') return { line: 'Copilot needs you.', tone: 'warn', reason: 'The Copilot review request failed.' }
   if (st.status === 'waiting') return { line: `Waiting on ${st.waiting_on === 'copilot' ? 'Copilot' : st.waiting_on}.`, tone: 'wait',
     reason: `${cap(st.reason || hint)}. Nothing to do yet; the loop picks up when it lands.` }
   const running = liveStages(run).filter(id => run.stages[id].status === 'running')
@@ -2188,7 +2275,7 @@ function toggleStageDetail(id) {
   else stageEls[id]?.hit.focus({ preventScroll: true })
 }
 const countBy = (list, key) => Object.entries(list.reduce((n, x) => ({ ...n, [x[key] ?? 'open']: (n[x[key] ?? 'open'] ?? 0) + 1 }), {})).map(([k, v]) => `${v} ${k.replace('_', ' ')}`).join(' · ')
-const FINDING_STAGE = { copilot: 'fix_comments', 'human-review': 'human_review' }
+const FINDING_STAGE = { copilot: 'review', 'human-review': 'review' }
 function stageFacts(id, run) {
   const ev = run.evidence ?? {}
   const rows = []
@@ -2219,13 +2306,16 @@ function stageFacts(id, run) {
     add('Files', `${m.scope?.length ?? 0} mutated${m.outside?.length ? `, ${m.outside.length} not mutated (no operators)` : ''}`)
   }
   if (id === 'verify') add('Checks', $('tested-count').textContent || null)
-  if (['second_review', 'fix_comments', 'human_review'].includes(id)) {
+  if (['second_review', 'review'].includes(id)) {
     const mine = (run.findings ?? []).filter(f => (FINDING_STAGE[f.source] ?? 'second_review') === id)
     add('Findings', mine.length ? countBy(mine, 'verdict') : 'none')
     add('Sources', [...new Set(mine.map(f => f.source))].join(', ') || null)
   }
   if (id === 'push') add('Published', run.pushed?.sha ? `${shortSha(run.pushed.sha)} (${run.pushed.state})` : null)
-  if (id === 'copilot_review') add('Copilot', run.copilot ? `${run.copilot.state} for ${shortSha(run.copilot.head)}` : null)
+  if (id === 'review') {
+    add('Copilot', run.copilot ? `${run.copilot.state} for ${shortSha(run.copilot.head)}${run.copilot_requests ? ` · asked ${run.copilot_requests}×` : ''}` : null)
+    add('Pull request', run.human_review?.comments ? `${String(run.human_review.comments.pr_state).toLowerCase()}${run.human_review.comments.decision ? ` · ${run.human_review.comments.decision.toLowerCase().replace(/_/g, ' ')}` : ''}` : null)
+  }
   if (id === 'report') { add('CI', run.ci ? `${run.ci.state} on ${shortSha(run.ci.sha)}` : null); add('Report', run.report?.comment_id ? `comment ${run.report.comment_id} (${run.report.state})` : run.report?.state) }
   if (id === 'retro') add('Lessons', list((run.lessons ?? []).map(l => `${l.pattern} → ${l.check}: ${l.proposal ?? l.note ?? ''}`)))
   const backs = (run.history ?? []).filter(h => h.from === id || h.to === id)
@@ -2430,7 +2520,7 @@ function needsYou() {
   if (!run) return out
   for (const s of S.graph.stages) {
     const st = run.stages?.[s.id]
-    if (st?.status === 'waiting' && st.waiting_on === 'human' && !run.ended) out.push({ kind: `${s.label} needs you`, what: cap(st.reason || s.hint), stage: s.id, question: st.reason ?? null, run: run.run_key, attempt: st.attempt ?? 1, question_id: st.question_id })
+    if (st?.status === 'waiting' && st.waiting_on === 'human' && !run.ended && !/^paused from the board/i.test(st.reason ?? '')) out.push({ kind: `${s.label} needs you`, what: cap(st.reason || s.hint), stage: s.id, question: st.reason ?? null, run: run.run_key, attempt: st.attempt ?? 1, question_id: st.question_id })
     if (st?.status === 'blocked') {
       const gate = STOP_GATE.test(st.reason ?? '')
       out.push({ kind: `${s.label} is blocked`, what: cap(blockSummary(st.reason)) || 'No reason given.',
@@ -2442,9 +2532,11 @@ function needsYou() {
   if (['failed', 'mismatch', 'uncertain'].includes(p?.state)) out.push({ kind: 'Push needs you',
     what: { failed: 'The push to GitHub failed.', mismatch: 'GitHub holds a different commit than the one pushed.', uncertain: 'The push could not be confirmed on GitHub.' }[p.state],
     aside: [p.error, p.remote_sha && `remote ${shortSha(p.remote_sha)}`, p.sha && `pushed ${shortSha(p.sha)}`].filter(Boolean).join(' \u00b7 ') })
-  if (['timeout', 'failed'].includes(run.copilot?.state)) out.push({ kind: 'Copilot needs you',
-    what: run.copilot.state === 'timeout' ? 'Copilot did not review in time. Request it again on the PR or tell the agent to go on without it.' : 'Requesting the Copilot review failed.',
-    aside: run.copilot.error })
+  if (run.copilot?.state === 'failed') out.push({ kind: 'Copilot needs you', what: 'Requesting the Copilot review failed.', aside: run.copilot.error })
+  const held = inEffect(run)
+  if (held.length && !run.ended) out.unshift({ kind: 'Paused by you', resume: true,
+    what: `${held.map(d => cap(steerLabel(d))).join(' and ')} is in effect. Nothing new starts until you resume.`,
+    aside: 'Resume releases it and wakes the agent; it carries on where it stopped.' })
   // A parked finding is the reviewer's call at review, not something holding the run: listed, but no "Needs you".
   for (const f of run.findings ?? []) if (f.verdict === 'parked') out.push({ kind: 'Parked finding', soft: true, what: findingText(f), aside: [f.file && baseName(f.file), f.note].filter(Boolean).join(' · ') })
   return out
@@ -2502,7 +2594,8 @@ function renderAttention() {
     box.append(el('div', { class: 'needs' }, el('div', { class: 'needs-body' },
       el('h2', { text: items.length === 1 ? 'One thing needs you' : `${items.length} things need you` }),
       el('ul', { class: 'block' }, items.map(i => el('li', null, el('span', { text: i.kind }), el('span', { class: 'what', text: i.what }), i.aside ? el('span', { class: 'aside', text: i.aside }) : null,
-        i.stage === 'contract' && S.run.signoff ? signoffControls(i) : i.stage ? answerControls(i) : null))))))
+        i.resume ? el('div', { class: 'answer' }, el('button', { type: 'button', class: 'primary', onclick: () => directive({ kind: 'resume' }) }, 'Resume'))
+          : i.stage === 'contract' && S.run.signoff ? signoffControls(i) : i.stage ? answerControls(i) : null))))))
   }
   if (awaitingReview(S.run)) box.append(handoff(S.run))
   renderState()
@@ -2913,7 +3006,7 @@ const agentAway = () => S.idle || ['away', 'none'].includes($('session').dataset
 const afterSend = () => agentAway()
   ? 'Queued. The agent is idle, so copy the handover note under Your notes.'
   : 'Queued. The agent picks it up at its next step.'
-const KIND = { change: 'Change this', wrong: 'This is wrong', fix: 'Fix it after all', note: 'Note', agree: 'Agree' }
+const KIND = { change: 'Change this', wrong: 'This is wrong', fix: 'Fix it after all', note: 'Note', agree: 'Agree', steer: 'Steering' }
 // Who conducts this run: the owner's lease is renewed by its hooks; 15 quiet minutes means away.
 const LEASE_MS = 15 * 60_000
 function renderSession() {
@@ -2936,11 +3029,22 @@ function noteTarget(n) {
     const t = f ? findingText(f) : n.finding
     return `Finding: ${t.length > 60 ? t.slice(0, 59) + '\u2026' : t}`
   }
-  return n.file ? baseName(n.file) : 'The whole change'
+  return n.kind === 'steer' ? 'The run' : n.file ? baseName(n.file) : 'The whole change'
+}
+const STEER_CHIP = { queued: ['queued', 'warn'], in_effect: ['in effect', 'warn'], released: ['released', 'ok'], withdrawn: ['withdrawn', null], rejected: ['rejected', 'bad'] }
+function steerRow(d) {
+  const [word, tone] = STEER_CHIP[d.state] ?? [d.state, null]
+  const trail = (d.log ?? []).map(l => `${(STEER_CHIP[l.state] ?? [l.state])[0]} ${clock(l.at)}`).join(' \u2192 ')
+  return el('li', { class: 'steer-row' }, el('span', { class: `chip${tone ? ` ${tone}` : ''}`, text: word }),
+    el('div', { class: 'n-body' },
+      el('span', { class: 'n-target' }, `Steering \u00b7 ${d.id} \u00b7 from the ${d.by}`),
+      el('span', { class: 'n-text', text: cap(d.kind === 'pause' ? 'pause at the next safe point' : steerLabel(d)) }),
+      el('span', { class: 'n-aside', text: [trail, d.why].filter(Boolean).join(' \u00b7 ') })))
 }
 function renderNotes() {
   const notes = S.inbox ?? []
-  $('notes').hidden = !notes.length || !S.run
+  const steers = S.run?.steering?.list ?? []
+  $('notes').hidden = (!notes.length && !steers.length) || !S.run
   // Open = not received yet. A copied note is only on a clipboard; the hook still delivers it.
   const queued = notes.filter(n => n.status === 'queued').length
   const copied = notes.filter(n => n.status === 'copied').length
@@ -2972,7 +3076,7 @@ function renderNotes() {
         aside ? el('span', { class: 'n-aside', text: aside }) : null))
     notesSeen.add(n.id)
     return li
-  }))
+  }), ...[...steers].reverse().map(steerRow))
 }
 async function copyHandover(btn) {
   const out = $('handover-out')
@@ -3557,6 +3661,7 @@ function renderSignoff() {
       el('p', { class: 'so-sum num', text: [count(s.goals.length, 'goal'), s.decisions?.length ? `${count(s.decisions.length, 'decision')} to confirm` : 'no hard decisions', s.map ? `${count(s.map.nodes.length, 'component')}, ${fresh} new` : null].filter(Boolean).join(' · ') }),
       prev ? el('p', { class: 'so-new', role: 'status', text: `Version ${s.revision}, reworked after your note. What differs from the version before is marked “changed”.` }) : null),
     el('section', { class: 'so-sec' }, el('h3', { text: 'What you get' }),
+      s.actor ? el('p', { class: 'hint', text: `For ${s.actor}${prev && prev.actor !== s.actor ? ' (changed)' : ''}` }) : null,
       el('ol', { class: 'so-goals' }, s.goals.map(g => el('li', null, el('span', { text: g.step }), el('span', null, g.text, ' ', changed(g)), el('span', { class: 'chip', text: g.proof }))))),
     // The story's words against the code's names: shown only when the plan names any.
     s.terms?.length ? el('section', { class: 'so-sec' }, el('h3', { text: 'Words in this story' }),
@@ -3715,14 +3820,31 @@ function copyButton(text) {
   } }, 'Copy')
   return b
 }
-const awaitingReview = run => !!run && currentStage(run) === 'human_review' && run.stages?.human_review?.status === 'pending'
+// A run parked at its review: shown until it continues, with every other run parked here.
+const awaitingReview = run => !!run?.ended && currentStage(run) === 'review'
+// "3 new · Copilot 2, Anna 1 · approved": what reviewers did since the run parked (or on the PR, before a baseline).
+function activityLine(p) {
+  if (!p.now) return 'Reading the pull request\u2026'
+  const before = p.before?.by ?? {}
+  const fresh = Object.entries(p.now.by).map(([who, n]) => [who, n - (before[who] ?? 0)]).filter(([, n]) => n > 0)
+  const n = fresh.reduce((a, [, k]) => a + k, 0)
+  const state = p.now.state === 'MERGED' ? 'merged' : p.now.state === 'CLOSED' ? 'closed' : p.now.decision ? p.now.decision.toLowerCase().replace(/_/g, ' ') : null
+  return [n ? `${n} new${p.before ? '' : ' on the PR'}` : 'nothing new yet', fresh.map(([who, k]) => `${who} ${k}`).join(', '), state].filter(Boolean).join(' \u00b7 ')
+}
 function handoff(run) {
-  const cmd = `/story-loop review ${run.story}`
+  const list = run.parked_runs?.length ? run.parked_runs : [{ story: run.story, pr: run.pr, why: run.parked?.why, now: null }]
   return el('div', { class: 'handoff' },
-    el('h2', { text: 'Over to your colleague' }),
-    el('p', { text: `The run is done and this checkout is free for the next story. When PR #${run.pr ?? ''} has review comments you want this loop to fix, run this in any Claude Code session:` }),
-    el('div', { class: 'cmd' }, el('code', { text: cmd }), copyButton(cmd)),
-    el('p', { class: 'card-note', text: 'It brings this run back, settles every comment, fixes and re-checks the code, replies on the threads, and adds what the review taught to the ledger.' }))
+    el('h2', { text: list.length > 1 ? `${list.length} runs wait on their reviewers` : 'Waiting on the reviewers' }),
+    el('p', { text: 'The checkout is free for the next story. When there is something to answer, continue the run in any Claude Code session here:' }),
+    ...list.map(p => {
+      const cmd = `/story-loop continue ${p.story}`
+      const ready = p.now && (p.now.decision || ['MERGED', 'CLOSED'].includes(p.now.state) || Object.entries(p.now.by).some(([who, n]) => n > (p.before?.by?.[who] ?? 0)))
+      return el('div', { class: `parked${ready ? ' ready' : ''}` },
+        el('div', { class: 'parked-head' }, el('b', { text: `${p.story.toUpperCase()}${p.pr ? ` \u00b7 PR #${p.pr}` : ''}` }), el('span', { class: 'card-note', text: p.why ?? '' })),
+        el('p', { class: 'parked-act', text: activityLine(p) }),
+        el('div', { class: 'cmd' }, el('code', { text: cmd }), copyButton(cmd)))
+    }),
+    el('p', { class: 'card-note', text: 'Continuing settles every comment from Copilot and people the same way, fixes and re-checks the code, replies on the threads, and ends with one retro.' }))
 }
 
 // ---------- tokens and cost ----------
@@ -3796,7 +3918,7 @@ $('open-log').addEventListener('click', openLog)
 
 // ---------- wiring ----------
 function renderRun() {
-  renderHead(); renderStages(); renderAttention(); renderTasks(); renderFindings(); renderSession(); renderNotes(); renderTested(); renderCards(); loadLearned()
+  renderHead(); renderStages(); renderAttention(); renderTasks(); renderFindings(); renderSession(); renderPause(); renderNotes(); renderTested(); renderCards(); loadLearned()
   $('open-usage').hidden = !S.run
   $('open-log').hidden = !S.run?.diagnostics?.enabled
   const finished = !!S.run && !currentStage(S.run)

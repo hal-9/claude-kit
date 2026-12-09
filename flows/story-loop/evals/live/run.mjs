@@ -9,7 +9,7 @@
 //   STORY_LOOP_LIVE_BUDGET_USD=<n>         the batch stops before a trial once the reported spend reaches it
 //   STORY_LOOP_LIVE_MODEL=<model id>       recorded with every trial (default: the CLI's default)
 //   claude and gh on PATH, gh authenticated for that repository
-// The contract and the human review are human stages: a trial pauses there for an operator on
+// The contract and the review are human stages: a trial pauses there for an operator on
 // the board, exactly as a real run does. Nothing here signs off or merges on the human's behalf.
 //
 // Per trial: a fresh clone at the pinned snapshot, a new issue with the case's text, one

@@ -30,7 +30,7 @@ export const PROFILES = {
 // Commands with an effect outside this machine. With an unreadable state they are refused.
 const OUTWARD = /\bgit\b[^\n;&|]*\spush\b|\bgh\b[^\n;&|]*\b(pr|api|issue|release)\b/
 // Running a script that writes the run, not reading or grepping one (`grep x github.mjs` is no write).
-const LOOP_WRITE = /\bnode\b[^\n;&|]*loop\.mjs["']?\s+(start|pass|skip|block|wait|back|put|checks|note|end|review|mutant|quality|finding|reopen|verification|angles|walkthrough|signoff|handled|diagnostics)\b|\bnode\b[^\n;&|]*\b(publish|github|mutate|quality)\.mjs/
+const LOOP_WRITE = /\bnode\b[^\n;&|]*loop\.mjs["']?\s+(start|pass|skip|block|wait|back|put|checks|note|end|review|mutant|quality|finding|reopen|verification|angles|walkthrough|signoff|handled|diagnostics|park|story|steer)\b|\bnode\b[^\n;&|]*\b(publish|github|mutate|quality)\.mjs/
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 
 // A shell command split into its simple commands (at ; && || | and newlines), quotes and
@@ -81,6 +81,17 @@ export function checkCommand(command) {
   return null
 }
 
+// Two lifecycle steps in one Bash call (a commit and a publish, a pass and the next start).
+// Auto mode runs a compound command without asking only when every part is allowed, and a
+// denied chain leaves the run half-moved: which step landed is then a guess.
+const COMMIT = new RegExp(CMD + String.raw`git\b` + GIT_OPTS + String.raw`\s+commit\b`)
+export function stepsProblem(command) {
+  const steps = splitCommand(command).filter(part => LOOP_WRITE.test(part) || COMMIT.test(part))
+  return steps.length > 1
+    ? `story-loop: one lifecycle step per Bash call (${steps.length} here). Run each of these as its own call, in order, and read its output before the next: ${steps.map(s => s.slice(0, 60)).join(' | ')}`
+    : null
+}
+
 // A tool that writes to GitHub around the publisher and the GitHub helper.
 export function checkTool(tool, ti = {}) {
   if (/^mcp__.*github.*__(merge_pull_request|push_files|create_or_update_file|delete_file|update_pull_request_branch)$/i.test(tool))
@@ -91,7 +102,7 @@ export function checkTool(tool, ti = {}) {
 
 // What a worker may not do: the conductor's moves. It runs tests and the loop's measuring
 // tools when its brief says so; it never records a gate, commits, publishes or starts agents.
-const WORKER_LOOP = /\bnode\b[^\n;&|]*\b(?:loop\.mjs["']?\s+(?:start|pass|skip|block|wait|back|put|checks|note|end|review|mutant|quality|finding|signoff|walkthrough|verification|angles|reopen|acquire|handled|followup|init)\b|publish\.mjs|github\.mjs)/
+const WORKER_LOOP = /\bnode\b[^\n;&|]*\b(?:loop\.mjs["']?\s+(?:start|pass|skip|block|wait|back|put|checks|note|end|review|mutant|quality|finding|signoff|walkthrough|verification|angles|reopen|acquire|handled|followup|continue|park|story|init)\b|publish\.mjs|github\.mjs)/
 export function workerProblem(tool, ti = {}) {
   if (tool === 'Agent' || tool === 'Task') return 'story-loop: a worker does not start agents; report back and the conductor delegates.'
   if (tool !== 'Bash') return null
@@ -348,7 +359,7 @@ function main() {
   const refusedIn = parts.filter(([part]) => checkCommand(part)).map(([, dir]) => guardRoot(dir ?? cwd))
   const root = refusedIn.find(Boolean) ?? guardRoot(cwd)
   if (root) DENIED = { root, tool: input.tool_name ?? null, tool_use_id: input.tool_use_id ?? null }
-  if (event === 'PreToolUse' && input.tool_name === 'Bash' && !input.agent_id && /loop\.mjs["']?\s+(init|followup|start)\b/.test(command)) {
+  if (event === 'PreToolUse' && input.tool_name === 'Bash' && !input.agent_id && /loop\.mjs["']?\s+(init|followup|continue|start)\b/.test(command)) {
     const model = knownModel(input.session_id)
     if (model && !isConductorModel(model)) warn(untested(model))
   }
@@ -428,6 +439,8 @@ function main() {
         // A push in another repository is not the run's; a merge or approval acts on GitHub, wherever it is typed.
         const [, refused] = parts.map(([part, dir]) => [!PUSH.test(part) || dir === null || guardRoot(dir) === root, checkCommand(part)]).find(([here, why]) => here && why) ?? []
         if (refused) deny(refused)
+        const chained = stepsProblem(command)
+        if (chained) deny(chained)
         if (!input.agent_id && /loop\.mjs["']?\s+acquire\b/.test(command)) return acquire(root, input.session_id, command)
         if (LOOP_WRITE.test(command) && (state === 'live' || state === 'expired'))
           deny(`story-loop: run ${run.story} belongs to session ${run.owner.session}. Run loop.mjs acquire first.`)
@@ -476,8 +489,8 @@ function main() {
       // A worker whose result came back has ended, whether or not its SubagentStop arrived.
       const done = input.tool_response
       if ((input.tool_name === 'Agent' || input.tool_name === 'Task') && done?.agentId && done.status === 'completed') liveWorker(root, done.agentId, null)
-      // `loop.mjs init` (or `followup`) created the run after its PreToolUse ran: the session that ran it owns it.
-      if (state === 'unowned' && input.tool_name === 'Bash' && /loop\.mjs["']?\s+(init|followup)\b/.test(command) && input.session_id) {
+      // `loop.mjs init` (or `continue`) created the run after its PreToolUse ran: the session that ran it owns it.
+      if (state === 'unowned' && input.tool_name === 'Bash' && /loop\.mjs["']?\s+(init|followup|continue)\b/.test(command) && input.session_id) {
         update(root, r => ownerState(r, input.session_id) === 'unowned'
           ? { ...r, owner: { session: input.session_id, since: new Date().toISOString(), heartbeat: Date.now() } } : undefined)
         return

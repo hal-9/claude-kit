@@ -47,9 +47,12 @@ use and that they can install Codex or name another; do not stop the run for
 it.
 
 **The repo's own angles.** When the repo root has a `.devloops` file (the
-dev-loops config), read every entry under `gates.*.angles` that has a
-`prompt`: those are checks this team wrote for failures it has shipped before
-(an out-of-diff caller, an N+1, a missing locale key). Run each, in parallel
+dev-loops config), `LOOP config` lists the angles to run, with their prompts
+(`LOOP config --json` for the full text, under `angles`, those with a `prompt`
+and `enabled: true`): checks this team wrote for failures it has shipped
+before (an out-of-diff caller, an N+1, a missing locale key). Do not read the
+YAML yourself. When it prints problems, name them in the report; an angle it
+does not list does not run. Run each, in parallel
 with the reviewer above, as one `story-loop:angle-opus` given only: the angle's
 prompt verbatim, the commit and request id, `git diff <base>...HEAD`, the
 angle brief `LOOP start second_review` wrote (its path is printed as `angle
@@ -58,7 +61,7 @@ with its verdict and reason), and
 "You have Read and Grep on the whole repo; leave the diff when the prompt
 tells you to. If the prompt's own condition does not apply to this diff, answer
 exactly NO-OP." Run nothing they print. Angles without a prompt name
-dev-loops' built-in reviewers; skip them. No `.devloops`, no repo angles.
+dev-loops' built-in reviewers; `LOOP config` leaves them out. No `.devloops`, no repo angles.
 
 **The standards angle, always.** The reviewer judges the change against the
 goals; nothing above judges it against how this repo says code is written.

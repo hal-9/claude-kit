@@ -1,11 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { diagnose, render } from '../skills/story-loop/scripts/doctor.mjs'
+import { diagnose, render, STEP_RULES } from '../skills/story-loop/scripts/doctor.mjs'
 
 // A machine where everything is set up; each test breaks one thing.
 const healthy = (over = {}) => ({
   cwd: '/repo',
   exists: file => !over.missing?.some(part => file.includes(part)),
+  read: file => file.endsWith('/.claude/settings.json') && !file.startsWith('/repo') ? JSON.stringify({ permissions: { allow: over.allow ?? STEP_RULES } }) : null,
   run(cmd, args) {
     const key = `${cmd} ${args.join(' ')}`
     if (over.run?.[key]) return over.run[key]
@@ -83,4 +84,22 @@ test('Codex agents: missing ones are a warning with the install command; no Code
   const unused = diagnose(healthy({ missing: [codexHome] }))
   assert.equal(statusOf(unused, 'Codex story-loop agents'), 'ok')
   assert.match(render(unused), /Codex CLI not used here/)
+})
+
+test('allow rules: each lifecycle script needs its own exact rule; a missing one is a warning that names it', () => {
+  assert.equal(statusOf(diagnose(healthy()), 'Allow rules'), 'ok')
+  const some = diagnose(healthy({ allow: [STEP_RULES[0], 'Bash(node:*)'] }))
+  assert.equal(statusOf(some, 'Allow rules'), 'warning')
+  assert.match(render(some), /4 of 5 missing/)
+  assert.match(render(some), /publish\.mjs:\*\)/)
+  assert.doesNotMatch(render(some), new RegExp(`"${STEP_RULES[0].replace(/[()*.]/g, '\\$&')}"`))
+})
+
+test('.devloops: an error in it is a blocker, a doubt a warning, none at all is fine', () => {
+  const With = devloops => diagnose({ ...healthy(), devloops: () => devloops })
+  assert.equal(statusOf(diagnose(healthy()), '.devloops'), 'ok')
+  const broken = With({ file: '.devloops', angles: [], problems: [{ level: 'error', where: '.devloops', what: 'does not read: line 3: a tab' }] })
+  assert.equal(statusOf(broken, '.devloops'), 'blocker')
+  assert.match(render(broken), /loop\.mjs config {3}\(\.devloops: does not read: line 3: a tab\)/)
+  assert.equal(statusOf(With({ file: '.devloops', angles: [], problems: [{ level: 'warning', where: 'uiReview.run.readyUrl', what: 'is missing' }] }), '.devloops'), 'warning')
 })

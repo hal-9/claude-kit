@@ -243,6 +243,30 @@ test('the board answers a stage waiting on the human: yes, or no with what to do
   assert.equal(readInbox(dir, load(dir))[1].text, 'split the story instead')
 })
 
+test('the board steers the active run: pause and hold are queued or in effect, resume wakes the agent, a stale page acts on nothing', async t => {
+  const { dir } = repo()
+  withRun(dir)
+  update(dir, r => { r.stages.contract.status = 'passed'; r.stages.build.status = 'running'; return r })
+  const { base } = await board(t, dir, 10)
+  const { run } = await snapshot(base)
+  const send = payload => fetch(`${base}/api/directive`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ run: run.run_key, ...payload }) })
+  assert.equal((await send({ kind: 'pause', run: 'old-run' })).status, 409)
+  assert.equal((await send({ kind: 'stop' })).status, 400)
+  assert.equal((await send({ kind: 'hold', stage: 'nope' })).status, 400)
+  const pause = await (await send({ kind: 'pause' })).json()
+  assert.deepEqual([pause.directive.id, pause.result], ['s1', 'queued'], 'build is running: the pause waits for it to finish')
+  assert.equal((await (await send({ kind: 'pause' })).json()).result, 'same')
+  const hold = await (await send({ kind: 'hold', stage: 'build' })).json()
+  assert.deepEqual([hold.result, hold.directive.why], ['rejected', 'build is already running; hold a stage that has not started'])
+  // build finishes; the next start is refused at the safe point; resume from the board releases it and leaves a note for the waiter
+  update(dir, r => { r.stages.build.status = 'passed'; r.stages.quality.status = 'pending'; return r })
+  update(dir, r => ({ ...r, steering: { ...r.steering, list: r.steering.list.map(d => d.id === 's1' ? { ...d, state: 'in_effect', log: [...d.log, { at: 'x', state: 'in_effect' }] } : d) } }))
+  const resumed = await (await send({ kind: 'resume' })).json()
+  assert.deepEqual(resumed.ended.map(d => [d.id, d.state]), [['s1', 'released']])
+  assert.match(readInbox(dir, load(dir)).at(-1).text, /resumed the run from the board/)
+  assert.equal((await send({ kind: 'withdraw', id: 'x' })).status, 400)
+})
+
 test('an answer is bound to the question it answers: run, stage, attempt and question id; a repeat is one note', async t => {
   const { dir } = repo()
   withRun(dir)

@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { load, update } from '../skills/story-loop/scripts/loop.mjs'
+import { load, update, GRAPH } from '../skills/story-loop/scripts/loop.mjs'
 import { repo, withRun, B, greenEvidence, LANE } from './helpers.mjs'
 import { passProblem, FRESH } from '../skills/story-loop/scripts/loop.mjs'
 import { readEvents, diagDir } from '../skills/story-loop/scripts/diag.mjs'
@@ -57,6 +57,33 @@ test('a Copilot review request is recorded and not repeated for the same commit'
   assert.equal(load(root).copilot.head, SHA)
   assert.match(gh.copilotRequest(root), /already requested/)
   assert.equal(calls().length, 1)
+})
+
+test('Copilot is asked again after a fix until a review of it had no comments, or it was asked often enough', () => {
+  const quiet = published({ copilot: { state: 'reviewed', head: 'b'.repeat(40), review: { id: 9 }, comments: { review: 9, ids: [] } }, copilot_requests: 1 })
+  rules([])
+  assert.match(gh.copilotRequest(quiet), /not asked again: its review of bbbbbbb had no comments/)
+  assert.equal(calls().length, 0)
+  assert.equal(load(quiet).copilot.state, 'reviewed')
+  const capped = published({ copilot: { state: 'reviewed', head: 'b'.repeat(40), review: { id: 9 }, comments: { review: 9, ids: [5] } }, copilot_requests: GRAPH.copilotRequests })
+  assert.match(gh.copilotRequest(capped), /it was asked 3 times/)
+  const again = published({ copilot: { state: 'reviewed', head: 'b'.repeat(40), review: { id: 9 }, comments: { review: 9, ids: [5] } }, copilot_requests: 1 })
+  rules([{ match: 'pr edit 7 -R acme/app --add-reviewer @copilot', times: 1 }])
+  assert.match(gh.copilotRequest(again), /^requested/)
+  assert.deepEqual([load(again).copilot_requests, load(again).copilot.previous.review.id], [2, 9])
+})
+
+test('review-wait returns when a reviewer does something on the PR, and times out (exit 3) when nobody does', async () => {
+  const activity = (reviews, decision = '') => ({ match: 'pr view 7 -R acme/app --json state,reviewDecision,reviews,comments', times: 1,
+    stdout: JSON.stringify({ state: 'OPEN', reviewDecision: decision, reviews, comments: [{ author: { login: 'bot' }, body: '<!-- story-loop-report -->\nreport' }] }) })
+  const root = published()
+  const anna = { author: { login: 'anna' }, state: 'APPROVED', body: '' }
+  rules([activity([]), activity([]), activity([anna], 'APPROVED')])
+  const { before, now } = await gh.reviewWait(root, { minutes: 1, interval: 0.05 })
+  assert.deepEqual([before.total, now.total, now.by, now.decision], [0, 1, { anna: 1 }, 'APPROVED'])
+  assert.equal(load(root).pr_activity.decision, 'APPROVED')
+  rules([{ ...activity([]), times: 99 }])
+  await assert.rejects(gh.reviewWait(root, { minutes: 0.005, interval: 0.1 }), e => e.kind === 'timeout' && /loop\.mjs park/.test(e.message))
 })
 
 test('waiting finds the Copilot review of exactly the published commit, across pages', async () => {
@@ -135,7 +162,7 @@ test('comments are the review\'s own top-level threads across pages; replies and
   const list = gh.comments(root)
   assert.equal(list.length, 35)
   assert.ok(list.every(c => c.review === 99 && !c.reply_to))
-  // H12: the fetched set is recorded; it is what fix_comments has to account for
+  // H12: the fetched set is recorded; it is what the review has to account for
   assert.deepEqual(load(root).copilot.comments.ids, many.map(c => c.id))
   assert.equal(load(root).copilot.comments.review, 99)
 })
@@ -330,8 +357,8 @@ test('R2: a wait from an earlier attempt, or for a request that was replaced, is
   let root = published(requested())
   rules([{ match: 'reviews', stdout: '', times: 1 }, review])
   let waiting = gh.copilotWait(root, { minutes: 1, interval: 1 })
-  update(root, r => { r.stages.copilot_review.attempt = 2; return r })
-  await assert.rejects(waiting, /copilot_review is on attempt 2; this copilot-wait started in attempt 1/)
+  update(root, r => { r.stages.review.attempt = 2; return r })
+  await assert.rejects(waiting, /review is on attempt 2; this copilot-wait started in attempt 1/)
   assert.equal(load(root).copilot.review, undefined)
   // Copilot was asked again for the same commit: the old wait's answer is not the new request's
   root = published(requested())
@@ -440,8 +467,8 @@ test('H11: checks of a head that moved, or of another base or branch, are never 
 test('H14: a report that could not be posted stays "attempted" and does not pass the report gate', () => {
   const { dir: root, git } = repo()
   const head = git('rev-parse', 'HEAD')
-  withRun(root, { pushed: { state: 'confirmed', stage: 'push', sha: head }, ci: { sha: head, state: 'pass', required: [] } })
-  update(root, r => { for (const s of Object.values(r.stages)) s.status = 'passed'; r.stages.copilot_review.status = 'skipped'; r.stages.report.status = 'running'; return greenEvidence(r, root) })
+  withRun(root, { pushed: { state: 'confirmed', stage: 'push', sha: head }, ready: { sha: head }, copilot: { state: 'off' }, ci: { sha: head, state: 'pass', required: [] } })
+  update(root, r => { for (const s of Object.values(r.stages)) s.status = 'passed'; r.stages.report.status = 'running'; return greenEvidence(r, root) })
   const body = join(root, 'body.md'); writeFileSync(body, 'x')
   rules([view({ headRefOid: head }), { match: '^api user', stdout: 'bot\n', times: 9 }, { match: 'issues/7/comments', stdout: '', times: 9 },
     { match: 'pr comment 7', stderr: 'HTTP 403: Resource not accessible', code: 1, times: 9 }])
@@ -640,10 +667,10 @@ test('an issue closed as completed marks its pattern handled; one closed as not 
 test('what a change leaves for later needs a cleanup entry before the report passes; GH cleanup drafts and files one issue per entry, once, also after the run', () => {
   const { dir: root, git } = repo()
   const head = git('rev-parse', 'HEAD')
-  withRun(root, { pushed: { state: 'confirmed', stage: 'push', sha: head }, ci: { sha: head, state: 'pass', required: [] }, report: { state: 'confirmed', sha: head, comment_id: 9 },
+  withRun(root, { pushed: { state: 'confirmed', stage: 'push', sha: head }, ready: { sha: head }, copilot: { state: 'off' }, ci: { sha: head, state: 'pass', required: [] }, report: { state: 'confirmed', sha: head, comment_id: 9 },
     lane: { ...LANE, flag: 'reading_list_v2' },
     findings: [{ id: 'r1', source: 'codex', severity: 'minor', verdict: 'rejected', note: 'was there before', file: 'app/x.rb', line: 4, title: 'nil name' }] })
-  update(root, r => { for (const s of Object.values(r.stages)) s.status = 'passed'; r.stages.copilot_review.status = 'skipped'; r.stages.report.status = 'running'
+  update(root, r => { for (const s of Object.values(r.stages)) s.status = 'passed'; r.stages.report.status = 'running'
     r = greenEvidence(r, root); r.walkthrough = { tree: git('rev-parse', 'HEAD^{tree}'), commit: head, merge_base: git('merge-base', 'main', 'HEAD') }
     r.evidence.quality.flags = { 'app/x.rb:12:workaround-comment': { kind: 'workaround-comment', file: 'app/x.rb', line: 12, text: '# for now' } }
     r.evidence.quality.dispositions = { 'app/x.rb:12:workaround-comment': 'the API is fixed upstream next month' }

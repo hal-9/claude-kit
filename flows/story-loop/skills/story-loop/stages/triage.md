@@ -1,7 +1,7 @@
 # Triage: one defect, one finding, and who judges it
 
 Used by the second review (`stages/second_review.md`), fix comments
-(`stages/fix_comments.md`) and the human review (`stages/human_review.md`).
+(`stages/review.md`), for Copilot's comments and people's alike.
 
 **One defect, one finding.** Before triage, merge what several sources found:
 the reviewer, an angle, the quality gate, a surviving mutant, and in later
@@ -24,7 +24,7 @@ not asked which findings to fix. The bar for another round: a `blocker` or
 `major` this change introduced goes back to build; a `minor` only when its fix
 is small and clear and a round is going back anyway; everything else is
 `rejected` with the reason or `parked` for the human review. The same holds in
-fix comments and human review.
+the review.
 
 Triage every finding against the actual code: the reviewers' findings are
 already recorded, so give each its verdict with `LOOP finding <id> <verdict> "<note>"`

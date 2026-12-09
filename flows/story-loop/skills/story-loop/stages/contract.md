@@ -110,6 +110,7 @@ Write `.start-story/<story>/signoff.json`:
 ```json
 {
   "goals": [{"step": 1, "text": "one line: what the user gets", "proof": "browser check"}],
+  "actor": "who does this: a signed-in parent, an admin, the nightly import job",
   "lane": {"lane": "standard", "why": "<likelihood × cost of change>", "flag": "<flag name>"},
   "branch": "<story branch>", "base": "<base branch>",
   "map": {},
@@ -131,8 +132,21 @@ Write `.start-story/<story>/signoff.json`:
 - **`decisions`** are the hard ones from the lane, each with what it was
   chosen **over**. In the `heavy` lane the human confirms each before the page
   lets them approve.
+- **`actor`**: who does what the goals describe, in one line. A story that
+  never says whether a parent, a teacher or a job acts is the gap reviewers
+  find last; the script refuses a page without it.
 - **`out` and `assumptions`**: what is left out, and what you assumed. A human
-  approves with confidence when they can see the edges.
+  approves with confidence when they can see the edges. In the `standard` and
+  `heavy` lanes `out` names at least one thing: where the story ends. An
+  assumption is what you inferred and nobody confirmed (not what the code or
+  the docs say): each one is a question the human answers by approving.
+
+**The story the plan stands on.** Before the sign-off, run `LOOP story`: it
+reads the story (Shortcut or GitHub) and records its text as the one the plan
+is signed on. The contract does not pass without it. When the story cannot be
+read (no token, an outage), record why: `LOOP story --unavailable "<the
+error>"`; nothing can then tell whether it changed, and the report says so.
+The push reads it again (`stages/push.md`).
 - **`terms`** (optional): where the story's nouns differ from the code's
   names, or mean two things, agree the words now: the story's word, what it is
   in the code, and what it is not, one line each, at most eight. The advisor's

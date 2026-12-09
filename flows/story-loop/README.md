@@ -1,6 +1,6 @@
 # story-loop
 
-**One command takes a Shortcut story or a GitHub issue to a reviewed pull request, and later through its human review.** You approve the plan at the start and merge at the end. In between, agents build and check the change, and scripts decide whether each step is done: a stage passes on evidence for the exact code, not on an agent saying so.
+**One command takes a Shortcut story or a GitHub issue to a reviewed pull request, through one review round with Copilot and your colleagues.** You approve the plan at the start and merge at the end. In between, agents build and check the change, and scripts decide whether each step is done: a stage passes on evidence for the exact code, not on an agent saying so.
 
 https://github.com/user-attachments/assets/8fd32352-b685-4285-bec4-0ec235eb44a2
 
@@ -8,10 +8,10 @@ https://github.com/user-attachments/assets/8fd32352-b685-4285-bec4-0ec235eb44a2
 /story-loop setup           # check this machine and repo first
 /story-loop SC-12345        # a Shortcut story
 /story-loop gh-123          # a GitHub issue (or paste its URL)
-/story-loop review SC-12345 # later, in any session: take up the reviewers' comments on that run's PR
+/story-loop continue        # the active run, or the one parked at its review (name a story when several are)
 ```
 
-> **Status: 0.29, experimental, in a supervised pilot.** What has been checked, and how:
+> **Status: 0.30, experimental, in a supervised pilot.** What has been checked, and how:
 >
 > - **Fixture tests** (`node --test tests/*.test.mjs`): the scripts against real git, bare repositories standing in for GitHub, a fake `gh` and a fake `claude`.
 > - **By hand:** the board in a real browser.
@@ -27,13 +27,13 @@ flowchart LR
   A[1 Contract] --> B[2 Build] --> Q[3 Quality gate]
   Q --> E[4 Second review] & C[5 Test review] & D[6 Browser verify]
   C & D & E --> F[7 Push]
-  F --> G[8 Copilot review] --> H[9 Fix comments] --> I[10 Report] --> K[11 Retro]
-  K -. "the run ends; later: /story-loop review" .-> J[12 Human review]
+  F --> I[8 Report] --> R[9 Review] --> K[10 Retro]
+  R -. "waiting on people: parks; /story-loop continue" .-> R
 ```
 
 Stages 4 to 6 run side by side on the same commit. Any stage after Build can send work back to Build.
 
-### The twelve stages
+### The ten stages
 
 Each stage name links to the instructions the agent follows for it. The agent does not load them all at the start: `loop.mjs start <stage>` names the stage's file, so it is read when the stage begins and again after the agent's context was compacted.
 
@@ -46,11 +46,9 @@ Each stage name links to the instructions the agent follows for it. The agent do
 | 5 | [Test review](skills/story-loop/stages/test_review.md) | Mutation testing on the diff: each changed line is broken on purpose in a throwaway copy, to see whether a test fails because of it. New tests are read for redundant ones. | Every mutant of the diff is accounted for: killed, or left with a recorded reason. No run is inconclusive. |
 | 6 | [Browser verify](skills/story-loop/stages/verify.md) | An agent that has seen neither the code nor the plan runs every check you approved in a real browser: per Test Step, the viewports, locales, user types and flag arms that can change the outcome. A check that names a Figma frame or a prototype is compared with it. | Every approved check is reported exactly once as a pass, with the URL it ended on and a real screenshot, for this code. |
 | 7 | [Push](skills/story-loop/stages/push.md) | The checked commit is published to the story branch, and nothing else. | Every gate still holds for that commit, and the remote reads back at it. |
-| 8 | [Copilot review](skills/story-loop/stages/copilot_review.md) | The PR is marked ready for review, so CI that skips drafts starts. GitHub Copilot's review is requested and awaited in the background, 15 minutes at most. | Copilot reviewed exactly that commit, or its silence is recorded as a skip. |
-| 9 | [Fix comments](skills/story-loop/stages/fix_comments.md) | Every Copilot comment is triaged like any finding and answered on its thread; only fixed threads are resolved. Any code change goes back to Build. | Every fetched comment has a settled finding. |
-| 10 | [Report](skills/story-loop/stages/report.md) | Once required CI is in, one report comment is posted: what needs your decision first, then the flow chart and the evidence. The walkthrough of the change is recorded, and a cleanup list of what the change leaves for later. | Required CI is green on the final commit, the report is confirmed on the PR, the walkthrough covers that commit, and everything deferred has an entry. |
-| 11 | [Retro](skills/story-loop/stages/retro.md) | A lesson is named for every correction and every recorded piece of friction, each with the kind of check that would catch it next time. A check a machine runs is preferred to a sentence an agent has to remember. | Nothing corrected or recorded is without a lesson. The run's line goes to the ledger and the run ends, so the checkout is free for the next story. |
-| 12 | [Human review](skills/story-loop/stages/human_review.md) | A follow-up you start with `/story-loop review <story>`. It fetches what human reviewers wrote, triages it the same way and sends real defects back to Build. | Every comment is settled and named in a lesson, and a human merged or closed the PR. |
+| 8 | [Report](skills/story-loop/stages/report.md) | The PR leaves draft, and Copilot and your reviewers are asked at once, so they read while CI runs. Once required CI is in, one report comment is posted: what needs your decision first, then the flow chart and the evidence. The walkthrough and a cleanup list of what the change leaves for later are recorded. | Required CI is green on the final commit, the PR is ready and Copilot asked, the report is confirmed on the PR, the walkthrough covers that commit, and everything deferred has an entry. |
+| 9 | [Review](skills/story-loop/stages/review.md) | Every comment from Copilot and from people is triaged the same way and answered on its thread; a real defect goes back to Build, and Copilot is asked again after a fix until it has nothing to add (three times at most). While it waits on people, a background watcher looks at the PR for 30 minutes, then the run parks and frees the checkout; `/story-loop continue` brings it back. | Copilot's review is in (or its silence recorded), every comment has a settled finding, and the PR was approved, merged or closed. |
+| 10 | [Retro](skills/story-loop/stages/retro.md) | Once, after the review: a lesson is named for every correction, every reviewer's comment and every recorded piece of friction, each with the kind of check that would catch it next time. A check a machine runs is preferred to a sentence an agent has to remember. | Nothing corrected or recorded is without a lesson. The run's line goes to the ledger and the run ends. |
 
 ### Side by side, and going back
 
@@ -79,7 +77,7 @@ Test files do not count against the budget. The quality gate holds the lane to t
 - **What gets filed.** Issue drafts for lessons and for cleanup are filed only on your yes.
 - **Building the checks.** The retro proposes them. Each one is its own story, started by you.
 
-The run waits for you at two points only: the sign-off and the human review. Anywhere else it may wait only for what makes going on impossible or unsafe, such as no browser it can reach, a remote that moved under it, or required CI checks that GitHub will not show.
+The run waits for you at two points only: the sign-off and the review. While the review waits on people, the run parks and the checkout is free. Anywhere else it may wait only for what makes going on impossible or unsafe, such as no browser it can reach, a remote that moved under it, or required CI checks that GitHub will not show.
 
 ## How it learns
 
@@ -108,7 +106,7 @@ A local page with no build step and no requests to the outside: its two fonts sh
 
 | Part | What it shows |
 | --- | --- |
-| Stage graph | The twelve stages with the current one live, and an arrow with its reason when work goes back. Below it: who is working on what, and the tasks. |
+| Stage graph | The ten stages with the current one live, and an arrow with its reason when work goes back. Below it: who is working on what, and the tasks. |
 | Sign-off page | Opens when the plan is ready: what you get (one line per Test Step), the planned map, the hard decisions with what each was chosen over, the story's words where they differ from the code's names, what is left out, and the run's setup. **Approve** or **Request changes** there; a reworked version marks what changed. |
 | Review findings | How many are settled, by verdict, and the ones that need your call. |
 | Tested in the browser | Every check against the matrix you approved (1 of 20, never 1 of 1), with its screenshots and, where the browser can record, a GIF of the journey. |
@@ -127,6 +125,8 @@ A local page with no build step and no requests to the outside: its two fonts sh
 - Under any change, finding or check you can write a note: "this is wrong", "do it differently". A working agent picks it up at its next step. For an idle one, **Copy handover note** gives you the text to paste. A note stays open until the agent has handled it.
 - Only you can answer. Approve, Request changes and notes carry a token that only the page the board served has, and a hook keeps every agent off the board's address. Approve asks once more, naming the branch it lets the run push to.
 - States are honest: evidence from older code is marked stale, a stage that cannot go on says why, and a lost server shows a banner and takes no answers.
+- **Steering.** **Pause** (next to the conductor's status) stops the run at the next safe point: the step in progress finishes and may pass, but no stage starts. Hover a stage that has not started and **Hold here** stops the run just before it. The loop enforces both, not the agent's memory. A directive shows as a flag on the track where it takes effect, dashed while it waits for that point and solid once it holds the run; then the headline reads *Paused.* and **Resume** wakes the agent. Each directive's history (queued, in effect, released, withdrawn or rejected, with times) is under *Your notes*. In chat: `loop.mjs steer pause | hold <stage> | resume | withdraw <id>`.
+- **Parked runs.** A run waiting on its reviewers is listed with what came in since it parked (*3 new · Copilot 1, Anna 2 · approved*, read from the PR every five minutes) and its `/story-loop continue <story>` line to copy.
 - With three earlier runs in the checkout, a running stage shows how long it usually takes.
 - The tab's icon gets a dot while the run needs you, and **Notify me** adds a desktop notification. `#signoff`, `#walkthrough`, `#findings`, `#checks`, `#lessons`, `#usage` and `#log` open that page directly.
 
@@ -330,7 +330,7 @@ Hooks and scripts stop accidents and the plain spelling of a command. They read 
 | GitHub steps | `scripts/github.mjs` | ready, the Copilot request and its bounded wait, comments and replies, required CI, the report comment, issue drafts for lessons and cleanup; each recorded, so a retry reconciles |
 | Quality gate | `scripts/quality.mjs` | runs the lint commands it is given and reads the diff for signals; lane budgets are in `graph.json` |
 | Mutants | `scripts/mutate.mjs`, `scripts/adapters.mjs` | breaks changed lines one at a time in a throwaway worktree and reads the runner's report to attribute each failure |
-| Ledger | `scripts/ledger.mjs`, `.git/story-loop/ledger.jsonl` | one line per run, written at the retro, at the human review and at `end` |
+| Ledger | `scripts/ledger.mjs`, `.git/story-loop/ledger.jsonl` | one line per run, written at the retro and at `end` (a parked run writes none until it ends) |
 | Pattern catalog | `skills/story-loop/patterns.json` | the patterns and practices the map may name |
 | Notes | `.start-story/<story>/inbox.json`, `scripts/hook.mjs` | carries what you write on the board to the agent |
 | Setup check | `scripts/doctor.mjs` | prerequisites and their fixes |
@@ -358,7 +358,7 @@ Everything is plain Node with no dependencies. The build stage is adapted from [
 | `say how to read this test command's results: --adapter` | Make the test command write its report to `$STORY_LOOP_REPORT` (see the [test review](skills/story-loop/stages/test_review.md) stage), or pass `--adapter exit` knowingly |
 | `record where the browser will test` | Start the app from the checkout and record it: `loop.mjs put environment '{"url":"http://127.0.0.1:3000","kind":"local"}'` |
 | `N corrections have no lesson` | The retro names a lesson for every fixed finding, round sent back, human reviewer's comment and friction item: `loop.mjs put lessons '[…]'` |
-| `PR ... was open when the comments were last fetched` | The human review round ends at merge or close; merge it (or tell the agent you take the review from here), then run `/story-loop review <story>` again |
+| `PR ... was open, not approved when the comments were last fetched` | The review ends on an approval, a merge or a close. Let the run park (`loop.mjs park`), and once a reviewer approved or commented run `/story-loop continue <story>`; or tell the agent you take the review from here. |
 | `the push URL ... is not a GitHub repository story-loop can identify` | The remote uses an SSH host alias, another host or a fork; point `origin`'s push URL at `git@github.com:<owner>/<name>` of the run's repository |
 | `this ... finished for ... but ... Its result changes nothing here` | A helper outlived its run or its attempt; its result is in `.start-story/<story>/stale/`. Nothing to fix: run the step again for the current attempt |
 | A run started on an older version | It migrates on first use and keeps its history, but nothing is invented for it: evidence the old version did not record shows as not current. Run those checks again |

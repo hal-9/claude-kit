@@ -6,6 +6,7 @@
 //   node github.mjs copilot-wait [--minutes 15]  wait for that review (bounded); exit 3 on timeout
 //   node github.mjs comments                     the Copilot review's top-level comments, one JSON per line
 //   node github.mjs human-comments               what human reviewers wrote, one JSON per line, and the PR's state
+//   node github.mjs review-wait [--minutes 30]  wait until a reviewer does something on the PR; exit 3 when nothing came
 //   node github.mjs ci                           required checks on the PR head; exit 0 only when they pass
 // Every call names the run's repository; gh's default repo and GH_REPO play no part.
 //   node github.mjs report --body-file <f> [--attach <img>]...   create or update the one report comment
@@ -20,7 +21,7 @@ import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { findRoot, repoRoot, storyId, load, update, emit, baseName, runKey, opContext, opStart, opUpdate, opEnd, gateProblems, headCommit, diffBase, gitIn } from './loop.mjs'
+import { GRAPH, findRoot, repoRoot, storyId, load, update, emit, baseName, runKey, opContext, opStart, opUpdate, opEnd, gateProblems, headCommit, diffBase, gitIn } from './loop.mjs'
 import { bind, record } from './diag.mjs'
 import { readLedger, readHandled, markHandled } from './ledger.mjs'
 
@@ -118,7 +119,7 @@ export function readinessProblem(root, run) {
 
 export function ready(root) {
   const run = load(root)
-  const ctx = begin(root, run, 'ready', 'copilot_review')
+  const ctx = begin(root, run, 'ready', 'report')
   if (run.ready?.sha && run.ready.sha === run.pushed?.sha) return `already marked ready at ${run.ready.sha.slice(0, 7)}`
   const refused = readinessProblem(root, run)
   if (refused) { record(root, 'ready', { outcome: 'refused', reason: refused }); fail(`not marked ready: ${refused}. Nothing was changed on GitHub`) }
@@ -139,16 +140,25 @@ export function ready(root) {
 
 export function copilotRequest(root) {
   const run = load(root)
-  const ctx = begin(root, run, 'copilot-request', 'copilot_review')
+  const ctx = begin(root, run, 'copilot-request', 'report')
   const head = run.pushed?.state === 'confirmed' ? run.pushed.sha : fail('publish first; Copilot reviews the published commit')
   if (run.copilot?.head === head && ['requested', 'reviewed'].includes(run.copilot.state)) return `already requested for ${head.slice(0, 7)}`
+  // Copilot is asked again after each fix, until it has nothing more to say or was asked often enough (dev-loops' convergence):
+  // its review of an earlier head stands, and the report says which head it read.
+  const asked = run.copilot_requests ?? 0
+  const quiet = run.copilot?.state === 'reviewed' && run.copilot.comments?.review === run.copilot.review?.id && run.copilot.comments.ids.length === 0
+  if (quiet || asked >= GRAPH.copilotRequests) {
+    const why = quiet ? `its review of ${run.copilot.head.slice(0, 7)} had no comments` : `it was asked ${asked} times in this run`
+    opUpdate(root, ctx, r => ({ ...r, copilot: { ...r.copilot, state: r.copilot?.state === 'reviewed' ? 'reviewed' : 'off', note: `not asked again for ${head.slice(0, 7)}: ${why}` } }), { skipped: why })
+    return `not asked again: ${why}; that review stands`
+  }
   try { gh(['pr', 'edit', String(run.pr), '-R', repoOf(run), '--add-reviewer', '@copilot'], root) } catch (first) {
     if (first.kind === 'auth') throw first
     gh(['api', '-X', 'POST', `repos/${repoOf(run)}/pulls/${run.pr}/requested_reviewers`, '-f', 'reviewers[]=copilot-pull-request-reviewer[bot]'], root)
   }
   const copilot = { state: 'requested', head, requested_at: new Date().toISOString() }
   // The request itself reached GitHub; only its record is refused when the run moved on.
-  opUpdate(root, ctx, r => ({ ...r, copilot }), { requested: copilot, note: 'the review was requested on GitHub for the run named in context; reconcile by hand' })
+  opUpdate(root, ctx, r => ({ ...r, copilot: { ...copilot, previous: r.copilot?.review ? { head: r.copilot.head, review: r.copilot.review } : r.copilot?.previous }, copilot_requests: (r.copilot_requests ?? 0) + 1 }), { requested: copilot, note: 'the review was requested on GitHub for the run named in context; reconcile by hand' })
   emit(root, { kind: 'note', text: `Copilot review requested for ${head.slice(0, 7)}` })
   return `requested for ${head.slice(0, 7)}`
 }
@@ -168,7 +178,7 @@ export async function copilotWait(root, { minutes = 15, interval = 60 } = {}) {
   const head = run.copilot?.head ?? fail('no Copilot review requested (github.mjs copilot-request)')
   if (run.pushed?.sha !== head) fail(`the review was requested for ${head.slice(0, 7)}, but ${run.pushed?.sha?.slice(0, 7)} is published now; request again`)
   const requested_at = run.copilot.requested_at
-  const ctx = opStart(root, 'copilot-wait', 'copilot_review', { head, requested_at, minutes, interval })
+  const ctx = opStart(root, 'copilot-wait', 'review', { head, requested_at, minutes, interval })
   // Whatever this wait ends in belongs to the request it started for, in the run it started in.
   const same = r => r.copilot?.head === head && r.copilot?.requested_at === requested_at ? null
     : `the Copilot request it waited on (${head.slice(0, 7)}, ${requested_at}) is no longer the run's request`
@@ -221,12 +231,12 @@ export async function copilotWait(root, { minutes = 15, interval = 60 } = {}) {
 // Top-level comments of the recorded Copilot review; replies are conversation, not findings.
 export function comments(root) {
   const run = load(root)
-  const ctx = begin(root, run, 'comments', 'fix_comments')
+  const ctx = begin(root, run, 'comments', 'review')
   const review = run.copilot?.review ?? fail('no Copilot review recorded yet (github.mjs copilot-wait)')
   const list = paged(root, `repos/${repoOf(run)}/pulls/${run.pr}/comments?per_page=100`,
     '{id, review: .pull_request_review_id, reply_to: .in_reply_to_id, user: .user.login, path, line, commit: .commit_id, body}')
     .filter(c => c.review === review.id && !c.reply_to)
-  // The fetched set is what fix_comments must account for, comment by comment; an empty one is recorded too.
+  // The fetched set is what the review must account for, comment by comment; an empty one is recorded too.
   const fetched = { review: review.id, ids: list.map(c => c.id), at: new Date().toISOString() }
   opUpdate(root, ctx, r => ({ ...r, copilot: { ...r.copilot, comments: fetched } }), fetched,
     r => r.copilot?.review?.id === review.id ? null : `review ${review.id} is no longer the run's Copilot review`)
@@ -234,13 +244,13 @@ export function comments(root) {
 }
 
 // What human reviewers wrote on the PR, on any commit: top-level inline comments
-// and review bodies. Each is one thing human_review has to account for. The PR's
-// state is read in the same call, so "merged, and nothing left unanswered" is one fact.
+// and review bodies. Each is one thing the review has to account for. The PR's state and
+// review decision are read in the same call, so "approved, and nothing left unanswered" is one fact.
 export function humanComments(root) {
   const run = load(root)
-  const ctx = begin(root, run, 'human-comments', 'human_review')
+  const ctx = begin(root, run, 'human-comments', 'review')
   const repo = repoOf(run)
-  const pr = JSON.parse(gh(['pr', 'view', String(run.pr), '-R', repo, '--json', 'state,isDraft'], root))
+  const pr = JSON.parse(gh(['pr', 'view', String(run.pr), '-R', repo, '--json', 'state,isDraft,reviewDecision'], root))
   observe(root, run, pr)
   const human = c => c.user && c.type !== 'Bot' && !isCopilot(c.user)
   // Who may speak for the repository: anyone else's comment is still triaged and answered, but flagged.
@@ -254,9 +264,49 @@ export function humanComments(root) {
   const conversation = paged(root, `repos/${repo}/issues/${run.pr}/comments?per_page=100`, '{id, user: .user.login, type: .user.type, association: .author_association, body}')
     .filter(c => human(c) && !String(c.body ?? '').startsWith(MARKER) && !/<!-- story-loop-reply /.test(String(c.body ?? ''))).map(c => outside({ ...c, id: `issue-${c.id}` }))
   const list = [...inline, ...reviews, ...conversation]
-  const fetched = { ids: list.map(c => c.id), pr_state: pr.state, at: new Date().toISOString() }
+  const fetched = { ids: list.map(c => c.id), pr_state: pr.state, decision: pr.reviewDecision || null, at: new Date().toISOString() }
   opUpdate(root, ctx, r => ({ ...r, human_review: { ...r.human_review, comments: fetched } }), fetched)
-  return { state: pr.state, draft: pr.isDraft ?? null, list }
+  return { state: pr.state, draft: pr.isDraft ?? null, decision: pr.reviewDecision || null, list }
+}
+
+// What reviewers did on the PR, in one call: its state, the review decision and who wrote
+// how much. Copilot is counted apart from people. The board shows it for a parked run.
+export function prActivity(root, run) {
+  const pr = JSON.parse(gh(['pr', 'view', String(run.pr), '-R', repoOf(run), '--json', 'state,reviewDecision,reviews,comments'], root))
+  const by = {}
+  const count = login => { by[login] = (by[login] ?? 0) + 1 }
+  for (const r of pr.reviews ?? []) if (String(r.body ?? '').trim() || r.state !== 'COMMENTED') count(isCopilot(r.author?.login) ? 'Copilot' : r.author?.login ?? '?')
+  for (const c of pr.comments ?? []) if (!String(c.body ?? '').startsWith(MARKER) && !/<!-- story-loop-reply /.test(String(c.body ?? ''))) count(isCopilot(c.author?.login) ? 'Copilot' : c.author?.login ?? '?')
+  return { state: pr.state, decision: pr.reviewDecision || null, by, total: Object.values(by).reduce((a, b) => a + b, 0), at: new Date().toISOString() }
+}
+// The review's wait: returns as soon as anything changed on the PR since it started (a
+// review, a comment, an approval, a merge); a timeout (exit 3) means park the run.
+export async function reviewWait(root, { minutes = 30, interval = 60 } = {}) {
+  positive(minutes, 'minutes'); positive(interval, 'interval')
+  const run = load(root)
+  run.pr || fail('the run has no PR')
+  const ctx = opStart(root, 'review-wait', 'review', { minutes, interval })
+  const sig = a => `${a.state}|${a.decision}|${a.total}`
+  const before = prActivity(root, run)
+  const deadline = Date.now() + minutes * 60_000
+  for (;;) {
+    if (Date.now() + interval * 1000 > deadline) {
+      // What the PR looked like when the run parks: the board counts what came in after it.
+      try { opUpdate(root, ctx, r => ({ ...r, pr_activity: before }), { activity: before }) } catch { /* the run moved on; nothing to keep */ }
+      opEnd(root, ctx, 'timeout', `nothing new on PR ${run.pr} in ${minutes} minutes`)
+      const error = new Error(`nothing new on PR ${run.pr} in ${minutes} minutes; park the run: loop.mjs park "<who is still to review>"`)
+      error.kind = 'timeout'
+      throw error
+    }
+    await sleep(interval * 1000)
+    let now
+    try { now = prActivity(root, run) } catch (error) { if (error.kind === 'auth') { opEnd(root, ctx, 'failed', error.message); throw error } continue }
+    if (sig(now) !== sig(before)) {
+      opUpdate(root, ctx, r => ({ ...r, pr_activity: now }), { activity: now })
+      opEnd(root, ctx, 'ok')
+      return { before, now }
+    }
+  }
 }
 
 // Answers review threads from one map, so "every comment settled" is something a
@@ -289,13 +339,14 @@ export function checkReplies(map, { pushed, contains, reviewed = null }) {
 
 export function reply(root, mapFile) {
   const run = load(root)
-  const stage = run.stages?.human_review?.status === 'running' ? 'human_review' : 'fix_comments'
-  const ctx = begin(root, run, 'reply', stage)
+  const ctx = begin(root, run, 'reply', 'review')
   const repo = repoOf(run)
   const contains = (commit, head) => { try { execFileSync('git', ['merge-base', '--is-ancestor', commit, head], { cwd: root, stdio: 'ignore' }); return true } catch { return false } }
-  // What the reviewer read: Copilot's reviewed commit, or for a human review at least the base.
-  const reviewed = stage === 'fix_comments' && run.copilot?.review?.commit ? run.copilot.review.commit : diffBase(gitIn(root), run.base)
-  const list = checkReplies(JSON.parse(readFileSync(mapFile, 'utf8')), { pushed: run.pushed?.state === 'confirmed' ? run.pushed.sha : null, contains, reviewed })
+  const map = JSON.parse(readFileSync(mapFile, 'utf8'))
+  // What the reviewer read: Copilot's reviewed commit when every reply answers Copilot, else at least the base.
+  const copilotIds = new Set((run.copilot?.comments?.ids ?? []).map(String))
+  const reviewed = run.copilot?.review?.commit && Object.keys(map ?? {}).every(id => copilotIds.has(id)) ? run.copilot.review.commit : diffBase(gitIn(root), run.base)
+  const list = checkReplies(map, { pushed: run.pushed?.state === 'confirmed' ? run.pushed.sha : null, contains, reviewed })
   const me = gh(['api', 'user', '--jq', '.login'], root).trim()
   const ours = c => c.user === me
   const answered = new Set([
@@ -587,11 +638,15 @@ async function main([cmd, ...args]) {
       const review = await copilotWait(root, { minutes: Number(opt('minutes') ?? 15), interval: Number(opt('interval') ?? 60) })
       return console.log(`Copilot reviewed ${review.commit_id.slice(0, 7)} (review ${review.id})`)
     }
+    case 'review-wait': {
+      const { now } = await reviewWait(root, { minutes: Number(opt('minutes') ?? 30), interval: Number(opt('interval') ?? 60) })
+      return console.log(`PR ${now.state.toLowerCase()}${now.decision ? ` · ${now.decision.toLowerCase().replace(/_/g, ' ')}` : ''} · ${Object.entries(now.by).map(([who, n]) => `${who} ${n}`).join(', ') || 'no comments'}: pick the review up again`)
+    }
     case 'comments': return comments(root).forEach(c => console.log(JSON.stringify(c)))
     case 'human-comments': {
-      const { state, draft, list } = humanComments(root)
+      const { state, draft, decision, list } = humanComments(root)
       list.forEach(c => console.log(JSON.stringify(c)))
-      return console.log(`PR is ${state}${draft ? ' (draft)' : ''} · ${list.length} reviewer comment${list.length === 1 ? '' : 's'}`)
+      return console.log(`PR is ${state}${draft ? ' (draft)' : ''}${decision ? ` · ${decision.toLowerCase().replace(/_/g, ' ')}` : ''} · ${list.length} reviewer comment${list.length === 1 ? '' : 's'}`)
     }
     case 'ci': {
       const result = ci(root)
@@ -611,7 +666,7 @@ async function main([cmd, ...args]) {
       const done = reply(root, opt('map') ?? fail('reply needs --map <file>'))
       return Object.entries(done).forEach(([id, r]) => console.log(`${id}  ${r.disposition}${r.commit ? ` ${r.commit.slice(0, 7)}` : ''}`))
     }
-    default: fail('usage: github.mjs ready | copilot-request | copilot-wait [--minutes n] | comments | human-comments | ci | report --body-file <f> [--attach img]... | reply --map <file> | promote <pattern> [--dry-run] | cleanup [<id>...] [--story <story>] [--dry-run]')
+    default: fail('usage: github.mjs ready | copilot-request | copilot-wait [--minutes n] | review-wait [--minutes n] | comments | human-comments | ci | report --body-file <f> [--attach img]... | reply --map <file> | promote <pattern> [--dry-run] | cleanup [<id>...] [--story <story>] [--dry-run]')
   }
 }
 

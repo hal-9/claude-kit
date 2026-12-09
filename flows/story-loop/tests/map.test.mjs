@@ -34,7 +34,7 @@ const map = () => ({
 const ranges = { 'form.js': [[1, 1]], 'ctrl.rb': [[1, 2]], 'digest.rb': [[1, 9]], 'spec.rb': [[1, 3]] }
 const built = { ranges, tests: ['spec.rb'], exists: f => f === 'a.txt' }
 const signoff = () => ({
-  goals: [{ step: 1, text: 'A parent can turn the weekly email on.', proof: 'browser check' }],
+  goals: [{ step: 1, text: 'A parent can turn the weekly email on.', proof: 'browser check' }], actor: 'A signed-in parent',
   lane: { lane: 'standard', why: 'One column, cheap to change.', flag: false }, branch: 'feat/sc-1-thing', base: 'main', map: map(),
   decisions: [{ title: 'Opt-in', chose: 'Default false.', over: 'Opt-out.', why: 'Nobody gets mail unasked.' }],
   out: ['No unsubscribe link.'], setup: [{ label: 'Browser', value: 'Chrome', same: true }],
@@ -114,7 +114,12 @@ test('loop.mjs signoff records a version, keeps the one before, and stops once t
   const out = cli(dir, 'signoff', file)
   assert.equal(out.status, 0, out.stderr)
   assert.equal(load(dir).signoff.revision, 1)
+  // A standard story names where it ends, and who acts in it.
   writeFileSync(file, JSON.stringify({ ...signoff(), out: [] }))
+  assert.match(cli(dir, 'signoff', file).stderr, /out: the standard lane names at least one thing this story does not do/)
+  writeFileSync(file, JSON.stringify({ ...signoff(), actor: undefined }))
+  assert.match(cli(dir, 'signoff', file).stderr, /actor: who does this/)
+  writeFileSync(file, JSON.stringify({ ...signoff(), out: ['No digest email.'] }))
   assert.equal(cli(dir, 'signoff', file).status, 0)
   const kept = f => JSON.parse(readFileSync(join(runDir(dir, load(dir)), f), 'utf8'))
   assert.equal(kept('signoff.json').revision, 2)

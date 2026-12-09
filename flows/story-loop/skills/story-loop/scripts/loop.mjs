@@ -14,11 +14,12 @@ import { fileURLToPath } from 'node:url'
 import { bind, record, toggle, exportBundle, diagDir, readEvents, readManifest, scrub, sanitizeOutput } from './diag.mjs'
 import { appendLedger, readLedger, summary as ledgerSummary, lessons as ledgerLessons, decisions as ledgerDecisions, ledgerFile, readHandled, markHandled, frictionCounts } from './ledger.mjs'
 import { acquire } from './lease.mjs'
+import { readDevloops, configReport } from './devloops.mjs'
 
 export const GRAPH = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'graph.json'), 'utf8'))
 // Each stage's instructions are a file of their own, read when the stage starts (SKILL.md keeps what holds across stages).
 export const stageFile = id => resolve(dirname(fileURLToPath(import.meta.url)), '..', 'stages', `${id}.md`)
-export const SCHEMA = 4
+export const SCHEMA = 5
 export const LEASE_MS = 15 * 60_000
 const DONE = new Set(['passed', 'skipped'])
 const JSON_KEYS = new Set(['pr', 'tasks', 'findings', 'environment', 'required_checks', 'lane', 'lessons', 'acceptance', 'friction', 'cleanup'])
@@ -26,12 +27,11 @@ const PUT_KEYS = new Set(['acceptance', 'title', 'branch', 'pr', 'base', 'repo',
 // Which stages may be skipped, and on whose word. Everything else needs only a reason.
 const SKIP = {
   contract: 'never', build: 'never', second_review: 'never', push: 'never', report: 'never',
-  // With no Copilot comments fix_comments passes on its own; a skip would only hide open ones.
-  fix_comments: 'never',
   // With nothing flagged the quality gate passes on its own, and a retro with nothing to learn records an empty list.
   quality: 'never', retro: 'never',
   // Copilot not answering is noted in the report, not a stop for the human.
-  verify: 'human', copilot_review: 'reason', human_review: 'human',
+  // The review waits on people; only the human ends it without them (no reviewer on this repo, reviewed elsewhere).
+  verify: 'human', review: 'human',
 }
 // Stages whose evidence covers one exact code tree; a later change makes it stale.
 export const FRESH = ['quality', 'test_review', 'verify', 'second_review']
@@ -114,9 +114,21 @@ export function migrate(run) {
     ...rest, schema: SCHEMA, revision: run.revision ?? 0, migrated_from: from,
     owner: from < 2 ? (session ? { session, since: run.started_at, heartbeat: 0 } : null) : run.owner ?? null,
     stages: { ...Object.fromEntries(GRAPH.stages.map(s => [s.id, { status: 'pending', rounds: 0, attempt: 1 }])),
-      ...Object.fromEntries(Object.entries(run.stages).map(([id, s]) => [id, { attempt: 1, ...s }])) },
+      ...Object.fromEntries(Object.entries(reviewStages(run.stages)).map(([id, s]) => [id, { attempt: 1, ...s }])) },
     checks: run.checks ?? null, history: run.history ?? [],
   }
+}
+// Before 0.30 the end of a run was copilot_review, fix_comments, report, retro and, after the run
+// ended, human_review. They are one review stage now, after the report and before the one retro.
+// A run that ended at its retro with the human review still open comes back with the review open
+// and the retro to do again: the reviewers' comments are learned from at the end.
+function reviewStages(stages) {
+  const { copilot_review, fix_comments, human_review, ...rest } = stages
+  if (!copilot_review && !fix_comments && !human_review) return stages
+  const reviewed = DONE.has(human_review?.status)
+  const review = { status: reviewed ? human_review.status : 'pending', rounds: human_review?.rounds ?? 0, attempt: human_review?.attempt ?? 1 }
+  const retro = !reviewed && DONE.has(rest.retro?.status) ? { status: 'pending', rounds: rest.retro.rounds ?? 0, attempt: (rest.retro.attempt ?? 1) + 1 } : rest.retro
+  return { ...rest, review, ...(retro ? { retro } : {}) }
 }
 
 const ids = () => GRAPH.stages.map(s => s.id)
@@ -135,8 +147,8 @@ export function active(run) {
   const cur = current(run)
   return cur ? groupOf(cur).filter(id => !DONE.has(run.stages[id].status)) : []
 }
-// The stages that stop for the human: the contract, the report's open questions and the human review.
-export const HUMAN_STAGES = ['contract', 'report', 'human_review']
+// The stages that stop for the human: the contract, the report's open questions and the review.
+export const HUMAN_STAGES = ['contract', 'report', 'review']
 
 // One move. Returns the new run; throws with the reason when the graph forbids it.
 // Evidence gates are separate (passProblem) so this stays pure.
@@ -177,9 +189,11 @@ export function move(run, verb, stage, arg, reason, now = new Date().toISOString
     case 'wait':
       mustBeCurrent(); needReason()
       // background: a command the conductor started in the background (a Codex review) and is idle for; its end wakes it.
-      ;['human', 'copilot', 'background'].includes(arg) || fail('wait needs who: human | copilot | background')
+      // reviewers: the PR waits on Copilot and the people asked to review it; the run may park meanwhile (loop.mjs park).
+      ;['human', 'copilot', 'reviewers', 'background'].includes(arg) || fail('wait needs who: human | copilot | reviewers | background')
+      arg === 'reviewers' && stage !== 'review' && fail('only the review waits on reviewers')
       // Between the contract and the human review the loop runs on: the advisor decides, open questions go into the report.
-      arg === 'human' && !HUMAN_STAGES.includes(stage) && !/^critical:/i.test(reason) &&
+      arg === 'human' && !HUMAN_STAGES.includes(stage) && !/^critical:/i.test(reason) && !inEffect(next).length &&
         fail(`${stage} does not wait on the human. Decide with the advisor and go on: park a finding or a size question for the human review (the report lists it). ` +
           `Only what makes going on impossible or unsafe waits: wait ${stage} human "critical: <what>" (no browser reachable, the remote moved, a note that changes the contract)`)
       Object.assign(st, { status: 'waiting', waiting_on: arg, reason })
@@ -247,6 +261,80 @@ export function stopReason(run, now = Date.now()) {
   const human = HUMAN_STAGES.includes(cur) ? 'human' : 'human "critical: <what>"'
   return `story-loop ${run.story}: stage "${cur}" is ${run.stages[cur].status}. Carry on with it, or record why it stops: ` +
     `loop.mjs wait ${cur} background "<what runs>" | loop.mjs wait ${cur} ${human} | loop.mjs block ${cur} "<reason>".`
+}
+
+// ---- steering ------------------------------------------------------------------------
+// The human steers a running run from the board (or in chat) with directives the loop
+// itself enforces, not a note an agent may overlook: "pause at the next safe point" and
+// "hold before <stage>", undone by resume or withdraw. The safe point is a stage
+// boundary: the step in progress finishes and may pass, but no stage starts (or is
+// skipped) while a directive holds it. Each directive has an id from the run's own
+// sequence and a log of what happened to it: queued, in effect, then released,
+// withdrawn or rejected. Asking for one that is already active returns it (idempotent).
+export const STEER_KINDS = ['pause', 'hold']
+const OPEN = ['queued', 'in_effect']
+export const steering = run => (run.steering?.list ?? []).filter(d => OPEN.includes(d.state))
+export const inEffect = run => steering(run).filter(d => d.state === 'in_effect')
+export const steerLabel = d => d.kind === 'pause' ? 'pause at the next safe point' : `hold before ${d.stage}`
+const logged = (d, state, why, at) => ({ ...d, state, ...(why ? { why } : {}), log: [...(d.log ?? []), { at, state, ...(why ? { why } : {}) }] })
+// The directives that keep `stage` from starting now.
+export const holds = (run, stage) => steering(run).filter(d => d.kind === 'pause' || d.stage === stage)
+// Already at a safe point: no stage is running, and (for a hold) the held stage is the next to start.
+const safeNow = (run, d) => !active(run).some(id => run.stages[id].status === 'running') && (d.kind === 'pause' || active(run).includes(d.stage))
+
+// A new directive. Returns the run and the directive with its result: queued, in_effect,
+// same (that directive was already active) or rejected (with why; kept in the history too).
+export function addDirective(run, { kind, stage }, by = 'board', at = new Date().toISOString()) {
+  STEER_KINDS.includes(kind) || fail(`unknown directive "${kind}" (${STEER_KINDS.join(' | ')}; resume and withdraw undo one)`)
+  const same = steering(run).find(d => d.kind === kind && (kind === 'pause' || d.stage === stage))
+  if (same) return { run, directive: same, result: 'same' }
+  const seq = (run.steering?.seq ?? 0) + 1
+  let d = { id: `s${seq}`, kind, ...(kind === 'hold' ? { stage } : {}), by, at, log: [] }
+  const why = current(run) === null ? 'the run has no stage left to start'
+    : kind === 'hold' && !ids().includes(stage) ? `unknown stage "${stage}" (stages: ${ids().join(', ')})`
+    : kind === 'hold' && (DONE.has(run.stages[stage].status) || run.stages[stage].status === 'running') ? `${stage} is already ${run.stages[stage].status}; hold a stage that has not started`
+    : null
+  d = why ? logged(d, 'rejected', why, at) : logged(d, safeNow(run, d) ? 'in_effect' : 'queued', null, at)
+  return { run: { ...run, steering: { seq, list: [...(run.steering?.list ?? []), d] } }, directive: d, result: d.state }
+}
+// Ends directives: resume releases every one in effect; withdraw ends the one named, in effect or queued.
+export function endDirectives(run, { id = null } = {}, at = new Date().toISOString()) {
+  const list = run.steering?.list ?? []
+  const target = id ? list.find(d => d.id === id) ?? fail(`no directive "${id}"`) : null
+  if (target && !OPEN.includes(target.state)) return { run, ended: [] }
+  const ending = target ? [target] : inEffect(run)
+  const state = id ? 'withdrawn' : 'released'
+  const next = list.map(d => ending.includes(d) ? logged(d, state, null, at) : d)
+  return { run: { ...run, steering: { ...run.steering, list: next } }, ended: next.filter(d => ending.some(e => e.id === d.id)) }
+}
+// The directives that hold `stage` take effect now; the run keeps a record of when.
+export function takeEffect(run, held, at = new Date().toISOString()) {
+  const list = (run.steering?.list ?? []).map(d => held.some(h => h.id === d.id) && d.state === 'queued' ? logged(d, 'in_effect', null, at) : d)
+  return { ...run, steering: { ...run.steering, list } }
+}
+// One steering step for the active run, recorded and announced: what the board and `loop.mjs steer` call.
+export function steer(root, { kind, stage, id }, by = 'board') {
+  let out
+  const next = update(root, r => {
+    if (kind === 'resume' || kind === 'withdraw') { const e = endDirectives(r, { id: kind === 'withdraw' ? id ?? fail('withdraw names the directive (s1, s2, …)') : null }); out = { ended: e.ended }; return e.run }
+    const a = addDirective(r, { kind, stage }, by); out = { directive: a.directive, result: a.result }
+    return a.result === 'same' ? undefined : a.run
+  })
+  const run = next ?? load(root)
+  if (out.directive) {
+    const d = out.directive
+    emit(root, { kind: 'steer', id: d.id, state: d.state, text: `Steering ${d.id}, ${steerLabel(d)}: ${out.result === 'same' ? 'already asked' : d.state.replace('_', ' ')}${d.why ? ` (${d.why})` : ''}` })
+    record(root, 'steer', { directive: d.id, directive_kind: d.kind, stage: d.stage, outcome: out.result, reason: d.why })
+  }
+  for (const d of out.ended ?? []) {
+    emit(root, { kind: 'steer', id: d.id, state: d.state, text: `Steering ${d.id}, ${steerLabel(d)}: ${d.state}` })
+    record(root, 'steer', { directive: d.id, directive_kind: d.kind, stage: d.stage, outcome: d.state })
+  }
+  // A release wakes a conductor waiting on the human (loop.mjs await-human hands it this note).
+  const released = (out.ended ?? []).filter(d => d.log.some(l => l.state === 'in_effect'))
+  if (released.length) addNote(root, { kind: 'steer', text: `The human ${kind === 'resume' ? 'resumed the run' : `withdrew ${released[0].id}`} from the board (${released.map(d => `${d.id} ${steerLabel(d)}`).join(', ')}). ` +
+    `Go on where you stopped: start ${current(run) ?? 'the next stage'}.${steering(run).length ? ` Still active: ${steering(run).map(d => `${d.id} ${steerLabel(d)} (${d.state.replace('_', ' ')})`).join(', ')}.` : ''}` })
+  return { ...out, run }
 }
 
 // ---- the board's address ---------------------------------------------------------
@@ -679,7 +767,7 @@ export function writeInbox(root, run, notes) {
   renameSync(tmp, file)
 }
 
-const KINDS = { note: 'note', wrong: 'this is wrong', change: 'change request', fix: 'fix it after all', answer: 'answer to your question' }
+const KINDS = { note: 'note', wrong: 'this is wrong', change: 'change request', fix: 'fix it after all', answer: 'answer to your question', steer: 'steering' }
 
 // The text an agent receives, whether a hook injects it or the human pastes it.
 export function handover(run, notes) {
@@ -943,7 +1031,6 @@ export function skipProblem(root, run, stage, reason) {
     if (files === null) return 'the diff against the base cannot be read, so nothing says there is nothing to mutate; run the mutants, or skip on the human\'s word'
     if (files.length) return `the diff changes source files the mutants run on (${files.slice(0, 4).join(', ')}${files.length > 4 ? ', …' : ''}); run them. A skip is for a diff with nothing to mutate, or on the human's word`
   }
-  if (stage === 'copilot_review' && run.copilot?.review) return 'a Copilot review is on record; pass the stage and settle its comments in fix comments'
   return null
 }
 // Only test files changed since `commit`: what the browser saw and the reviewer read is still the code.
@@ -1210,7 +1297,8 @@ export function verificationProblem(plan, subject) {
 // Every Copilot comment that was fetched must have become a finding. A fetched
 // empty list is an answer; no fetch at all is not.
 export function commentsProblem(run) {
-  if (run.stages?.copilot_review?.status === 'skipped') return null
+  // Copilot did not answer, could not review, or was not asked again after it had nothing left to say: the report says so.
+  if (['timeout', 'unable', 'off'].includes(run.copilot?.state)) return null
   const review = run.copilot?.review
   const fetched = run.copilot?.comments
   if (!review || fetched?.review !== review.id) return 'the Copilot review\'s comments were not fetched yet (github.mjs comments)'
@@ -1530,8 +1618,11 @@ function decisionsProblems(decisions, max = 8) {
 export function signoffProblem(s, opts) { return joinProblems(signoffProblems(s, opts)) }
 export function signoffProblems(s, { exists = () => true, catalog: entries } = {}) {
   if (!s || typeof s !== 'object' || Array.isArray(s)) return ['the sign-off must be one JSON object']
-  const { goals, lane, branch, base, map, decisions = [], out: left = [], assumptions = [], screens = [], setup = [], terms = [] } = s
+  const { goals, lane, branch, base, map, actor, decisions = [], out: left = [], assumptions = [], screens = [], setup = [], terms = [] } = s
   const out = []
+  // The gaps a plan most often ships with (dev-loops' grill detectors): who acts, where the story ends.
+  if (!short(actor, 120)) out.push('actor: who does this, in one line (a signed-in parent, an admin, the nightly import job), at most 120 characters')
+  if (['standard', 'heavy'].includes(lane?.lane) && !(Array.isArray(left) && left.length)) out.push(`out: the ${lane.lane} lane names at least one thing this story does not do, so the human sees where it ends`)
   if (!Array.isArray(goals) || !goals.length || goals.length > 7) out.push('goals: one line per Test Step, at most 7')
   else for (const [i, g] of goals.entries()) out.push((() => {
     if (!(Number.isInteger(g?.step) && g.step > 0)) return `goal ${i + 1}: step is the Test Step number`
@@ -1622,16 +1713,24 @@ export function qualityProblem(q) {
 
 // Every comment a human reviewer left must have become a finding, and the round
 // ends when a human merged or closed the PR.
-export function humanReviewProblem(run) {
+// The review ends when every comment from every reviewer, Copilot's and people's, has a
+// settled finding, and the PR was approved, merged or closed. The same triage for all of them.
+export function reviewRoundProblem(run) {
+  if (!run.copilot?.state) return 'Copilot was not asked to review (github.mjs copilot-request, at the report)'
+  if (run.copilot.state === 'requested') return `Copilot's review of ${run.copilot.head?.slice(0, 7)} is not in yet: github.mjs copilot-wait in the background, or wait for it (loop.mjs wait review reviewers "<what is open>")`
+  const copilot = commentsProblem(run)
+  if (copilot) return copilot
   const fetched = run.human_review?.comments
-  if (!fetched) return 'the human reviewers\' comments were not fetched yet (github.mjs human-comments)'
-  const mine = (run.findings ?? []).filter(f => f.source === 'human-review')
-  const mapped = new Set(mine.map(f => String(f.comment)))
+  if (!fetched) return 'the reviewers\' comments were not fetched yet (github.mjs human-comments)'
+  const people = (run.findings ?? []).filter(f => f.source === 'human-review')
+  const mapped = new Set(people.map(f => String(f.comment)))
   const missing = fetched.ids.filter(id => !mapped.has(String(id)))
   if (missing.length) return `${missing.length} of ${fetched.ids.length} reviewer comments have no finding (ids: ${missing.join(', ')}); record each with "source":"human-review","comment":"<id>"`
-  // A round with no code change ends here, not at a retro: its comments are learned from all the same.
-  return findingsProblem(mine, run.findings ?? []) ?? lessonsProblem(run) ?? (['MERGED', 'CLOSED'].includes(fetched.pr_state) ? null
-    : `PR ${run.pr} was ${String(fetched.pr_state ?? 'open').toLowerCase()} when the comments were last fetched; the review round ends when a human merges or closes it. Wait (loop.mjs wait human_review human "<what is open>") and fetch again after`)
+  const settled = findingsProblem((run.findings ?? []).filter(f => ['copilot', 'human-review'].includes(f.source)), run.findings ?? [])
+  if (settled) return settled
+  if (['MERGED', 'CLOSED'].includes(fetched.pr_state) || fetched.decision === 'APPROVED') return null
+  return `PR ${run.pr} was ${String(fetched.pr_state ?? 'open').toLowerCase()}${fetched.decision ? ` (${fetched.decision.toLowerCase().replace(/_/g, ' ')})` : ', not approved'} when the comments were last fetched; ` +
+    'the review ends on an approval, a merge or a close. Wait (loop.mjs wait review reviewers "<what is open>"), park the run when it will take a while (loop.mjs park "<why>"), and fetch again after'
 }
 
 // What a correction can become, from the most to the least reliable. `tooling` is a script, a seed
@@ -1663,7 +1762,7 @@ export function lessonsProblem(run) {
 // Levenshtein distance, for "did you mean" lists.
 // The verbs a conductor reaches for; an unknown one is answered with the nearest.
 const VERBS = ['start', 'pass', 'skip', 'block', 'wait', 'back', 'reopen', 'finding', 'review', 'angles', 'put', 'mutant', 'walkthrough', 'signoff',
-  'verification', 'checks', 'note', 'inbox', 'handled', 'ledger', 'patterns', 'friction', 'followup', 'quality', 'recover', 'end', 'worktree', 'diagnostics']
+  'verification', 'checks', 'note', 'inbox', 'handled', 'ledger', 'patterns', 'friction', 'followup', 'continue', 'park', 'story', 'config', 'steer', 'quality', 'recover', 'end', 'worktree', 'diagnostics']
 const unknownVerb = verb => `unknown verb "${verb}"; did you mean "${[...VERBS].sort((a, b) => editDistance(verb, a) - editDistance(verb, b))[0]}"? (moves: start | pass | skip | block | wait | back | reopen)`
 export function editDistance(a, b) {
   let row = Array.from({ length: b.length + 1 }, (_, j) => j)
@@ -1748,6 +1847,29 @@ export function cleanupProblem(list) {
 }
 
 // Why `stage` may not pass yet, or null. The CLI asks this before every pass.
+// The story's title and text, from Shortcut (short CLI) or GitHub (gh), as they are now.
+// STORY_LOOP_GH and STORY_LOOP_SHORT name other binaries (tests use fakes).
+export function fetchStory(run) {
+  const opts = { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] }
+  const id = String(run.story)
+  if (id.startsWith('gh-')) {
+    const j = JSON.parse(execFileSync(process.env.STORY_LOOP_GH || 'gh', ['issue', 'view', id.slice(3), ...(run.repo ? ['--repo', run.repo] : []), '--json', 'title,body'], opts))
+    return { title: String(j.title ?? ''), body: String(j.body ?? '') }
+  }
+  const out = execFileSync(process.env.STORY_LOOP_SHORT || 'short', ['story', id.replace(/^sc-/, ''), '-q', '-f', '%j'], opts)
+  const j = JSON.parse(out.slice(out.indexOf('{')))
+  return { title: String(j.name ?? ''), body: String(j.description ?? '') }
+}
+export const storyDigest = s => createHash('sha256').update(`${s.title.trim()}\n\n${s.body.replace(/\r\n/g, '\n').trim()}`).digest('hex')
+// What the push needs: the story read again in this push attempt, and not changed since the sign-off.
+export function storyProblem(run) {
+  if (!run.story_text?.digest) return null
+  const attempt = run.stages.push?.attempt ?? 1
+  const check = (run.story_checks ?? []).filter(c => c.stage === 'push' && c.attempt === attempt).at(-1)
+  if (!check) return 'read the story again before publishing (loop.mjs story): a story edited since the sign-off changes what this code should do'
+  return check.result === 'changed' ? 'the story changed since the sign-off and the human has not said the plan still holds (loop.mjs story --accept "human: …")' : null
+}
+
 export function passProblem(root, run, stage) {
   const tree = headTree(root)
   const head = headCommit(root)
@@ -1763,6 +1885,7 @@ export function passProblem(root, run, stage) {
       if (missing.length) return `record ${missing.join(', ')} first (loop.mjs put …)`
       if (!Array.isArray(run.checks)) return 'record the approved check list (loop.mjs checks set …)'
       if (laneProblem(run.lane)) return `record the lane the human signed off (loop.mjs put lane …): ${laneProblem(run.lane)}`
+      if (!run.story_text) return 'read the story the plan is signed on first (loop.mjs story), or record why it cannot be read (loop.mjs story --unavailable "<the error>")'
       if (!run.signoff?.revision) return 'no sign-off on record: write signoff.json, run loop.mjs signoff <file>, then loop.mjs wait contract human'
       if (run.signoff.asked !== run.signoff.revision) return `sign-off version ${run.signoff.revision} was never put to the human: loop.mjs wait contract human "sign-off, version ${run.signoff.revision}"`
       // Asked is not approved: the pass needs the human's yes to this version, from the board or recorded from the chat.
@@ -1813,18 +1936,16 @@ export function passProblem(root, run, stage) {
     }
     case 'push':
       if (stale()) return stale()
+      if (storyProblem(run)) return storyProblem(run)
       if (run.pushed?.state !== 'confirmed') return 'nothing published yet (publish.mjs)'
       return run.pushed.sha === head ? null : `the published commit ${run.pushed.sha.slice(0, 7)} is not HEAD ${head?.slice(0, 7)}; publish again`
-    case 'copilot_review':
-      return run.copilot?.review?.commit && run.copilot.review.commit === run.pushed?.sha ? null
-        : 'no Copilot review for the published commit yet (github.mjs copilot-wait)'
-    case 'fix_comments':
-      return commentsProblem(run) ?? findingsProblem((run.findings ?? []).filter(f => f.source === 'copilot'), run.findings) ?? stale() ??
-        (run.pushed?.sha === head ? null : 'HEAD is not published; a code fix goes back to build')
     case 'report':
       // The last gate looks again at everything, not at the labels earlier stages left.
       if (stale()) return stale()
-      if (commentsProblem(run) ?? findingsProblem(run.findings ?? [])) return commentsProblem(run) ?? findingsProblem(run.findings ?? [])
+      if (findingsProblem(run.findings ?? [])) return findingsProblem(run.findings ?? [])
+      // The PR is ready and both kinds of reviewer were asked before the report: they read it while CI runs.
+      if (run.ready?.sha !== head) return 'the PR is not marked ready for HEAD (github.mjs ready)'
+      if (!run.copilot?.state) return 'Copilot was not asked to review (github.mjs copilot-request)'
       { const owed = cleanupSources(run).filter(src => !(run.cleanup ?? []).some(c => c.from === src))
         if (owed.length) return `${owed.length} thing${owed.length === 1 ? '' : 's'} left for later ha${owed.length === 1 ? 's' : 've'} no cleanup entry: ${owed.join(', ')}; record each with loop.mjs put cleanup '[{"id":"k1","what":"…","from":"${owed[0]}","when":"…","cost":"…"}]' (or "no_issue":"<why>" instead of "cost")` }
       if (run.pushed?.sha !== head) return 'HEAD is not the published commit'
@@ -1835,8 +1956,9 @@ export function passProblem(root, run, stage) {
       if (!(run.report?.sha === head && run.report.comment_id)) return 'the report for HEAD is not posted (github.mjs report)'
       if (run.walkthrough?.tree !== tree) return 'no walkthrough for HEAD: write it and record it with loop.mjs walkthrough <file>'
       return run.walkthrough.merge_base === subject.merge_base ? null : 'the walkthrough explains the diff from another base than the run\'s now; write it again (loop.mjs walkthrough <file>)'
-    case 'human_review':
-      return humanReviewProblem(run)
+    case 'review':
+      if (stale()) return stale()
+      return reviewRoundProblem(run) ?? (run.pushed?.sha === head ? null : 'HEAD is not the published commit; a code fix goes back to build (loop.mjs back review build "<what>")')
     case 'retro':
       return lessonsProblem(run)
   }
@@ -1870,7 +1992,8 @@ export function status(run, root = null) {
   const owner = run.owner?.session ? `owner ${run.owner.session}` : 'no owner yet'
   // Helpers still at work for this run: a new owner should know before starting the same thing again.
   const ops = Object.entries(run.ops ?? {}).map(([op, o]) => `outstanding: ${o.kind} ${op} for ${o.stage} attempt ${o.attempt}, started ${o.started_at} (${alive(o.pid) ? `pid ${o.pid}, still running` : 'its process is gone'})`)
-  const held = Object.entries(gates).map(([id, why]) => `NOT CURRENT: ${id}: ${why}`)
+  const held = [...Object.entries(gates).map(([id, why]) => `NOT CURRENT: ${id}: ${why}`),
+    ...steering(run).map(d => `STEERING: ${d.id} ${steerLabel(d)} · ${d.state.replace('_', ' ')} (from the ${d.by})`)]
   const board = root ? boardUrl(root) : null
   return [`story-loop ${run.story}${run.branch ? ` · ${run.branch}` : ''}${run.pr ? ` · PR ${run.pr}` : ''} · ${owner}${run.diagnostics?.enabled ? ' · diagnostics on' : ''}`, ...rows, ...ops, ...held,
     ...(board ? [`board: ${board}`] : []),
@@ -1896,13 +2019,9 @@ function setDiagnostics(root, enabled) {
 // .start-story/ports.json for the board and the browser check.
 
 // worktree.entries from the repo's .devloops; node_modules linked when there is none.
-// ponytail: reads that one YAML block by pattern; a YAML parser if the file grows more shapes.
 export function worktreeEntries(root) {
-  let text = ''
-  try { text = readFileSync(join(root, '.devloops'), 'utf8') } catch { return [{ path: 'node_modules', mode: 'link' }] }
-  const block = text.match(/^worktree:[^\n]*\n((?:[ \t]+[^\n]*\n?|\n)*)/m)?.[1] ?? ''
-  const entries = [...block.matchAll(/-\s*path:\s*(\S+)\s*\n\s+mode:\s*(copy|link)\b/g)].map(([, path, mode]) => ({ path, mode }))
-  return entries.length ? entries : [{ path: 'node_modules', mode: 'link' }]
+  const entries = readDevloops(root).worktree
+  return entries?.length ? entries : [{ path: 'node_modules', mode: 'link' }]
 }
 
 // Ports for the n-th parallel run: the board and the app each get their own.
@@ -1986,38 +2105,64 @@ function init(input, diagnostics = false) {
   })))
 }
 
-// The human review waits on a colleague for hours or days, so it runs after the run
-// ended: the newest archived run of the story comes back with human_review current.
-function followup(input) {
-  const story = storyId(input) ?? fail('usage: loop.mjs followup SC-12345 | gh-123 | <story or issue URL>')
+// The review waits on people for hours or days, so a run waiting on its reviewers parks:
+// it is archived like an ended run and the checkout is free for the next story. Every run of
+// the repository (any worktree) parked at its review, newest per story.
+export function parkedRuns(root) {
+  let roots = [root]
+  try { roots = [...new Set([root, ...gitIn(root)('worktree', 'list', '--porcelain').split('\n').filter(l => l.startsWith('worktree ')).map(l => l.slice(9))])] } catch {}
+  const newest = new Map()
+  for (const r of roots) {
+    let stories = []
+    try { stories = readdirSync(join(r, '.start-story'), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name) } catch { continue }
+    for (const story of stories) {
+      let files = []
+      try { files = readdirSync(join(r, '.start-story', story)).filter(n => /^run-\d+\.json$/.test(n)) } catch { continue }
+      for (const n of files) {
+        const at = Number(n.slice(4, -5))
+        if ((newest.get(story)?.at ?? -1) < at) newest.set(story, { story, at, file: join(r, '.start-story', story, n) })
+      }
+    }
+  }
+  return [...newest.values()].flatMap(e => {
+    try { const run = readValid(e.file, data => runProblem(migrate(data))); const m = migrate(run); return current(m) === 'review' ? [{ ...e, run: m }] : [] } catch { return [] }
+  }).sort((a, b) => b.at - a.at)
+}
+
+// `/story-loop continue [story]`: the run active here, or a parked one brought back.
+// (`followup` and `/story-loop review <story>` are the old names of the same thing.)
+function resume(input) {
+  const named = input.trim() ? storyId(input) ?? fail('usage: loop.mjs continue [SC-12345 | gh-123 | <story or issue URL>]') : null
   const root = repoRoot()
   const p = paths(root)
   console.log(status(withLock(root, () => {
     if (existsSync(p.active)) {
       const old = load(root)
-      // Run twice, or resumed in a later session: the follow-up is already here.
-      if (old.story === story && current(old) === 'human_review') return old
-      current(old) === null || fail(`another run is active here (${old.story}); finish that one first, or follow up beside it in its own worktree: loop.mjs worktree ${story}`)
+      // Run twice, or resumed in a later session: the run is already here.
+      if (!named || old.story === named) {
+        if (current(old) !== null) return old
+        if (!named) fail(`the run of ${old.story} here is finished; start the next story with loop.mjs init <story>`)
+      }
+      current(old) === null || fail(`another run is active here (${old.story}); finish or park that one first, or continue ${named} beside it in its own worktree: loop.mjs worktree ${named}`)
       archive(root, old)
     }
-    // Any worktree of the repository: the run may have ended in the main checkout and be followed up beside another one.
-    let roots = [root]
-    try { roots = [...new Set([root, ...gitIn(root)('worktree', 'list', '--porcelain').split('\n').filter(l => l.startsWith('worktree ')).map(l => l.slice(9))])] } catch {}
-    const ended = roots.flatMap(r => { try { return readdirSync(join(r, '.start-story', story)).filter(n => /^run-\d+\.json$/.test(n)).map(n => [Number(n.slice(4, -5)), join(r, '.start-story', story, n)]) } catch { return [] } })
-    const file = ended.sort((a, b) => a[0] - b[0]).at(-1)?.[1] ?? fail(`no ended run of ${story} in this repository; start one: loop.mjs init ${story}`)
-    const old = readValid(file, data => runProblem(migrate(data)))
-    const at = current(migrate(old))
-    at === 'human_review' || fail(at === null ? `the human review of ${story} is already done; a new change is a new run: loop.mjs init ${story}`
-      : `the last run of ${story} ended at ${at}, before its human review; start a new run: loop.mjs init ${story}`)
-    // A new session conducts it: no owner until the hook gives it to the session that ran this, and no helpers of the old one.
-    const run = { ...migrate(old), owner: null, ops: {}, live_workers: {}, stop_blocks: 0, revision: (old.revision ?? 0) + 1, followups: (old.followups ?? 0) + 1 }
-    const feed = file.replace(/run-(\d+)\.json$/, 'events-$1.jsonl')
+    const parked = parkedRuns(root)
+    const pick = named ? parked.find(e => e.story === named) : parked.length === 1 ? parked[0] : null
+    if (!pick) {
+      if (named) fail(`no parked run of ${named} in this repository (parked: ${parked.map(e => e.story).join(', ') || 'none'}); a new change is a new run: loop.mjs init ${named}`)
+      fail(parked.length ? `${parked.length} runs are parked here; name one: ${parked.map(e => `loop.mjs continue ${e.story} (PR ${e.run.pr ?? '?'}, parked ${e.run.parked?.at?.slice(0, 16) ?? 'before 0.30'})`).join(' | ')}`
+        : 'nothing to continue here: no active run and none parked (loop.mjs init SC-12345 starts one)')
+    }
+    // A new session conducts it: no owner until the hook gives it to the session that drives it, and no helpers of the old one.
+    const { parked: was, ...kept } = pick.run
+    const run = { ...kept, owner: null, ops: {}, live_workers: {}, stop_blocks: 0, revision: (kept.revision ?? 0) + 1, followups: (kept.followups ?? 0) + 1, parks: [...(kept.parks ?? []), ...(was ? [{ ...was, until: new Date().toISOString() }] : [])] }
+    const feed = pick.file.replace(/run-(\d+)\.json$/, 'events-$1.jsonl')
     existsSync(feed) ? copyFileSync(feed, p.events) : writeFileSync(p.events, '')
     save(root, run)
-    rmSync(file)
+    rmSync(pick.file)
     rmSync(feed, { force: true })
-    emit(root, { kind: 'stage', text: `follow-up started for ${story}: human review` })
-    record(root, 'run.followup', { from: file, followups: run.followups })
+    emit(root, { kind: 'stage', text: `${pick.story} continues at its review` })
+    record(root, 'run.followup', { from: pick.file, followups: run.followups })
     return run
   })))
 }
@@ -2138,8 +2283,8 @@ function diagnostics(root, run, [sub, ...rest]) {
 
 function main(argv) {
   const [verb, ...args] = argv
-  if (verb === 'init' || verb === 'followup') {
-    verb === 'init' ? init(args.filter(a => a !== '--diagnostics').join(' '), args.includes('--diagnostics')) : followup(args.join(' '))
+  if (verb === 'init' || verb === 'followup' || verb === 'continue') {
+    verb === 'init' ? init(args.filter(a => a !== '--diagnostics').join(' '), args.includes('--diagnostics')) : resume(args.join(' '))
     return tellBoard(findRoot(), false)
   }
   if (verb === 'diagnostics' && args[0] === 'export') return exportDiagnostics(args.slice(1))
@@ -2162,6 +2307,13 @@ function main(argv) {
     if (args[0] === '--lessons') return console.log(ledgerLessons(readLedger(at), readHandled(at)))
     if (args[0] === '--decisions') return console.log(ledgerDecisions(readLedger(at)))
     return console.log(`${ledgerSummary(readLedger(at), readHandled(at))}\n\n(${ledgerFile(at)})`)
+  }
+  // What the repo's .devloops gives the run, with every problem in it; no run needed.
+  if (verb === 'config') {
+    const c = readDevloops(findRoot() ?? repoRoot())
+    console.log(args.includes('--json') ? JSON.stringify(c) : configReport(c))
+    if (c.problems.some(p => p.level === 'error')) process.exitCode = 1
+    return
   }
   // A check built for a lesson landed: the pattern is marked handled, so a later run that hits it again shows the check did not hold.
   if (verb === 'handled') {
@@ -2252,6 +2404,26 @@ function command(root, run, verb, args) {
       record(root, 'note.done', { note: id })
       console.log(`note ${id} done`)
     })
+  }
+  // The human's directive given in chat: loop.mjs steer pause | hold <stage> | resume | withdraw <id>.
+  if (verb === 'steer') {
+    const [kind, target] = args
+    ;['pause', 'hold', 'resume', 'withdraw'].includes(kind) || fail('usage: loop.mjs steer pause | hold <stage> | resume | withdraw <id>')
+    const out = steer(root, { kind, stage: kind === 'hold' ? target ?? fail('hold names the stage: loop.mjs steer hold <stage>') : undefined, id: target }, 'chat')
+    if (out.directive) { console.log(`${out.directive.id} ${steerLabel(out.directive)}: ${out.result === 'same' ? `already ${out.directive.state.replace('_', ' ')}` : out.directive.state.replace('_', ' ')}${out.directive.why ? ` (${out.directive.why})` : ''}`); if (out.result === 'rejected') process.exitCode = 1; return }
+    return console.log(out.ended.length ? out.ended.map(d => `${d.id} ${steerLabel(d)}: ${d.state}`).join('\n') : 'nothing to end')
+  }
+  // A review waiting on people for a while: the run is put away and the checkout freed. It
+  // comes back with loop.mjs continue <story> once there is something to answer.
+  if (verb === 'park') {
+    const why = args.join(' ').trim() || fail('usage: loop.mjs park "<what the review waits on>"')
+    current(run) === 'review' && run.stages.review.status === 'waiting' && run.stages.review.waiting_on === 'reviewers' ||
+      fail('only a review waiting on its reviewers parks: loop.mjs wait review reviewers "<what is open>" first')
+    const parked = withLock(root, () => { const was = load(root); const now = { ...was, parked: { at: new Date().toISOString(), why, pr: run.pr, activity: was.pr_activity ?? null } }; save(root, now); archive(root, now, { ledger: false }); return now })
+    const left = Object.values(parked.ops ?? {})
+    if (left.length) console.log(`${left.length} helper${left.length === 1 ? ' was' : 's were'} asked to stop (${left.map(o => o.kind).join(', ')}); start the wait again after continuing`)
+    return console.log(`run ${parked.story} parked at its review (${why}); this checkout is free.\n` +
+      `When there are comments, an approval or a merge: /story-loop continue ${parked.story}   (loop.mjs continue ${parked.story}). The board lists parked runs and what came in.`)
   }
   if (verb === 'end') {
     const ended = withLock(root, () => { const now = load(root); archive(root, now); return now })
@@ -2435,6 +2607,47 @@ function command(root, run, verb, args) {
     writeFileSync(kept, JSON.stringify({ ...s, ...next.signoff }, null, 2) + '\n')
     emit(root, { kind: 'note', text: `sign-off page written (version ${next.signoff.revision})` })
     return console.log(`sign-off version ${next.signoff.revision} recorded; the board shows it. Now: loop.mjs wait contract human "sign-off, version ${next.signoff.revision}", and give the human the board link, nothing else`)
+  }
+  // The story as its source has it now, against the text the plan was signed on.
+  if (verb === 'story') {
+    const mode = args[0]
+    if (mode === '--accept' || mode === '--unavailable') {
+      const words = args.slice(1).join(' ').trim()
+      if (mode === '--accept') {
+        /^human:\s*\S/i.test(words) || fail('usage: loop.mjs story --accept "human: <their words>" (the human read the change and the plan still holds)')
+        const last = run.story_checks?.at(-1)
+        last?.result === 'changed' || fail('nothing to accept: the last story check did not find a change (loop.mjs story)')
+        update(root, r => ({ ...r, story_text: { digest: last.digest, at: new Date().toISOString(), accepted: words }, story_checks: [...r.story_checks, { ...last, result: 'accepted', words, at: new Date().toISOString() }] }))
+        emit(root, { kind: 'note', text: `story change accepted: ${words}` })
+        return console.log('the changed story is the one the run now stands on')
+      }
+      words || fail('usage: loop.mjs story --unavailable "<why the story cannot be read: the error>"')
+      run.story_text?.digest && fail('the story was read before; read it again (loop.mjs story), or record why it cannot be read now from a stage after the contract')
+      update(root, r => ({ ...r, story_text: { unavailable: words, at: new Date().toISOString() } }))
+      return console.log('recorded: the story could not be read, so no stage can tell whether it changed. The report says so.')
+    }
+    mode && fail('usage: loop.mjs story | story --accept "human: <their words>" | story --unavailable "<why>"')
+    let now
+    try { now = fetchStory(run) } catch (error) {
+      fail(`the story could not be read (${String(error.stderr || error.message).trim().split('\n').at(-1)}). Fix that, or record it: loop.mjs story --unavailable "<the error>"`)
+    }
+    const digest = storyDigest(now)
+    const at = new Date().toISOString()
+    if (!run.story_text?.digest) {
+      update(root, r => ({ ...r, story_text: { digest, at, title: now.title.slice(0, 200) } }))
+      return console.log(`story read: "${now.title}" is the text the plan is signed on`)
+    }
+    const result = digest === run.story_text.digest ? 'same' : 'changed'
+    const stage = current(run)
+    update(root, r => ({ ...r, story_checks: [...(r.story_checks ?? []), { at, stage, attempt: r.stages[stage]?.attempt ?? 1, digest, result }] }))
+    record(root, 'story.check', { stage, result })
+    if (result === 'same') return console.log('the story is unchanged since the sign-off')
+    emit(root, { kind: 'note', text: 'the story changed since the sign-off' })
+    console.log(`the story CHANGED since the sign-off: "${now.title}". Read it, then ask the human whether the plan still holds:\n` +
+      `loop.mjs wait ${stage} human "critical: the story changed since sign-off: <what changed>; does the plan still hold?"\n` +
+      'A yes: loop.mjs story --accept "human: <their words>". A no: the plan changes, which is a new contract.')
+    process.exitCode = 1
+    return
   }
   if (verb === 'last-setup') {
     const last = lastSetup(root)
@@ -2620,6 +2833,15 @@ function command(root, run, verb, args) {
   const arg = verb === 'wait' || verb === 'back' ? rest.shift() : undefined
   const reason = rest.join(' ') || undefined
   MOVES.has(verb) || fail(unknownVerb(verb))
+  // Steering: a pause, or a hold on this stage, stops the run here. The refusal is the safe point.
+  if ((verb === 'start' || verb === 'skip') && holds(run, stage).length) {
+    const held = holds(run, stage)
+    update(root, r => takeEffect(r, held))
+    for (const d of held.filter(d => d.state === 'queued')) emit(root, { kind: 'steer', id: d.id, state: 'in_effect', text: `Steering ${d.id}, ${steerLabel(d)}: in effect` })
+    const tag = held.map(d => `${d.id} ${steerLabel(d)}`).join(', ')
+    fail(`${stage} does not start: the human steered the run (${tag}). Stop here: loop.mjs wait ${stage} human "paused from the board (${held.map(d => d.id).join(', ')})", ` +
+      'then loop.mjs await-human in the background and end your turn. Resume on the board releases it and wakes you')
+  }
   let before
   const next = update(root, r => {
     before = r.stages[stage]
@@ -2698,12 +2920,10 @@ function command(root, run, verb, args) {
   // The stage's own text, wherever this runs and after any compaction: the script knows where it lives.
   if (verb === 'start') console.log(`Read ${stageFile(stage)} before working on ${stage}: it holds this stage's instructions.`)
   // A run whose retro passed is over: archived now, so its guards never hold up the next piece of work.
-  // The human review left pending comes back later (followup); the one that settles it ends the run for good.
   const ends = verb === 'pass' && stage === 'retro' || !current(next)
   if (ends) {
     withLock(root, () => { const now = load(root); if (runKey(now) === runKey(next)) archive(root, now, { ledger: stage !== 'retro' }) })
     console.log(`run ${next.story} ended; its record is kept in ${runDir(root, next)}`)
-    if (current(next) === 'human_review') console.log(`the human review comes after: once the PR has reviewer comments or is merged, run /story-loop review ${next.story} (loop.mjs followup ${next.story}) in any session here`)
     return
   }
   if (verb === 'start' && stage === 'verify') {

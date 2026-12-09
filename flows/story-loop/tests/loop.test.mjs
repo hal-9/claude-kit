@@ -10,9 +10,9 @@ import {
   newRun, move, current, stopReason, GRAPH, verifyProblem, resultsFile, evidenceDir, storyId, issueRepo, remoteRepo,
   load, save, update, withLock, migrate, passProblem, findingsProblem, readInbox, addNote, deliver, staleStages,
   verifyRequest, commentsProblem, mutantsProblem, imageProblem, verifyReport, environmentProblem,
-  FRESH, runProblem, laneProblem, qualityProblem, humanReviewProblem, lessonsProblem, verifyCarry, reviewScope, figmaRef, checksProblem,
+  FRESH, runProblem, laneProblem, qualityProblem, reviewRoundProblem, parkedRuns, lessonsProblem, verifyCarry, reviewScope, figmaRef, checksProblem,
   active, findRoot, gateProblems, isTestFile, dirty as dirtyOf, gitIn, clipProblem, runKey,
-  SCHEMA, REVIEW_SCHEMA,
+  SCHEMA, REVIEW_SCHEMA, storyProblem,
 } from '../skills/story-loop/scripts/loop.mjs'
 import { readLedger, summary, lessons, usage, ledgerFile, readHandled, ledgerEntry, stageDurations, typicalDurations } from '../skills/story-loop/scripts/ledger.mjs'
 import { signalsFor, HARD_PATH } from '../skills/story-loop/scripts/quality.mjs'
@@ -74,7 +74,7 @@ test('a human can send a finished run back, and is not capped', () => {
   let run = done(newRun('sc-1'), ...GRAPH.stages.map(s => s.id))
   assert.throws(() => move(run, 'back', 'verify', 'build', 'human: x'), /not the current stage/)
   run.stages.build.rounds = GRAPH.maxRounds
-  run = move(run, 'back', 'human_review', 'build', 'human: use a scope')
+  run = move(run, 'back', 'retro', 'build', 'human: use a scope')
   assert.equal(current(run), 'build')
   assert.equal(run.stages.build.rounds, GRAPH.maxRounds)
 })
@@ -215,7 +215,7 @@ test('an old run migrates with its data and no fresh evidence', () => {
   // H18: passed stages that name no code tree prove nothing about the code now
   assert.deepEqual(staleStages(mkdtempSync(join(tmpdir(), 'sl-old-')), run, 'any-tree'), FRESH)
   // a 0.9 run (schema 2) keeps its owner and stops at the stage the graph gained since
-  const { quality, human_review, retro, ...nine } = Object.fromEntries(GRAPH.stages.map(s => [s.id, { status: 'passed', rounds: 0, attempt: 1, tree: 't' }]))
+  const { quality, review, retro, ...nine } = Object.fromEntries(GRAPH.stages.map(s => [s.id, { status: 'passed', rounds: 0, attempt: 1, tree: 't' }]))
   const from9 = migrate({ schema: 2, story: 'sc-9', started_at: 'x', owner: { session: 's2' }, stages: nine })
   assert.deepEqual([from9.migrated_from, from9.owner.session, current(from9), from9.stages.verify.tree], [2, 's2', 'quality', 't'])
   // something that is not a run is not turned into one
@@ -287,7 +287,6 @@ test('stages pass on evidence, not on a success message', () => {
   assert.match(passProblem(dir, run, 'second_review'), /missing or changed since it was recorded/, 'an artifact edited after recording is not the review')
 
   assert.match(passProblem(dir, run, 'push'), /nothing published/)
-  assert.match(passProblem(dir, run, 'copilot_review'), /no Copilot review/)
 })
 
 test('a code change after the reviews makes their evidence stale until the run goes back', () => {
@@ -295,9 +294,9 @@ test('a code change after the reviews makes their evidence stale until the run g
   const tree = git('rev-parse', 'HEAD^{tree}')
   const head = git('rev-parse', 'HEAD')
   const run = withRun(dir)
-  for (const id of ['contract', 'build', 'quality', 'test_review', 'verify', 'second_review', 'push', 'copilot_review']) run.stages[id].status = 'passed'
+  for (const id of ['contract', 'build', 'quality', 'test_review', 'verify', 'second_review', 'push']) run.stages[id].status = 'passed'
   greenEvidence(run, dir)
-  Object.assign(run, { pushed: { state: 'confirmed', sha: head }, ci: { sha: head, state: 'pending' }, copilot: { review: { id: 9 }, comments: { review: 9, ids: [] } } })
+  Object.assign(run, { pushed: { state: 'confirmed', sha: head }, ready: { sha: head }, ci: { sha: head, state: 'pending' }, copilot: { state: 'requested', head } })
   assert.deepEqual(staleStages(dir, run), [])
   assert.match(passProblem(dir, run, 'report'), /required CI is pending/)
   run.ci.state = 'pass'
@@ -305,7 +304,7 @@ test('a code change after the reviews makes their evidence stale until the run g
   commit()
   // verify was skipped on the human's word in this fixture; every gate that read the code is not current
   assert.deepEqual(staleStages(dir, run), ['quality', 'test_review', 'second_review'])
-  assert.match(passProblem(dir, run, 'fix_comments'), /cover older code/)
+  assert.match(passProblem(dir, run, 'review'), /cover older code/)
   assert.match(passProblem(dir, run, 'report'), /cover older code/)
 })
 
@@ -492,9 +491,8 @@ test('H02: a review is an artifact for one attempt and one code tree; the last a
   assert.ok(load(dir).reviews.every(r => existsSync(r.output)), 'the earlier answer is kept as history')
 })
 
-test('H12, H13: every fetched Copilot comment needs a finding, and fix_comments is never skipped', () => {
+test('H12, H13: every fetched Copilot comment needs a finding, and an open one holds the review', () => {
   const run = newRun('sc-1')
-  run.stages.copilot_review.status = 'passed'
   assert.match(commentsProblem(run), /were not fetched yet/)
   run.copilot = { review: { id: 9 }, comments: { review: 8, ids: [] } } // fetched for an earlier review
   assert.match(commentsProblem(run), /were not fetched yet/)
@@ -506,25 +504,25 @@ test('H12, H13: every fetched Copilot comment needs a finding, and fix_comments 
   assert.equal(commentsProblem(run), null)
   run.copilot.comments = { review: 9, ids: [] } // a fetched empty set is an answer
   assert.equal(commentsProblem({ ...run, findings: [] }), null)
-  assert.equal(commentsProblem({ ...newRun('sc-1'), stages: { copilot_review: { status: 'skipped' } } }), null)
+  // Copilot that did not answer (or could not review) is said in the report, never a stop
+  assert.equal(commentsProblem({ ...newRun('sc-1'), copilot: { state: 'timeout' } }), null)
 
   // the open major finding: no skip gets past it, and the last gate looks again
   const { dir, git } = repo()
   const head = git('rev-parse', 'HEAD')
-  withRun(dir, { ...run, story: 'sc-1', branch: B, copilot: { review: { id: 9 }, comments: { review: 9, ids: [101, 102] } },
-    pushed: { state: 'confirmed', sha: head }, ci: { sha: head, state: 'pass', required: [] }, report: { state: 'confirmed', sha: head, comment_id: 5 } })
+  withRun(dir, { ...run, story: 'sc-1', branch: B, copilot: { state: 'reviewed', head, review: { id: 9, commit: head }, comments: { review: 9, ids: [101, 102] } },
+    human_review: { comments: { ids: [], pr_state: 'OPEN', decision: 'APPROVED' } },
+    pushed: { state: 'confirmed', sha: head }, ready: { sha: head }, ci: { sha: head, state: 'pass', required: [] }, report: { state: 'confirmed', sha: head, comment_id: 5 } })
   update(dir, r => {
     for (const id of GRAPH.stages.map(s => s.id)) r.stages[id] = { status: 'passed', rounds: 0, attempt: 1, tree: git('rev-parse', 'HEAD^{tree}') }
-    r.stages.fix_comments.status = 'pending'; r.stages.report.status = 'pending'
+    r.stages.review.status = 'pending'; r.stages.retro.status = 'pending'
     return greenEvidence(r, dir)
   })
-  const skipped = cli(dir, 'skip', 'fix_comments', 'no further work needed')
+  const skipped = cli(dir, 'skip', 'review', 'no further work needed')
   assert.equal(skipped.status, 1)
-  assert.match(skipped.stderr, /fix_comments is never skipped/)
-  assert.match(cli(dir, 'skip', 'fix_comments', 'human: fine by me').stderr, /never skipped/)
-  cli(dir, 'start', 'fix_comments')
-  assert.match(cli(dir, 'pass', 'fix_comments').stderr, /k2 is open/)
-  assert.match(passProblem(dir, load(dir), 'report'), /k2 is open/)
+  assert.match(skipped.stderr, /review is skipped only on the human's say-so/)
+  cli(dir, 'start', 'review')
+  assert.match(cli(dir, 'pass', 'review').stderr, /k2 is open/)
 })
 
 test('H15: a waiter that saw a stale lock cannot remove the lock that replaced it', () => {
@@ -873,73 +871,83 @@ test('a diff larger than the signed-off lane is a signal that stands with a reas
   assert.equal(qualityProblem(load(dir).evidence.quality), null)
 })
 
-test('the human review round ends at merge with every reviewer comment settled', () => {
+test('the review ends on an approval or a merge with every comment from every reviewer settled', () => {
   const run = { ...newRun('sc-1'), pr: 7 }
-  assert.match(humanReviewProblem(run), /not fetched yet/)
-  run.human_review = { comments: { ids: ['11', 'review-5'], pr_state: 'OPEN' } }
-  assert.match(humanReviewProblem(run), /2 of 2 reviewer comments have no finding/)
-  run.findings = [{ id: 'h1', source: 'human-review', comment: '11', severity: 'major', verdict: 'fix_requested' },
-    { id: 'h2', source: 'human-review', comment: 'review-5', severity: 'question', verdict: 'rejected', note: 'answered in the thread' }]
-  assert.match(humanReviewProblem(run), /h1 is fix_requested/)
-  run.findings[0] = { ...run.findings[0], verdict: 'fixed', commit: 'abc' }
-  // every reviewer comment is learned from, whatever its verdict: check none with a note is the honest "nothing"
-  run.friction = []
-  run.lessons = [{ id: 'l1', pattern: 'scope-name', from: ['h1'], check: 'review', proposal: 'review aspect: scope names' }]
-  assert.match(humanReviewProblem(run), /1 corrections have no lesson: h2/)
-  run.lessons.push({ id: 'l2', pattern: 'question-answered', from: ['h2'], check: 'none', note: 'a question, answered; nothing to build' })
-  assert.match(humanReviewProblem(run), /was open when the comments were last fetched/)
-  run.human_review.comments.pr_state = 'MERGED'
-  assert.equal(humanReviewProblem(run), null)
-  // the retro comes before the human review and is never skipped; the human may take the review from here
+  assert.match(reviewRoundProblem(run), /Copilot was not asked/)
+  run.copilot = { state: 'requested', head: 'abcdef0' }
+  assert.match(reviewRoundProblem(run), /Copilot's review of abcdef0 is not in yet/)
+  run.copilot = { state: 'reviewed', head: 'abcdef0', review: { id: 9 }, comments: { review: 9, ids: [101] } }
+  assert.match(reviewRoundProblem(run), /1 of 1 Copilot comments have no finding/)
+  run.findings = [{ id: 'k1', source: 'copilot', comment: 101, severity: 'minor', verdict: 'rejected', note: 'style' }]
+  assert.match(reviewRoundProblem(run), /reviewers' comments were not fetched yet/)
+  run.human_review = { comments: { ids: ['11', 'review-5'], pr_state: 'OPEN', decision: null } }
+  assert.match(reviewRoundProblem(run), /2 of 2 reviewer comments have no finding/)
+  run.findings.push({ id: 'h1', source: 'human-review', comment: '11', severity: 'major', verdict: 'fix_requested' },
+    { id: 'h2', source: 'human-review', comment: 'review-5', severity: 'question', verdict: 'rejected', note: 'answered in the thread' })
+  assert.match(reviewRoundProblem(run), /h1 is fix_requested/)
+  run.findings[1] = { ...run.findings[1], verdict: 'fixed', commit: 'abc' }
+  assert.match(reviewRoundProblem(run), /was open, not approved when the comments were last fetched[\s\S]*loop\.mjs park/)
+  run.human_review.comments.decision = 'CHANGES_REQUESTED'
+  assert.match(reviewRoundProblem(run), /\(changes requested\)/)
+  run.human_review.comments.decision = 'APPROVED'
+  assert.equal(reviewRoundProblem(run), null)
+  run.human_review.comments = { ids: ['11', 'review-5'], pr_state: 'MERGED' }
+  assert.equal(reviewRoundProblem(run), null)
+  // Copilot that never answered is no stop
+  assert.equal(reviewRoundProblem({ ...run, copilot: { state: 'timeout' } }), null)
+  // the review comes after the report, the retro last and never skipped; only the human ends the review without its reviewers
   const ids = GRAPH.stages.map(s => s.id)
-  assert.deepEqual(ids.slice(-3), ['report', 'retro', 'human_review'])
-  const report = done(newRun('sc-1'), ...ids.slice(0, -2))
-  assert.equal(current(report), 'retro')
-  assert.throws(() => move(report, 'skip', 'retro', undefined, 'human: no time'), /never skipped/)
-  const at = done(report, 'retro')
-  assert.equal(current(at), 'human_review')
-  assert.throws(() => move(at, 'skip', 'human_review', undefined, 'nobody commented'), /human's say-so/)
-  assert.equal(current(move(at, 'skip', 'human_review', undefined, 'human: I take the review from here')), null)
+  assert.deepEqual(ids.slice(-3), ['report', 'review', 'retro'])
+  const at = done(newRun('sc-1'), ...ids.slice(0, -2))
+  assert.equal(current(at), 'review')
+  assert.throws(() => move(at, 'skip', 'review', undefined, 'nobody commented'), /human's say-so/)
+  assert.throws(() => move(at, 'wait', 'report', 'reviewers', 'x'), /not the current stage|only the review waits on reviewers/)
+  const skipped = move(at, 'skip', 'review', undefined, 'human: I take the review from here')
+  assert.equal(current(skipped), 'retro')
+  assert.throws(() => move(skipped, 'skip', 'retro', undefined, 'human: no time'), /never skipped/)
 })
 
-test('the run ends at the retro; followup brings it back for the human review, and the ledger keeps one line per run', () => {
+test('a run waiting on its reviewers parks and frees the checkout; continue brings it back', () => {
   const { dir } = repo()
   const at = id => GRAPH.stages.map(s => s.id).indexOf(id)
   const upTo = (r, stage) => { for (const [id, s] of Object.entries(r.stages)) s.status = at(id) < at(stage) ? 'passed' : 'pending'; return r }
-  withRun(dir, { owner: { session: 'old', heartbeat: Date.now() }, lessons: [], friction: [] })
-  update(dir, r => upTo(r, 'retro'))
-  assert.equal(cli(dir, 'start', 'retro').status, 0)
-  const passed = cli(dir, 'pass', 'retro')
-  assert.equal(passed.status, 0, passed.stderr)
-  assert.match(passed.stdout, /run sc-1 ended[\s\S]*\/story-loop review sc-1 \(loop\.mjs followup sc-1\)/)
+  withRun(dir, { owner: { session: 'old', heartbeat: Date.now() }, pr: 7, lessons: [], friction: [] })
+  update(dir, r => upTo(r, 'review'))
+  assert.equal(cli(dir, 'start', 'review').status, 0)
+  assert.match(cli(dir, 'park', 'Anna to review').stderr, /only a review waiting on its reviewers parks/)
+  assert.match(cli(dir, 'wait', 'build', 'reviewers', 'x').stderr, /not the current stage/)
+  assert.equal(cli(dir, 'wait', 'review', 'reviewers', 'Anna to review').status, 0)
+  const parked = cli(dir, 'park', 'Anna to review')
+  assert.equal(parked.status, 0, parked.stderr)
+  assert.match(parked.stdout, /parked at its review \(Anna to review\); this checkout is free[\s\S]*\/story-loop continue sc-1/)
   assert.ok(!existsSync(join(dir, '.start-story', 'active.json')))
-  const id = readLedger(dir)[0].run
-  assert.equal(readLedger(dir)[0].stage, 'human_review')
+  assert.equal(readLedger(dir).length, 0, 'a parked run has not ended: no ledger line')
+  const id = parkedRuns(dir)[0].run.id
+  assert.deepEqual(parkedRuns(dir).map(e => [e.story, e.run.parked.why]), [['sc-1', 'Anna to review']])
 
-  // refused: no ended run of that story, and another run active here
-  assert.match(cli(dir, 'followup', 'sc-2').stderr, /no ended run of sc-2/)
+  // refused: nothing of that story parked, and another run active here
+  assert.match(cli(dir, 'continue', 'sc-2').stderr, /no parked run of sc-2 .*parked: sc-1/)
   assert.equal(cli(dir, 'init', 'sc-2').status, 0)
-  assert.match(cli(dir, 'followup', 'sc-1').stderr, /another run is active here \(sc-2\).*loop\.mjs worktree sc-1/)
+  assert.match(cli(dir, 'continue', 'sc-1').stderr, /another run is active here \(sc-2\).*loop\.mjs worktree sc-1/)
+  // with no story named, the active run is the one to continue
+  assert.match(cli(dir, 'continue').stdout, /story-loop sc-2/)
   assert.equal(cli(dir, 'end').status, 0)
 
-  // the same run comes back, human_review current, owned by nobody until a session drives it
+  // no story named and one run parked: that one comes back, owned by nobody until a session drives it
   writeFileSync(join(dir, '.start-story', 'events.jsonl'), '{"old":1}\n')
-  const back = cli(dir, 'followup', 'SC-1')
+  const back = cli(dir, 'continue')
   assert.equal(back.status, 0, back.stderr)
-  assert.match(back.stdout, /next: human_review/)
+  assert.match(back.stdout, /next: review/)
   const run = load(dir)
-  assert.deepEqual([run.id, current(run), run.owner, run.followups], [id, 'human_review', null, 1])
-  assert.ok(!readdirSync(join(dir, '.start-story', 'sc-1')).some(n => /^run-\d+\.json$/.test(n)), 'the archived record became the active run')
-  // the first session's feed comes back with the run (the ledger reads its stage moves), the follow-up line last
-  const feed = readFileSync(join(dir, '.start-story', 'events.jsonl'), 'utf8')
-  assert.match(feed, /"stage":"retro","verb":"pass"/)
-  assert.match(feed, /follow-up started for sc-1[^\n]*\n$/)
-  // run again (a later session): the follow-up is already here
-  assert.equal(cli(dir, 'followup', 'sc-1').status, 0)
+  assert.deepEqual([run.id, current(run), run.owner, run.followups, run.parked, run.parks.length], [id, 'review', null, 1, undefined, 1])
+  assert.ok(!readdirSync(join(dir, '.start-story', 'sc-1')).some(n => /^run-\d+\.json$/.test(n)), 'the parked record became the active run')
+  assert.match(readFileSync(join(dir, '.start-story', 'events.jsonl'), 'utf8'), /sc-1 continues at its review[^\n]*\n$/)
+  // run again (a later session), or by its old name: the run is already here
+  assert.equal(cli(dir, 'continue', 'sc-1').status, 0)
+  assert.equal(cli(dir, 'followup', 'SC-1').status, 0)
 
-  // a reviewer's fix goes back to build; the retro passes again and archives again
-  assert.equal(cli(dir, 'start', 'human_review').status, 0)
-  assert.equal(cli(dir, 'back', 'human_review', 'build', 'human: rename the scope').status, 0)
+  // a reviewer's fix goes back to build; the review then passes on the approval, the retro ends the run once
+  assert.equal(cli(dir, 'back', 'review', 'build', 'human: rename the scope').status, 0)
   update(dir, r => upTo(r, 'retro'))
   assert.equal(cli(dir, 'start', 'retro').status, 0)
   assert.match(cli(dir, 'pass', 'retro').stderr, /1 corrections have no lesson: back:1/)
@@ -947,30 +955,29 @@ test('the run ends at the retro; followup brings it back for the human review, a
   const scope = { id: 'l1', pattern: 'scope-name', from: ['back:1'], check: 'review', proposal: 'review aspect: scope names' }
   assert.match(cli(dir, 'put', 'lessons', JSON.stringify([scope])).stderr, /the ledger knows no pattern scope-name; .*"new": true.*no lessons yet/)
   assert.equal(cli(dir, 'put', 'lessons', JSON.stringify([{ ...scope, new: true }])).status, 0)
-  assert.equal(cli(dir, 'pass', 'retro').status, 0)
-  // two retro lines of one run read as one run, the newest
-  assert.equal(readFileSync(ledgerFile(dir), 'utf8').trim().split('\n').filter(l => JSON.parse(l).run === id).length, 2)
-  const entries = readLedger(dir).filter(e => e.story === 'sc-1')
-  assert.deepEqual(entries.map(e => [e.run, e.lessons.length]), [[id, 1]])
-  assert.match(summary(readLedger(dir)), /^2 runs/)
-
-  // the review settled: passing it ends the run for good, and followup refuses it after
-  assert.equal(cli(dir, 'followup', 'sc-1').status, 0)
-  assert.equal(cli(dir, 'start', 'human_review').status, 0)
-  update(dir, r => ({ ...r, human_review: { comments: { ids: [], pr_state: 'MERGED' } } }))
-  const merged = cli(dir, 'pass', 'human_review', 'merged')
-  assert.equal(merged.status, 0, merged.stderr)
-  assert.doesNotMatch(merged.stdout, /followup/)
+  const ended = cli(dir, 'pass', 'retro')
+  assert.equal(ended.status, 0, ended.stderr)
+  assert.match(ended.stdout, /run sc-1 ended/)
   assert.ok(!existsSync(join(dir, '.start-story', 'active.json')))
-  assert.deepEqual(readLedger(dir).filter(e => e.run === id).map(e => [e.ended, e.stage]), [[true, null]])
-  assert.match(cli(dir, 'followup', 'sc-1').stderr, /human review of sc-1 is already done/)
+  assert.deepEqual(readLedger(dir).filter(e => e.story === 'sc-1').map(e => [e.run, e.lessons.length, e.stage]), [[id, 1, null]])
+  assert.match(cli(dir, 'continue', 'sc-1').stderr, /no parked run of sc-1/)
+  assert.match(cli(dir, 'continue').stderr, /nothing to continue here/)
 })
 
-test('followup refuses a run that ended before its human review', () => {
+test('with two runs parked, continue asks which; a run archived before 0.30 at its human review comes back at the review', () => {
   const { dir } = repo()
-  withRun(dir)
-  assert.equal(cli(dir, 'end').status, 0)
-  assert.match(cli(dir, 'followup', 'sc-1').stderr, /ended at contract, before its human review/)
+  const old = { ...newRun('sc-3'), schema: 4, pr: 3, stages: Object.fromEntries(['contract', 'build', 'quality', 'second_review', 'test_review', 'verify', 'push', 'copilot_review', 'fix_comments', 'report', 'retro', 'human_review']
+    .map(id => [id, { status: id === 'human_review' ? 'pending' : 'passed', rounds: 0, attempt: 1 }])) }
+  for (const [story, run] of [['sc-3', old], ['sc-4', { ...old, story: 'sc-4' }]]) {
+    mkdirSync(join(dir, '.start-story', story), { recursive: true })
+    writeFileSync(join(dir, '.start-story', story, 'run-1.json'), JSON.stringify(run))
+  }
+  const migrated = migrate(old)
+  assert.deepEqual([current(migrated), migrated.stages.retro.status, migrated.stages.retro.attempt, 'human_review' in migrated.stages], ['review', 'pending', 2, false])
+  assert.match(cli(dir, 'continue').stderr, /2 runs are parked here; name one: .*loop\.mjs continue sc-\d/)
+  const back = cli(dir, 'continue', 'sc-3')
+  assert.equal(back.status, 0, back.stderr)
+  assert.equal(current(load(dir)), 'review')
 })
 
 test('the retro names a lesson for every correction, and each run leaves one line in the ledger', () => {
@@ -1366,10 +1373,6 @@ test('a skip that hides work on record, or work the gate can still do, is refuse
   update(dir, r => { for (const id of ['contract', 'build', 'quality']) r.stages[id].status = 'passed'; return r })
   assert.match(cli(dir, 'skip', 'test_review', 'noisy').stderr, /changes source files the mutants run on \(app\.js\)/)
   assert.equal(cli(dir, 'skip', 'test_review', 'human: they will review the tests themselves').status, 0)
-  const copilot = repo()
-  withRun(copilot.dir, { copilot: { review: { id: 9 } } })
-  update(copilot.dir, r => { for (const id of ['contract', 'build', 'quality', 'test_review', 'verify', 'second_review', 'push']) r.stages[id].status = 'passed'; return r })
-  assert.match(cli(copilot.dir, 'skip', 'copilot_review', 'x').stderr, /Copilot review is on record/)
 })
 
 test('a duplicate gives its canonical finding the graver severity, so a blocker cannot be parked through it', () => {
@@ -1485,4 +1488,39 @@ test('the ledger compares factory versions: runs, rounds back, tokens, share che
   ]
   const out = summary(entries)
   assert.match(out, /By factory version \(each with its run count: one or two runs are not a trend\):\n  0\.24\.0\s+2 runs · 1\.0 rounds back\/run · 1,000k tokens\/run \(median of 2\) · 36% checking · – failed tool calls\/run\n  0\.25\.0\s+1 run  · 1\.0 rounds back\/run · tokens – · checking – · 3\.0 failed tool calls\/run/)
+})
+
+test('the story is read at the contract and again before each push; a changed story stops the push until the human says the plan holds', () => {
+  const storyCli = (cwd, args, env) => spawnSync('node', [LOOP, 'story', ...args], { cwd, encoding: 'utf8', env: { ...process.env, ...env } })
+  const { dir } = repo()
+  const bin = mkdtempSync(join(tmpdir(), 'sl-short-'))
+  const text = join(bin, 'story.json')
+  const fake = join(bin, 'short')
+  writeFileSync(fake, `#!/bin/sh\n[ "$1" = story ] && [ "$2" = 1 ] && [ "$5" = '%j' ] || exit 9\ncat "${text}"\n`, { mode: 0o755 })
+  const env = { STORY_LOOP_SHORT: fake }
+  withRun(dir, { story_text: undefined })
+  assert.match(passProblem(dir, load(dir), 'contract'), /read the story the plan is signed on first/)
+  writeFileSync(text, `Loading…{"name":"Weekly email","description":"Parents get one."}`)
+  assert.match(storyCli(dir, [], env).stdout, /"Weekly email" is the text the plan is signed on/)
+  const signed = load(dir).story_text.digest
+  const atPush = () => { const r = load(dir); for (const id of GRAPH.stages.map(x => x.id).slice(0, GRAPH.stages.findIndex(x => x.id === 'push'))) r.stages[id].status = 'passed'; r.stages.push = { ...r.stages.push, status: 'running', attempt: 1 }; save(dir, r) }
+  atPush()
+  assert.match(storyProblem(load(dir)), /read the story again before publishing/)
+  assert.equal(storyCli(dir, [], env).status, 0)
+  assert.equal(storyProblem(load(dir)), null)
+  writeFileSync(text, '{"name":"Weekly email","description":"Parents and teachers get one."}')
+  const changed = storyCli(dir, [], env)
+  assert.equal(changed.status, 1)
+  assert.match(changed.stdout, /CHANGED since the sign-off[\s\S]*critical: the story changed since sign-off/)
+  assert.match(storyProblem(load(dir)), /has not said the plan still holds/)
+  assert.match(storyCli(dir, ['--accept', 'fine'], env).stderr, /human: <their words>/)
+  assert.equal(storyCli(dir, ['--accept', 'human: teachers are fine, same page'], env).status, 0)
+  assert.notEqual(load(dir).story_text.digest, signed)
+  assert.equal(storyProblem(load(dir)), null)
+  // A story that cannot be read is recorded as such once, never silently passed as unchanged.
+  const other = repo().dir
+  withRun(other, { story_text: undefined })
+  assert.match(storyCli(other, [], { STORY_LOOP_SHORT: join(bin, 'missing') }).stderr, /could not be read.*story --unavailable/)
+  assert.equal(storyCli(other, ['--unavailable', 'no Shortcut token on this machine'], env).status, 0)
+  assert.doesNotMatch(passProblem(other, load(other), 'contract') ?? '', /read the story/)
 })

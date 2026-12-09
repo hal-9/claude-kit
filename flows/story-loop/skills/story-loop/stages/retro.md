@@ -1,11 +1,11 @@
-# 11 · retro
+# 10 · retro
 
 Every time this run was corrected, the factory was wrong somewhere. The retro
 asks, for each correction, what would have caught it without a reviewer — and
 prefers a check a machine runs to a sentence an agent has to remember.
 
 A correction is every finding that ended `fixed` (whoever found it: the second
-reviewer, Copilot, a board note, a human reviewer in a follow-up) and every round sent back
+reviewer, Copilot, a board note, a human reviewer) and every round sent back
 (`back:1`, `back:2`, … in the order of `LOOP json`, field `history`). Every
 finding from a human reviewer (`"source":"human-review"`) counts as one too,
 whatever its verdict: a rejected or parked comment still says what a colleague
@@ -85,8 +85,7 @@ human for whoever maintains story-loop.
 
 Passing the retro ends the run: `active.json` is archived into
 `.start-story/<story>/run-<time>.json`, and the hooks stop guarding the
-checkout. The human review is still pending in that record. Tell the human the
-run is done, and that once the PR has reviewer comments or is merged they pick
-it up in any session here with `/story-loop review <story>`. Run `LOOP end` for
+checkout. The retro comes once, after the review: every reviewer's comment is
+learned from. Tell the human the run is done. Run `LOOP end` for
 a run dropped before its retro; it writes the ledger line too, so that run
 still counts.

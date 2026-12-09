@@ -148,7 +148,7 @@ export function readLedger(root) {
 
 const total = b => (b?.input ?? 0) + (b?.cache_write ?? 0) + (b?.cache_read ?? 0) + (b?.output ?? 0)
 // `parallel` is test review, verify and the second review running together; `unknown` is its name before 0.24.
-const VERIFICATION = ['quality', 'test_review', 'verify', 'second_review', 'copilot_review', 'fix_comments', 'parallel', 'unknown']
+const VERIFICATION = ['quality', 'test_review', 'verify', 'second_review', 'copilot_review', 'fix_comments', 'review', 'parallel', 'unknown']
 
 // Patterns whose check has landed, { [pattern]: { at, by } }, kept next to the ledger.
 // A file that exists but cannot be read is an error, never "nothing handled".

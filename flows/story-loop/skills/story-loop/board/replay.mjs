@@ -17,11 +17,9 @@ export const EXPLAIN = {
   verify: 'A second agent that never saw the code gets only the Test Steps, opens the app in a real browser, checks each one and keeps a screenshot as proof.',
   second_review: 'Another model, ideally from another company, tries to break the change and holds it to the repo\'s own standards. Real defects send the work back to build.',
   push: 'Only now is the story branch pushed, and only that branch.',
-  copilot_review: 'GitHub Copilot reviews the pushed PR, and CI runs. The loop waits for both.',
-  fix_comments: 'Clear defects from Copilot and CI are fixed and go back through the loop; open questions are parked for the human.',
-  report: 'The evidence goes onto the PR: what was built, what proves it, what is still open. A human merges, never the agent.',
-  retro: 'Every correction in this run (a send-back, a fixed finding) becomes a lesson in the ledger, with the check that would have caught it earlier.',
-  human_review: 'After the run: a colleague\'s review comments are picked up with /story-loop review <story> and settled like any other finding.',
+  report: 'The PR leaves draft, Copilot and the reviewers are asked at once, and the evidence goes onto the PR while CI runs. A human merges, never the agent.',
+  review: 'Every reviewer\'s comments, Copilot\'s and people\'s, are triaged the same way; defects go back through the loop. While it waits on people the run parks and the checkout is free.',
+  retro: 'Every correction in this run (a send-back, a fixed finding, a reviewer\'s comment) becomes a lesson in the ledger, with the check that would have caught it earlier.',
 }
 export const VERBS = { start: 'starts', pass: 'passed', skip: 'skipped', wait: 'waits', block: 'is blocked', back: 'sends the work back' }
 
@@ -32,17 +30,15 @@ const REVEAL = {
   verify: ['browser', 'environment', 'verify_prior'],
   second_review: ['reviewer', 'review', 'reviews'],
   push: ['pushed', 'remote_url', 'pr_state', 'ready'],
-  copilot_review: ['copilot', 'ci'],
-  fix_comments: ['replies'],
-  report: ['report'],
+  report: ['report', 'ci'],
+  review: ['copilot', 'replies', 'human_review'],
   retro: ['lessons'],
-  human_review: ['human_review'],
 }
 const HIDDEN = new Set([...Object.values(REVEAL).flat(), 'findings', 'stages', 'history', 'owner', 'live_workers', 'ops', 'evidence'])
 // Evidence keys by the stage that produced them; any other key belongs to verify.
 const EVIDENCE_AT = { quality: 'quality', mutants: 'test_review' }
 // The stage a finding's source reports in; any other source is a review angle or reviewer.
-const FINDING_AT = { verify: 'verify', copilot: 'copilot_review', human: 'human_review' }
+const FINDING_AT = { verify: 'verify', copilot: 'review', 'human-review': 'review' }
 
 // The newest ended run of a story in <root>/.start-story/<story>/, with the feed it was
 // archived with. An older run kept no feed: the shared feed is taken when it is this

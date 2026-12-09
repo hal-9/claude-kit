@@ -62,13 +62,14 @@ mentions, a UI change with no design. Patch the file and show what changed.
 ## 3. Sign-off (no side effects)
 
 Write the sign-off page as `stages/contract.md` describes under *The
-sign-off page: one place to read and approve*: the goals, the planned map, the
+sign-off page: one place to read and approve*: the goals and who acts in them, the planned map, the
 hard decisions, what is left out, and in `setup` the branch, the base, the PR
 title, who will be the author (`gh api user --jq .login`) and the same
 practical answers the Shortcut path needs (browser, verification matrix with a
 stable id per check, the feature flag, how evidence is shared). The full PR
 description is not printed in the chat: keep it in the file from step 1 and
-say on the page where it is. Then `LOOP signoff …`, `LOOP wait contract human
+say on the page where it is. Run `LOOP story` (the issue's text as the plan is
+signed on it), then `LOOP signoff …`, `LOOP wait contract human
 "sign-off, version <n>"`, and give the human the board's address.
 
 ## 4. Execute (writes, only after the human approved)

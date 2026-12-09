@@ -51,8 +51,10 @@ The firm boundary is on GitHub: branch protection and required reviews on the ba
 
 - **No second-review finding is lost.** Reviewers and angles answer in one JSON schema (`story-loop.review/1`). `loop.mjs review` refuses a malformed answer, and the stage holds until every requested angle completed or said it does not apply and every finding is triaged or marked a duplicate.
   *Ends at:* this proves completeness, not that a finding is right. A reviewer that answers in prose (Codex) counts only with a structured transcription, which is the conductor's reading of it.
-- **No reviewer comment is lost.** `github.mjs human-comments` fetches every top-level thread, review body and Conversation comment a human wrote. The round passes only when each has a settled finding and that fetch saw the PR merged or closed.
-  *Ends at:* replies inside a thread are not fetched, and a comment written after that fetch is not seen. A comment from someone without write access is fetched, marked `outside` and triaged like any other.
+- **No reviewer comment is lost.** One review stage takes every reviewer alike. `github.mjs comments` fetches Copilot's review of the published commit and `github.mjs human-comments` every top-level thread, review body and Conversation comment a person wrote. The review passes only when each has a settled finding, Copilot answered or its silence is recorded, and the last fetch saw the PR approved, merged or closed.
+  *Ends at:* replies inside a thread are not fetched, and a comment written after that fetch is not seen. A comment from someone without write access is fetched, marked `outside` and triaged like any other. Copilot is asked again after a fix until a review of it has no comments, three times at most; after that its last review stands.
+- **A parked run is only put away.** `loop.mjs park` is refused unless the review is waiting on its reviewers; it archives the run without a ledger line, and `loop.mjs continue` restores it as it was.
+  *Ends at:* the board's count of what came in since is read from the PR every five minutes and is a hint, not the review's fetch.
 - **Green CI means the required checks.** Check runs and statuses are read for exactly the published commit and compared with what the base branch requires. A requirement keeps the GitHub App its policy names: a check of the same name from another producer never stands in for it. A required check that has not started counts as pending, and a policy that cannot be read is `unknown`, never "nothing required".
   *Ends at:* when the policy cannot be read, the list of required checks is your word. Merge-queue and merge-commit runs are not read. GitHub's branch protection stays the merge boundary.
 - **Every correction leaves a lesson.** The retro is refused while a fixed finding, a round sent back, a human reviewer's comment or a recorded friction item is named by no lesson.
@@ -68,6 +70,8 @@ The firm boundary is on GitHub: branch protection and required reviews on the ba
   *Ends at:* one tool call longer than 15 minutes with nothing else running lets the lease expire. After a takeover the old session's file edits are refused, but not a shell command of its that changes files.
 - **Notes survive a change of session.** A note handed to a session that never finished it goes to the next owner under the same id, and `loop.mjs inbox` lists what is not done.
   *Ends at:* "handed over" means a hook put the note into the session's context. Whether the agent acted on it is its `note done` record.
+- **Steering is enforced by the loop.** A pause, or a hold before a stage, refuses `loop.mjs start` and `skip` for that stage until you resume or withdraw it; the stage in progress still finishes and may pass. Each directive keeps its own log (queued, in effect, released, withdrawn or rejected, with times), asking for the same one twice returns it, and one the run cannot honour (a stage already running or done, a finished run) is rejected with the reason.
+  *Ends at:* the safe point is a stage boundary. A long stage is not interrupted, and work inside a stage (a worker, a background helper) runs to its end.
 - **The board shows what the gate decided.** It asks the same function the gates use, row by row.
   *Ends at:* the page is checked by hand in a browser, not by an automated UI test.
 
@@ -75,8 +79,8 @@ The firm boundary is on GitHub: branch protection and required reviews on the ba
 
 - **The build opens only after you approved this version of the plan.** The contract passes only when the current version of the sign-off page was put to you, its branch, base and lane are the run's, and your yes to that version is on record. Your click on the board is recorded by the board itself, for the version the page showed: an answer to an earlier version does not count, and a Request changes cannot be overruled from the chat.
   *Ends at:* an approval you gave in the chat is recorded by the agent in your words (`loop.mjs signoff --approved "human: …"`). That record is the agent's, not proof, and the report says which of the two it was.
-- **The second review is never skipped, and the browser check only on your word.** `loop.mjs skip` refuses the second review outright. Skipping the browser check or the human review needs a reason that starts with `human:`.
-  *Ends at:* a `human:` reason is the agent's record of what you said, not proof. The Copilot review can be skipped with any recorded reason; that is meant for a Copilot that does not answer, and the report says so.
+- **The second review is never skipped, and the browser check only on your word.** `loop.mjs skip` refuses the second review outright. Skipping the browser check or the review needs a reason that starts with `human:`.
+  *Ends at:* a `human:` reason is the agent's record of what you said, not proof. A Copilot that does not answer is recorded and does not hold the review; the report says so.
 - **The PR description is not rewritten to match what was built.**
   *Ends at:* this is an instruction to the agent, not a check.
 - **Explanations on the board change nothing.** They run as `claude -p` with read-only tools (`Read`, `Grep`, `Glob`), two at a time, stopped after 3 minutes.

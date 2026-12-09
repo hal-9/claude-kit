@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { checkCommand, checkAgent, checkTool, workerProblem, guidanceProblem, partDirs, boardProblem, stateProblem } from '../skills/story-loop/scripts/hook.mjs'
+import { checkCommand, stepsProblem, checkAgent, checkTool, workerProblem, guidanceProblem, partDirs, boardProblem, stateProblem } from '../skills/story-loop/scripts/hook.mjs'
 import { newRun, save, load, move, readInbox, writeInbox, LEASE_MS } from '../skills/story-loop/scripts/loop.mjs'
 import { B } from './helpers.mjs'
 
@@ -35,6 +35,20 @@ test('merging and marking ready are refused in every plain spelling', () => {
     assert.match(checkCommand(cmd), /never merges/, cmd)
   assert.equal(checkCommand('gh pr view 12'), null)
   assert.equal(checkCommand('gh pr edit 12 --add-reviewer @copilot'), null)
+})
+
+test('one lifecycle step per Bash call: auto mode denies a compound command unless every part is allowed', () => {
+  for (const cmd of ['git commit -m x && node publish.mjs', 'node loop.mjs pass build "ok" && node loop.mjs start quality',
+    'node github.mjs ready; node github.mjs copilot-request', 'git add a && git commit -m "x" && node /p/scripts/publish.mjs',
+    'node loop.mjs put lane \'{"lane":"light"}\'\nnode loop.mjs pass contract "signed"'])
+    assert.match(stepsProblem(cmd), /one lifecycle step per Bash call/, cmd)
+  for (const cmd of ['node loop.mjs pass build "a && b; c"', 'cd /repo && node loop.mjs status', 'node loop.mjs start build 2>&1 | tail -5',
+    'git add a b && git commit -m "x"', 'node loop.mjs status && node loop.mjs inbox', 'git commit -m "x" <<EOF\nnode publish.mjs\nEOF'])
+    assert.equal(stepsProblem(cmd), null, cmd)
+  const root = runDirWith(owned())
+  const denied = fire(root, bash('node loop.mjs pass build "ok" && node loop.mjs start quality'))
+  assert.equal(denied.status, 2)
+  assert.match(denied.stderr, /one lifecycle step per Bash call/)
 })
 
 test('the hook denies with exit 2, gates Stop, and is silent without a run', () => {
@@ -308,7 +322,7 @@ test('the conductor may also go idle while the loop\'s own helpers run, or when 
   const run = move(move(load(codex), 'start', 'contract'), 'wait', 'contract', 'background', 'codex review running')
   save(codex, run)
   assert.equal(fire(codex, { hook_event_name: 'Stop' }).stdout, '')
-  assert.throws(() => move(load(gone), 'wait', 'contract', 'nobody', 'x'), /human \| copilot \| background/)
+  assert.throws(() => move(load(gone), 'wait', 'contract', 'nobody', 'x'), /human \| copilot \| reviewers \| background/)
 })
 
 test('a front-end brief in build waits for modern-web-guidance; running the skill or the human\'s word opens it', () => {

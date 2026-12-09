@@ -7,26 +7,23 @@
     { "id": "test_review", "label": "Test review", "hint": "mutants on the diff" },
     { "id": "verify", "label": "Browser verify", "hint": "blind verifier, one check per Test Step" },
     { "id": "push", "label": "Push", "hint": "story branch only" },
-    { "id": "copilot_review", "label": "Copilot review", "hint": "requested, then waited for" },
-    { "id": "fix_comments", "label": "Fix comments", "hint": "clear defects fixed, the rest parked" },
-    { "id": "report", "label": "Report", "hint": "evidence to the PR; a human merges" },
-    { "id": "retro", "label": "Retro", "hint": "every correction so far becomes a lesson, and a check where one can catch it" },
-    { "id": "human_review", "label": "Human review", "hint": "after the run: a colleague's comments, picked up with /story-loop review <story>" }
+    { "id": "report", "label": "Report", "hint": "ready for review, Copilot and the reviewers asked at once, CI and the evidence on the PR" },
+    { "id": "review", "label": "Review", "hint": "every reviewer's comments, Copilot's and people's, triaged the same way until approved or merged" },
+    { "id": "retro", "label": "Retro", "hint": "every correction becomes a lesson, and a check where one can catch it; the run ends" }
   ],
   "back": [
     ["quality", "build"],
     ["test_review", "build"],
     ["verify", "build"],
     ["second_review", "build"],
-    ["fix_comments", "build"],
     ["push", "build"],
-    ["copilot_review", "build"],
     ["report", "build"],
-    ["human_review", "build"],
+    ["review", "build"],
     ["retro", "build"]
   ],
   "parallel": [["second_review", "test_review", "verify"]],
   "maxRounds": 2,
+  "copilotRequests": 3,
   "lanes": {
     "light": { "diff_lines": 150, "mutants": { "max": 10, "exts": [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"] } },
     "standard": { "diff_lines": 600, "mutants": { "max": 25, "exts": null } },
