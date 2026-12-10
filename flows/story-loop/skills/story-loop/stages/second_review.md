@@ -147,12 +147,13 @@ Any `fix_requested` → `LOOP back second_review build "<the defects>"`; the
 build round fixes exactly those, and quality, test review, verify and this review run again on the new code.
 `LOOP start second_review` then prints the review scope, decided from the diff:
 
-- **delta**, when the fix touches only the files of the findings sent back
-  (tests aside) and is at most a quarter of the branch's lines: review
-  `<since>..HEAD` (Codex: `--base <since>`; others: `git diff <since>..HEAD`),
-  with the findings it names quoted, "Confirm each is closed, and find what this
-  change broke". The angles get the same delta, not the whole branch: the
-  rest was reviewed already.
+- **delta**, when the change since the last review is at most a quarter of
+  the branch's lines, whichever stage sent the round back (verify and test
+  review send rounds too): review `<since>..HEAD` (Codex: `--base <since>`;
+  others: `git diff <since>..HEAD`) as new code, "Find what this change
+  broke", with the findings it names quoted, "Confirm each is closed". The
+  angles get the same delta, not the whole branch: the rest was reviewed
+  already, and they can still read any file the change reaches.
 - **full**, otherwise: the blind review above, as the first time.
 
 The script refuses a pass while

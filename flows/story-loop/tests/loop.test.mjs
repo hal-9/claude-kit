@@ -1103,18 +1103,18 @@ test('a later attempt keeps its browser passes only when nothing but tests chang
   assert.deepEqual(verifyCarry({ checks, checksRevision: 1, environment: 'http://127.0.0.1:4000', prior, delta: [], tasks }).carry, [])
 })
 
-test('a second review of a small fix in the named files reviews the delta; anything else is full and blind', () => {
+test('a later review covers what changed since the last one when that is small, whoever sent the round back; anything else is full and blind', () => {
   const findings = [{ id: 'r1', file: 'app/x.rb:12', verdict: 'fixed', commit: 'abc1234' }, { id: 'r2', file: 'app/old.rb', verdict: 'fixed', commit: 'fff0000' }, { id: 'r3', verdict: 'rejected', file: 'app/y.rb' }]
   const delta = (files, lines = 10) => ({ files, lines, commits: ['abc1234deadbeef'] })
   const scope = (d, f = findings) => reviewScope({ prior: { commit: 'p1' }, delta: d, branchLines: 100, findings: f })
-  assert.deepEqual(scope(delta(['app/x.rb', 'spec/x_spec.rb'])), { scope: 'delta', since: 'p1', confirm: ['r1'], why: 'the fix stays in the files of r1 and is 10 of 100 lines' })
-  // a finding fixed in an earlier round does not widen what this fix may touch
-  assert.equal(scope(delta(['app/old.rb'])).scope, 'full')
-  // code no finding named, a fix past a quarter of the branch, no finding sent back, no prior review
-  assert.equal(scope(delta(['app/x.rb', 'app/y.rb'])).scope, 'full')
+  assert.deepEqual(scope(delta(['app/x.rb', 'spec/x_spec.rb'])), { scope: 'delta', since: 'p1', confirm: ['r1'], why: 'the change since the last review is 10 of 100 lines; it closes r1' })
+  // code no finding named (a round sent back by verify or the mutants) is reviewed as new code, in the delta
+  assert.deepEqual(scope(delta(['app/x.rb', 'app/y.rb'])), { scope: 'delta', since: 'p1', confirm: ['r1'], why: 'the change since the last review is 10 of 100 lines; it closes r1' })
+  assert.deepEqual(scope(delta(['app/old.rb']), [findings[2]]), { scope: 'delta', since: 'p1', confirm: [], why: 'the change since the last review is 10 of 100 lines' })
+  // a change past a quarter of the branch, no prior review, no comparable commit
   assert.equal(scope(delta(['app/x.rb'], 26)).scope, 'full')
-  assert.equal(scope(delta(['app/x.rb']), [findings[2]]).scope, 'full')
   assert.equal(reviewScope({ delta: delta(['app/x.rb']), branchLines: 100, findings }).scope, 'full')
+  assert.equal(scope(null).scope, 'full')
 })
 
 test('verify carries over earlier passes when the fix changed only tests, and refuses a forged carry', () => {

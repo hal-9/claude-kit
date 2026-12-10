@@ -54,7 +54,7 @@ Each stage name links to the instructions the agent follows for it. The agent do
 
 - **Evidence belongs to one exact code tree.** A later change to the code makes it stale, and the stage runs again. A commit that changes only tests keeps the browser passes (marked *carried*); the new tests get a review of their own, and every mutant runs again.
 - **In the first round the second review goes first.** It is the stage that most often sends work back, and a round back discards the mutants' and the browser's work. So the conductor is told to start the other two once the review's triage sends nothing back, and all three at once for a `light` story. This order is an instruction, not a gate.
-- **A small fix gets a small review.** When a fix stays in the files of the findings sent back and is at most a quarter of the branch's lines, the second review reads only the fix.
+- **A small change gets a small review.** When what changed since the last review is at most a quarter of the branch's lines, the second review reads only that change, whichever stage sent the round back.
 - **Two rounds back, then no more.** The script refuses a third. What is still open is parked and heads the report; only a blocker stops the run. A change you ask for yourself does not count toward the two.
 
 ### Lanes

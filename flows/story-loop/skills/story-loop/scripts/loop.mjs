@@ -1066,22 +1066,21 @@ export function verifyCarry({ checks = [], checksRevision = 0, environment = nul
 }
 
 // prior: the last attempt's recorded review ({ commit }). delta: { files, lines, commits } since it;
-// branchLines: lines changed on the whole branch. Findings sent back since then name the files a fix may touch.
+// branchLines: lines changed on the whole branch. Findings sent back since then are confirmed closed.
+// The rest of the branch was reviewed already; a small change since is reviewed as new code, whichever
+// stage sent the round back (verify and the mutants send rounds too). Reviewers still read the whole repo.
+// ponytail: size is the only guard; a change past a quarter of the branch gets the full blind review again.
 export function reviewScope({ prior = null, delta = null, branchLines = 0, findings = [] }) {
   const full = why => ({ scope: 'full', why })
   if (!prior?.commit) return full('first review of this story')
   if (!delta) return full('the reviewed commit cannot be compared with HEAD')
   if (delta.files.length && delta.files.every(isTestFile))
     return { scope: 'delta', since: prior.commit, confirm: [], why: 'only tests changed since the last review; review the new tests as code' }
+  if (delta.lines * 4 > branchLines) return full(`the change since the last review (${delta.lines} lines) is more than a quarter of the branch (${branchLines} lines)`)
   const sent = findings.filter(f => f.verdict === 'fix_requested' ||
     (f.verdict === 'fixed' && delta.commits.some(c => f.commit && c.startsWith(String(f.commit)))))
-  if (!sent.length) return full('no finding was sent back to build since the last review')
-  const named = new Set(sent.map(f => String(f.file ?? '').replace(/:\d.*$/, '')).filter(Boolean))
-  const outside = delta.files.filter(f => !isTestFile(f) && !named.has(f))
-  if (outside.length) return full(`the fix touched code no finding named: ${outside.join(', ')}`)
-  if (delta.lines * 4 > branchLines) return full(`the fix (${delta.lines} lines) is more than a quarter of the branch (${branchLines} lines)`)
   return { scope: 'delta', since: prior.commit, confirm: sent.map(f => f.id),
-    why: `the fix stays in the files of ${sent.map(f => f.id).join(', ')} and is ${delta.lines} of ${branchLines} lines` }
+    why: `the change since the last review is ${delta.lines} of ${branchLines} lines${sent.length ? `; it closes ${sent.map(f => f.id).join(', ')}` : ''}` }
 }
 
 // What changed between an earlier commit and HEAD; null when that commit is not in this history.
@@ -2965,7 +2964,7 @@ function command(root, run, verb, args) {
   if (verb === 'start' && stage === 'second_review') {
     const { id, commit, scope } = next.stages.second_review.request
     console.log(`review request: ${id}  for commit ${commit?.slice(0, 12)}  (record the answer with: loop.mjs review <reviewer> <file> --request ${id})`)
-    if (scope?.scope === 'delta') console.log(`review scope: delta since ${scope.since.slice(0, 12)}; confirm ${scope.confirm.join(', ')} are closed and look for what the fix broke (${scope.why})`)
+    if (scope?.scope === 'delta') console.log(`review scope: delta since ${scope.since.slice(0, 12)}; ${scope.confirm.length ? `confirm ${scope.confirm.join(', ')} are closed, ` : ''}review the change as new code and look for what it broke (${scope.why})`)
     else if (scope) console.log(`review scope: full, blind (${scope.why})`)
     const brief = angleBrief(next, readSignoff(root, next), id)
     if (brief) {
