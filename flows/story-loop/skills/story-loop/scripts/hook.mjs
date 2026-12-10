@@ -30,7 +30,7 @@ export const PROFILES = {
 // Commands with an effect outside this machine. With an unreadable state they are refused.
 const OUTWARD = /\bgit\b[^\n;&|]*\spush\b|\bgh\b[^\n;&|]*\b(pr|api|issue|release)\b/
 // Running a script that writes the run, not reading or grepping one (`grep x github.mjs` is no write).
-const LOOP_WRITE = /\bnode\b[^\n;&|]*loop\.mjs["']?\s+(start|pass|skip|block|wait|back|put|checks|note|end|review|mutant|quality|finding|reopen|verification|angles|walkthrough|signoff|handled|diagnostics|park|story|steer)\b|\bnode\b[^\n;&|]*\b(publish|github|mutate|quality)\.mjs/
+const LOOP_WRITE = /\bnode\b[^\n;&|]*loop\.mjs["']?\s+(start|pass|skip|block|wait|back|put|checks|note|end|review|mutant|quality|finding|reopen|verification|angles|walkthrough|signoff|handled|diagnostics|park|story|steer|batch)\b|\bnode\b[^\n;&|]*\b(publish|github|mutate|quality)\.mjs/
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 
 // A shell command split into its simple commands (at ; && || | and newlines), quotes and
@@ -102,7 +102,7 @@ export function checkTool(tool, ti = {}) {
 
 // What a worker may not do: the conductor's moves. It runs tests and the loop's measuring
 // tools when its brief says so; it never records a gate, commits, publishes or starts agents.
-const WORKER_LOOP = /\bnode\b[^\n;&|]*\b(?:loop\.mjs["']?\s+(?:start|pass|skip|block|wait|back|put|checks|note|end|review|mutant|quality|finding|signoff|walkthrough|verification|angles|reopen|acquire|handled|followup|continue|park|story|init)\b|publish\.mjs|github\.mjs)/
+const WORKER_LOOP = /\bnode\b[^\n;&|]*\b(?:loop\.mjs["']?\s+(?:start|pass|skip|block|wait|back|put|checks|note|end|review|mutant|quality|finding|signoff|walkthrough|verification|angles|reopen|acquire|handled|followup|continue|park|story|init|batch)\b|publish\.mjs|github\.mjs)/
 export function workerProblem(tool, ti = {}) {
   if (tool === 'Agent' || tool === 'Task') return 'story-loop: a worker does not start agents; report back and the conductor delegates.'
   if (tool !== 'Bash') return null

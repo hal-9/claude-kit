@@ -40,7 +40,8 @@ test('merging and marking ready are refused in every plain spelling', () => {
 test('one lifecycle step per Bash call: auto mode denies a compound command unless every part is allowed', () => {
   for (const cmd of ['git commit -m x && node publish.mjs', 'node loop.mjs pass build "ok" && node loop.mjs start quality',
     'node github.mjs ready; node github.mjs copilot-request', 'git add a && git commit -m "x" && node /p/scripts/publish.mjs',
-    'node loop.mjs put lane \'{"lane":"light"}\'\nnode loop.mjs pass contract "signed"'])
+    'node loop.mjs put lane \'{"lane":"light"}\'\nnode loop.mjs pass contract "signed"',
+    'node loop.mjs batch \'[["finding","r1","parked","x"]]\' && git commit -m x'])
     assert.match(stepsProblem(cmd), /one lifecycle step per Bash call/, cmd)
   for (const cmd of ['node loop.mjs pass build "a && b; c"', 'cd /repo && node loop.mjs status', 'node loop.mjs start build 2>&1 | tail -5',
     'git add a b && git commit -m "x"', 'node loop.mjs status && node loop.mjs inbox', 'git commit -m "x" <<EOF\nnode publish.mjs\nEOF'])
@@ -437,7 +438,7 @@ test('GitHub tools that write around the publisher are refused, and a worker mak
   assert.ok(checkTool('mcp__github__create_pull_request_review', { event: 'APPROVE' }))
   assert.equal(checkTool('mcp__github__get_pull_request'), null)
   for (const command of ['node /x/scripts/publish.mjs', 'node /x/scripts/loop.mjs pass build "done"', 'node /x/scripts/github.mjs ready', 'git commit -am wip',
-    'node /x/scripts/loop.mjs skip verify "human: said so"'])
+    'node /x/scripts/loop.mjs skip verify "human: said so"', 'node /x/scripts/loop.mjs batch \'[["finding","r1","parked","x"]]\''])
     assert.ok(workerProblem('Bash', { command }), command)
   assert.ok(workerProblem('Agent', { subagent_type: 'story-loop:worker-haiku' }))
   for (const command of ['bin/rspec spec/models', 'node /x/scripts/mutate.mjs --explore a.js', 'node /x/scripts/loop.mjs status', 'git diff'])

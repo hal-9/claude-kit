@@ -118,7 +118,13 @@ when this skill loaded). `LOOP status` prints every stage and which one is next.
 10. **One lifecycle step per Bash call, and a denial is reported, never
    worked around.** A commit, a `LOOP` move or `put`, a `PUBLISH` and a `GH`
    call each go in a Bash call of their own; never chain them with `&&`, `;`,
-   `|` or a newline (the hook refuses two in one call). Under auto mode a
+   `|` or a newline (the hook refuses two in one call). Records that come
+   together (a triage's verdicts, a round's reviews, several `put`s) go in
+   one call instead: `LOOP batch '[["finding","r1","parked","<why>"],["put","tasks","<json>"]]'`
+   takes `finding`, `put`, `note`, `review` and `angles`, runs them in order
+   and stops at the first refusal, naming what landed. Every turn re-reads
+   the whole conversation, so one call for eight verdicts is cheaper than
+   eight. Moves (`start`, `pass`, `back`, `wait`…) stay one per call. Under auto mode a
    compound command runs without asking only when every part of it is
    allowed, and a chain that is denied half way leaves you guessing which step
    landed. When a permission prompt or the auto-mode classifier denies a

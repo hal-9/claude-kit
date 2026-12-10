@@ -2347,6 +2347,7 @@ function main(argv) {
   if (verb === 'diagnostics') return diagnostics(root, run, args)
   // The hook does the actual acquire, because only it knows the session id.
   if (verb === 'acquire') return console.log(status(run, root))
+  if (verb === 'batch') return batch(root, args)
   const started = Date.now()
   // Every command that can change the run leaves one record: what was asked and whether it was accepted or refused, and why.
   try {
@@ -2362,6 +2363,32 @@ function main(argv) {
   }
 }
 const MOVES = new Set(['start', 'pass', 'skip', 'block', 'wait', 'back', 'reopen'])
+// Several records in one call: a triage of eight findings is one conductor turn, not eight,
+// and every turn re-reads the whole conversation. In order; the first refusal stops it and the
+// output says what landed and what did not run. Stage moves stay one per call.
+const BATCHABLE = ['finding', 'put', 'note', 'review', 'angles']
+function batch(root, args) {
+  let ops = null
+  try { ops = JSON.parse(args[0]) } catch {}
+  Array.isArray(ops) && ops.length && ops.every(o => Array.isArray(o) && o.length && o.every(a => typeof a === 'string')) ||
+    fail('usage: loop.mjs batch \'[["finding","r1","parked","<why>"],["put","tasks","<json>"]]\' (an array of commands, each as its words)')
+  const other = ops.find(o => !BATCHABLE.includes(o[0]))
+  if (other) fail(`batch takes ${BATCHABLE.join(', ')}; "${other[0]}" is its own call`)
+  const label = (o, i) => `op ${i + 1} (${o.slice(0, 2).join(' ')})`
+  for (const [i, [verb, ...args]] of ops.entries()) {
+    const started = Date.now()
+    try {
+      command(root, load(root), verb, args)
+      record(root, 'cli', { verb, outcome: 'accepted', args, batch: i + 1, elapsed_ms: Date.now() - started })
+    } catch (error) {
+      record(root, 'cli', { verb, outcome: 'rejected', reason: error.message, args, batch: i + 1, elapsed_ms: Date.now() - started })
+      try { emit(root, frictionEvent('refused', current(load(root)), `loop.mjs ${verb}`, error.message)) } catch {}
+      const rest = ops.slice(i + 1).map((o, j) => label(o, i + 1 + j))
+      fail([`${i} of ${ops.length} recorded`, `${label(ops[i], i)} refused: ${error.message}`, rest.length ? `not run: ${rest.join(', ')}` : null].filter(Boolean).join('\n'))
+    }
+  }
+  console.log(`${ops.length} of ${ops.length} recorded`)
+}
 // The board runs from here on, and the address is in the output the agent just read.
 function tellBoard(root, needs) {
   if (!root) return

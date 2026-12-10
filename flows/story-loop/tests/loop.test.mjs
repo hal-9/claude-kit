@@ -1221,6 +1221,27 @@ test('one finding changes without restating the list, and a partial list never d
   assert.equal(load(dir).tasks[0].attempt, 1)
 })
 
+test('batch records several findings and puts in one call, in order, and says where a refusal stopped it', () => {
+  const { dir, commit } = repo()
+  const fix = commit('b.txt', 'fix')
+  withRun(dir, { findings: [{ id: 'r1', severity: 'major', verdict: 'open' }, { id: 'r2', severity: 'minor', verdict: 'open' }, { id: 'r3', severity: 'minor', verdict: 'open' }] })
+  const ok = cli(dir, 'batch', JSON.stringify([['finding', 'r1', 'fixed', '--commit', fix], ['finding', 'r2', 'parked', 'a scope question'], ['put', 'tasks', '[{"id":"t1","status":"accepted"}]']]))
+  assert.equal(ok.status, 0, ok.stderr)
+  assert.match(ok.stdout, /3 of 3 recorded/)
+  assert.deepEqual(load(dir).findings.map(f => f.verdict), ['fixed', 'parked', 'open'])
+  assert.equal(load(dir).tasks[0].id, 't1')
+  // A refusal stops the batch: what came before it stands, what follows does not run, and the output names each.
+  const half = cli(dir, 'batch', JSON.stringify([['finding', 'r3', 'parked', 'later'], ['finding', 'r9', 'fixed'], ['note', 'done', 'n1', 'x']]))
+  assert.equal(half.status, 1)
+  assert.match(half.stderr, /1 of 3 recorded.*\n.*op 2 \(finding r9\) refused: no finding "r9"[\s\S]*not run: op 3 \(note done\)/)
+  assert.equal(load(dir).findings[2].verdict, 'parked')
+  // Stage moves stay one per call, and nothing runs when one is in the list.
+  const move = cli(dir, 'batch', JSON.stringify([['finding', 'r1', 'parked', 'x'], ['pass', 'build', 'done']]))
+  assert.match(move.stderr, /batch takes finding, put, note, review, angles; "pass" is its own call/)
+  assert.equal(load(dir).findings[0].verdict, 'fixed')
+  assert.match(cli(dir, 'batch', 'not json').stderr, /usage: loop\.mjs batch/)
+})
+
 test('a browser pass stands when only tests were committed since, a review does not, and a resumed review keeps its answer', () => {
   const { dir, commit, report, requestId } = atVerify()
   const req = requestId(cli(dir, 'start', 'verify').stdout)
