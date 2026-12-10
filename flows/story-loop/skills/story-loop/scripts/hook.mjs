@@ -205,6 +205,22 @@ const knownModel = sessionId => { try { return readFileSync(modelFile(sessionId)
 const untested = model => `story-loop: the conductor was tested with ${conductorName(model)}; this session is on ${model}. ` +
   'The run goes on, but the guards cannot make a weaker model judge well: read the contract, the triage and the report closely.'
 const warn = message => console.log(JSON.stringify({ systemMessage: message }))
+// What the session carried before any work: the first answer's context (system prompt, tools,
+// connector instructions, memory). The conductor pays it again on every one of its ~400 turns.
+// ponytail: a fixed line; 60k leaves room for the harness and the skill, not for a dozen chat connectors.
+const HEAVY_START = 60000
+export function startTokens(transcriptPath) {
+  let lines = []
+  try { lines = readFileSync(transcriptPath, 'utf8').split('\n') } catch { return null }
+  for (const line of lines) {
+    let e; try { e = JSON.parse(line) } catch { continue }
+    const u = e?.type === 'assistant' && e.message?.usage
+    if (u) return (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)
+  }
+  return null
+}
+const heavyStart = tokens => `story-loop: this session starts at ${Math.round(tokens / 1000)}k tokens before any work, and the conductor pays that again on every turn. ` +
+  'For the next run, start the session with the chat connectors it does not use turned off (Slack, Gmail, Drive, Calendar, meeting notes…).'
 
 // Returns why a delegation is refused during a run, or null. The plugin's own
 // workers carry their model in their definition; anything else must name one.
@@ -361,7 +377,9 @@ function main() {
   if (root) DENIED = { root, tool: input.tool_name ?? null, tool_use_id: input.tool_use_id ?? null }
   if (event === 'PreToolUse' && input.tool_name === 'Bash' && !input.agent_id && /loop\.mjs["']?\s+(init|followup|continue|start)\b/.test(command)) {
     const model = knownModel(input.session_id)
-    if (model && !isConductorModel(model)) warn(untested(model))
+    const tokens = /loop\.mjs["']?\s+(init|followup|continue)\b/.test(command) && input.transcript_path ? startTokens(input.transcript_path) : null
+    const notes = [model && !isConductorModel(model) ? untested(model) : null, tokens > HEAVY_START ? heavyStart(tokens) : null].filter(Boolean)
+    if (notes.length) warn(notes.join('\n'))
   }
 
   if (!root) return

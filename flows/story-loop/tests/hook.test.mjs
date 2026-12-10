@@ -196,6 +196,23 @@ test('work is delegated to the story-loop agents, whose names carry their model,
   assert.match(checkAgent({ subagent_type: 'story-loop:advisor-fable', model: 'opus' }), /defined on fable/)
 })
 
+test('a run that starts in a heavy session is told what every turn pays, never refused', () => {
+  const root = mkdtempSync(join(tmpdir(), 'sl-base-'))
+  const transcript = tokens => {
+    const file = join(root, `t${tokens}.jsonl`)
+    const turn = (id, read) => JSON.stringify({ type: 'assistant', message: { id, usage: { input_tokens: 3, cache_creation_input_tokens: 1000, cache_read_input_tokens: read } } })
+    writeFileSync(file, [JSON.stringify({ type: 'user', message: { content: 'go' } }), turn('m1', tokens - 1003), turn('m2', tokens + 50000)].join('\n'))
+    return file
+  }
+  const warning = r => r.stdout ? JSON.parse(r.stdout).systemMessage ?? '' : ''
+  const heavy = fire(root, { ...bash('node /x/scripts/loop.mjs init SC-1'), transcript_path: transcript(110000) })
+  assert.equal(heavy.status, 0)
+  assert.match(warning(heavy), /starts at 110k tokens before any work.*connectors/)
+  assert.equal(warning(fire(root, { ...bash('node /x/scripts/loop.mjs init SC-1'), transcript_path: transcript(40000) })), '')
+  // once per run: a stage start in the same session says nothing
+  assert.equal(warning(fire(root, { ...bash('node /x/scripts/loop.mjs start build'), transcript_path: transcript(110000) })), '')
+})
+
 test('an untested conductor model is warned about, never refused', () => {
   const root = mkdtempSync(join(tmpdir(), 'sl-model-'))
   const as = (session_id, input) => fire(root, { session_id, ...input })

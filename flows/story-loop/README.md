@@ -224,6 +224,7 @@ It checks every prerequisite, says what is missing and what it is for, and walks
 ```
 
 - **Model.** Switch the session to Opus 5.5 first (`/model`): the conductor was tested on it. Another model still runs, with a warning when the run starts.
+- **A lean session.** The conductor takes about 400 turns, and each one re-reads everything the session started with. Turn off the chat connectors a run does not use (Slack, Gmail, Drive, Calendar, meeting notes) before you start; the run warns when the session starts above 60k tokens.
 - **First run.** Pick a small story with a page to test.
 - **A new session.** A run belongs to the session that drives it. Run `/story-loop` again in the new session: it takes the run over once the old session has been quiet for 15 minutes, or at once when you say so.
 - **A second story.** While one run is active, `/story-loop SC-12346` sets up a worktree beside the checkout (`<repo>-story-loop/sc-12346`) with the untracked files `.devloops` lists for it, `node_modules` linked, and its own board and app ports. Open a new session in that folder and run the command there. Both runs write to one ledger. When the test database is shared it says so: the two runs must then not run Rails specs at the same time.
