@@ -20,6 +20,11 @@ from a later stage, the task is only the defects named in the `back` reason.
    (`design` in the check list): read it with the Figma MCP
    (`get_design_context`, `get_screenshot`) and put its sizes, spacing,
    colours and copy into the brief; verify fails the check on any deviation.
+   A check with a prototype (`design.kind: prototype`, an HTML or Artifact
+   mock-up) counts the same: open it (`read_artifact` for a claude.ai
+   artifact) and put its visible text word for word, its states and its
+   controls into the brief. Verify holds the page to the prototype, so a
+   wording the brief left out comes back as a round.
    Any task that touches HTML, CSS or client-side JS: run the
    `modern-web-guidance` skill once, before writing the briefs, and put the
    patterns it returns into them as concrete specs (the native element or API
