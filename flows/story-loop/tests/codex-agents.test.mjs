@@ -12,7 +12,7 @@ test('codex-agents writes one Codex agent per story-loop agent, on its Codex nam
   const dir = mkdtempSync(join(tmpdir(), 'sl-codex-agents-'))
   const out = spawnSync('node', [SCRIPT, '--dir', dir], { encoding: 'utf8' })
   assert.equal(out.status, 0, out.stderr)
-  assert.deepEqual(readdirSync(dir).sort(), ['advisor-sol.toml', 'angle-sol.toml', 'verifier-sol.toml', 'worker-astra.toml', 'worker-luna.toml', 'worker-sol-max.toml', 'worker-sol.toml'])
+  assert.deepEqual(readdirSync(dir).sort(), ['advisor-sol.toml', 'angle-astra.toml', 'angle-sol.toml', 'verifier-sol.toml', 'worker-astra.toml', 'worker-luna.toml', 'worker-sol-max.toml', 'worker-sol.toml'])
   const luna = readFileSync(join(dir, 'worker-luna.toml'), 'utf8')
   assert.match(luna, /^name = "worker-luna"$/m)
   assert.match(luna, /^model = "gpt-6-luna"$/m)

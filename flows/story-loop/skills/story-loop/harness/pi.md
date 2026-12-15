@@ -18,7 +18,7 @@ When this session runs in pi (the story-loop pi package is installed:
    | `worker-opus` | `worker-large` |
    | `worker-opus-max` | `worker-max` |
    | `verifier-opus` | `verifier` |
-   | `angle-opus` | `angle` |
+   | `angle-opus`, `angle-sonnet` | `angle` |
    | `advisor-fable` | `advisor` |
 
 3. **An agent's report comes back as the tool's result**: the call waits for

@@ -16,6 +16,7 @@ import { appendLedger, readLedger, summary as ledgerSummary, lessons as ledgerLe
 import { acquire } from './lease.mjs'
 import { readDevloops, configReport } from './devloops.mjs'
 import { reportDraft, SLOT } from './report-draft.mjs'
+import { anglePlan, angleTrigger, anchorProblem, anchorDecides } from './angles.mjs'
 
 export const GRAPH = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'graph.json'), 'utf8'))
 // Each stage's instructions are a file of their own, read when the stage starts (SKILL.md keeps what holds across stages).
@@ -1233,6 +1234,8 @@ export const sourceFindings = (reviewer, data) => data.angles.flatMap(a => a.fin
   id: `${reviewer}/${a.angle}/${f.id}`, angle: a.angle, severity: f.severity, title: String(f.title).slice(0, 300),
   file: typeof f.file === 'string' ? f.file : null, line: Number.isInteger(f.line) ? f.line : null,
   ...(typeof f.body === 'string' && f.body.trim() ? { body: f.body.slice(0, 2000) } : {}),
+  // What a standards finding rests on (angles.mjs anchorProblem checks it; it is not kept on the finding).
+  ...(f.rule && typeof f.rule === 'object' ? { rule: f.rule } : {}), ...(typeof f.smell === 'string' ? { smell: f.smell } : {}),
 })))
 // What every angle is told besides its prompt and the diff (sc-159631: 18 of 22 angle findings were
 // rejected, most for re-raising a finding an earlier round had rejected or for arguing with a decision
@@ -2538,7 +2541,16 @@ function command(root, run, verb, args) {
       // Source findings become findings to triage, as the reviewer wrote them: none is retyped from memory.
       const known = new Set((r.findings ?? []).flatMap(f => f.sources ?? []))
       let k = (r.findings ?? []).length
-      const added = sources.filter(f => !known.has(f.id)).map(f => ({ id: `r${++k}`, source: reviewer, sources: [f.id], severity: f.severity, title: f.title, file: f.file, line: f.line, ...(f.body ? { body: f.body } : {}), verdict: 'open' }))
+      // A finding that points at nothing checkable is settled here when it is minor, and flagged when it claims
+      // to be serious (a blocker is rejected only with evidence that it is wrong): see angles.mjs anchorProblem.
+      const before = file => { try { gitIn(root)('cat-file', '-e', `${request.merge_base}:${file}`); return true } catch { return false } }
+      const added = sources.filter(f => !known.has(f.id)).map(f => {
+        let why = anchorProblem(root, f, f.angle)
+        // A file this change deleted is still something a finding can be about.
+        if (why && /is not in this code$/.test(why) && !f.rule && f.file && before(f.file)) why = null
+        return { id: `r${++k}`, source: reviewer, sources: [f.id], severity: f.severity, title: f.title, file: f.file, line: f.line, ...(f.body ? { body: f.body } : {}),
+          ...(why && anchorDecides(f.severity) ? { verdict: 'rejected', note: `not sent to triage: ${why}`, auto: 'anchor' } : { verdict: 'open', ...(why ? { anchor: why } : {}) }) }
+      })
       return { ...r, reviewer, review, reviews: [...(r.reviews ?? []), review], findings: [...(r.findings ?? []), ...added] }
     })
     const v = next.review
@@ -2547,7 +2559,8 @@ function command(root, run, verb, args) {
     console.log(`review by ${reviewer} recorded for ${v.commit?.slice(0, 7)} (request ${v.request})`)
     if (v.structured && v.sources.length) {
       console.log(`${v.sources.length} source finding${v.sources.length === 1 ? '' : 's'} added for triage: loop.mjs finding <id> <verdict> "<note>" (repeats: loop.mjs finding <id> duplicate --of <canonical>)`)
-      for (const x of next.findings.filter(x => x.sources?.some(src => v.sources.includes(src)))) console.log(`  ${x.id} ← ${x.sources.map(src => src.replace(/@.*$/, '')).join(', ')}  ${x.title}`)
+      for (const x of next.findings.filter(x => x.sources?.some(src => v.sources.includes(src))))
+        console.log(`  ${x.id} ← ${x.sources.map(src => src.replace(/@.*$/, '')).join(', ')}  ${x.title}${x.auto === 'anchor' ? `  [rejected, ${x.note}]` : x.anchor ? `  [check first: ${x.anchor}]` : ''}`)
     }
     if (!v.structured) console.log(`free text is not read as "no findings": record a structured transcription with "transcribes":"${sha256}" for the same request`)
     return
@@ -2955,7 +2968,16 @@ function command(root, run, verb, args) {
         let branchLines = 0
         try { branchLines = changedSince(root, git('merge-base', diffBase(git, r.base), 'HEAD'))?.lines ?? 0 } catch {}
         const scope = reviewScope({ prior, delta: prior ? changedSince(root, prior.commit) : null, branchLines, findings: r.findings ?? [] })
-        moved.stages.second_review.request = { id: `${runKey(r)}-r${attempt}-${randomUUID().slice(0, 8)}`, attempt, tree, commit: headCommit(root), merge_base: subjectOf(root, r, tree).merge_base, at: new Date().toISOString(), scope }
+        // Which angles this diff can concern, and the model each has earned here: decided now, from the
+        // changed files and the ledger, before an agent is spent on an answer the loop can already give.
+        let plan = null
+        try {
+          const files = changedSince(root, scope.scope === 'delta' ? scope.since : git('merge-base', diffBase(git, r.base), 'HEAD'))?.files ?? null
+          const repo = readDevloops(root).angles.filter(a => a.prompt && a.enabled)
+          const named = [{ name: 'standards', prompt: null }, ...repo.filter((a, i) => repo.findIndex(x => x.name === a.name) === i && a.name !== 'standards')]
+          if (files) plan = anglePlan({ angles: named, files, entries: readLedger(root), rule: GRAPH.angles?.probation })
+        } catch { /* no plan: every angle runs, as before */ }
+        moved.stages.second_review.request = { id: `${runKey(r)}-r${attempt}-${randomUUID().slice(0, 8)}`, attempt, tree, commit: headCommit(root), merge_base: subjectOf(root, r, tree).merge_base, at: new Date().toISOString(), scope, ...(plan ? { plan } : {}) }
       }
     }
     if (verb === 'pass') Object.assign(moved.stages[stage], passStamp(root, stage, r))
@@ -3002,6 +3024,19 @@ function command(root, run, verb, args) {
       const d = writeDiff(root, next, { since: scope?.scope === 'delta' ? scope.since : null, name: `diff-${id}` })
       console.log(`review diff: ${d.file}  (${d.stat}; give reviewers and angles this path, not the diff's text)`)
     } catch {}
+    const plan = next.stages.second_review.request.plan ?? []
+    const skipped = plan.filter(a => !a.run)
+    // An angle the diff cannot concern is answered by the loop, on the record like any other answer, once per request.
+    if (skipped.length && !(next.reviews ?? []).some(v => v.request === id && v.reviewer === 'loop')) {
+      const file = join(runDir(root, next), `angles-not-applicable-${id}.json`)
+      writeFileSync(file, JSON.stringify({ schema: REVIEW_SCHEMA, request: id, reviewer: 'loop', angles: skipped.map(a => ({ angle: a.name, status: 'no_op', note: a.why, findings: [] })) }, null, 2) + '\n')
+      try { command(root, load(root), 'review', ['loop', file, '--request', id]) } catch (error) { console.log(`the angles that do not apply could not be recorded (${error.message}); run them as usual`) }
+    }
+    if (plan.length) {
+      console.log('angles for this review, decided from the changed files and the ledger:')
+      for (const a of plan) console.log(`  ${a.name.padEnd(20)} ${a.run ? `run on story-loop:angle-${a.tier}` : 'does not apply (recorded)'}  — ${a.why}`)
+      console.log(`name the ones that run: loop.mjs angles ${plan.filter(a => a.run).map(a => a.name).join(' ')}`)
+    }
     const brief = angleBrief(next, readSignoff(root, next), id)
     if (brief) {
       const file = join(runDir(root, next), `angle-brief-${id}.md`)

@@ -4,6 +4,7 @@
 // found, so a typo shows before a run instead of as an angle that silently never ran.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { angleTrigger } from './angles.mjs'
 
 // ponytail: a YAML subset (block maps and lists, block scalars, quoted and plain scalars, flow
 // lists of scalars): the shapes dev-loops documents. Anchors, tags and multi-document files are
@@ -217,7 +218,7 @@ export function configReport(c) {
   const builtin = c.angles.filter(a => !a.prompt)
   const lines = [`${c.file}: what story-loop takes from it`, '',
     `Review angles the second review runs (${run.length}):`,
-    ...(run.length ? run.map(a => `  ${a.name}  (gates.${a.gate})  ${cut(a.prompt)}`) : ['  none']),
+    ...(run.length ? run.flatMap(a => { const t = angleTrigger(a.prompt); return [`  ${a.name}  (gates.${a.gate})  ${cut(a.prompt)}`, `      ${t ? `runs only when the diff touches: ${t.join(', ')}` : 'runs on every diff (its prompt opens with no "Only applies when the diff touches <paths>." sentence of paths alone)'}`] }) : ['  none']),
   ]
   if (off.length) lines.push(`Switched off (enabled: false): ${off.map(a => a.name).join(', ')}`)
   if (builtin.length) lines.push(`Not run, no prompt (dev-loops' own reviewers): ${[...new Set(builtin.map(a => a.name))].join(', ')}`)

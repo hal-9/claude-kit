@@ -27,7 +27,10 @@ is small and clear and a round is going back anyway; everything else is
 `rejected` with the reason or `parked` for the human review. The same holds in
 the review.
 
-Triage every finding against the actual code: the reviewers' findings are
+Triage every finding against the actual code (one the loop already rejected
+for pointing at nothing, `"auto": "anchor"`, needs no second look; one flagged
+with `anchor` claims to be serious but names a place that is not there: find
+what it meant first): the reviewers' findings are
 already recorded, so give each its verdict with `LOOP finding <id> <verdict> "<note>"`
 (`--commit <sha>` for a fix, `--severity <s>` when triage changes it). Findings
 from elsewhere (the browser, your own reading) are added with

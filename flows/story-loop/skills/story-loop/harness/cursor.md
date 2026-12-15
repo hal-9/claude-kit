@@ -17,7 +17,7 @@ the rules of `SKILL.md` hold with these swaps:
    | `worker-opus` | `story-loop-worker-large` |
    | `worker-opus-max` | `story-loop-worker-max` |
    | `verifier-opus` | `story-loop-verifier` |
-   | `angle-opus` | `story-loop-angle` |
+   | `angle-opus`, `angle-sonnet` | `story-loop-angle` |
    | `advisor-fable` | `story-loop-advisor` |
 
 3. **The second reviewer** is `claude -p` or `codex exec` when either is

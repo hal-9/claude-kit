@@ -88,8 +88,10 @@ function reviews(run) {
     ? `- ${by[v].length} ${v}:\n${by[v].map(f => `  - ${f.id} (${f.source ?? '?'}, ${f.severity ?? '?'}) ${cell(f.title, 110)}: ${cell(f.note, 200)}`).join('\n')}`
     : `- ${by[v].length} ${v}: ${by[v].map(f => f.id).join(', ')}`)
   const rounds = run.stages?.second_review?.attempt ?? 1
+  // The second reviewer is the last answer that is not an angle's or the loop's own "does not apply".
+  const reviewer = (run.reviews ?? []).findLast(v => !/^(?:angles?(?:[-_].*)?|loop)$/.test(v.reviewer))?.reviewer ?? run.reviewer ?? 'unknown'
   return [
-    `**Reviews:** second review by \`${run.reviewer ?? run.review?.reviewer ?? 'unknown'}\`${run.reviewer === 'codex' ? ' (another vendor)' : ''} over ${rounds} round(s)` +
+    `**Reviews:** second review by \`${reviewer}\`${reviewer === 'codex' ? ' (another vendor)' : ''} over ${rounds} round(s)` +
       `${Object.keys(answered).length ? `; angles: ${Object.entries(answered).map(([a, s]) => `${a} (${s})`).join(', ')}` : ''}` +
       `${run.copilot?.review ? `; Copilot reviewed \`${sha(run.copilot.review.commit)}\`` : ''}.`,
     lines.length ? `Findings:\n${lines.join('\n')}` : 'No findings.',

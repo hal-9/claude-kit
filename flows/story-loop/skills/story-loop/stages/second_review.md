@@ -51,14 +51,34 @@ When Codex is not set up, tell the human at sign-off which reviewer you will
 use and that they can install Codex or name another; do not stop the run for
 it.
 
+**The angle plan.** `LOOP start second_review` prints, under `angles for this
+review`, every angle with what the loop already decided from the changed files
+and the ledger, and why:
+
+- `does not apply (recorded)`: the angle's own prompt limits it to paths this
+  diff does not touch (its opening sentence "Only applies when the diff
+  touches <paths>", when that sentence is paths alone). The loop recorded the
+  angle's answer itself; do not start an agent for it.
+- `run on story-loop:angle-opus`: the normal case.
+- `run on story-loop:angle-sonnet`: in this repository the angle's findings
+  were rarely fixed (the line gives the count). It still runs, on the smaller
+  model. Tell the retro: such an angle is rewritten or dropped by a human, and
+  one that earns fixes again moves back by itself.
+
+Start exactly the agents the plan names, on the agent it names, and name the
+running ones with the `LOOP angles …` line it prints. The plan never touches
+the reviewer above: that review always runs, on the whole request.
+
 **The repo's own angles.** When the repo root has a `.devloops` file (the
 dev-loops config), `LOOP config` lists the angles to run, with their prompts
 (`LOOP config --json` for the full text, under `angles`, those with a `prompt`
-and `enabled: true`): checks this team wrote for failures it has shipped
-before (an out-of-diff caller, an N+1, a missing locale key). Do not read the
+and `enabled: true`) and what each is limited to: checks this team wrote for
+failures it has shipped before (an out-of-diff caller, an N+1, a missing
+locale key). Do not read the
 YAML yourself. When it prints problems, name them in the report; an angle it
-does not list does not run. Run each, in parallel
-with the reviewer above, as one `story-loop:angle-opus` given only: the angle's
+does not list does not run. Run each the plan says runs, in parallel
+with the reviewer above, as one `story-loop:angle-opus` (or `angle-sonnet`,
+as planned) given only: the angle's
 prompt verbatim, the commit and request id, the review diff's path, the
 angle brief's path (printed as `angle brief:`; the signed decisions, what was
 left out, and every earlier finding with its verdict and reason), and
@@ -75,9 +95,10 @@ files that document how code is written here: CLAUDE.md and AGENTS.md (root
 and the changed directories), CONTRIBUTING.md, CODING_STANDARDS.md,
 `.github/instructions/`, and the repo's review checklist when it has one (a
 `code-review` skill's aspects, say). Its prompt: "Report, per hunk, (a) every
-place the diff breaks a documented standard, citing the file and the rule;
-(b) these smells, each as a judgement call naming the smell and quoting the
-hunk: a name that does not say what it holds; the same logic in two hunks or
+place the diff breaks a documented standard, each with `"rule": {"file":
+"<the file that documents it>", "quote": "<the rule's own words>"}`;
+(b) these smells, each as a judgement call with `"smell": "<its name>"` and
+the hunk quoted: a name that does not say what it holds; the same logic in two hunks or
 files; a method that works on another object's data more than its own; the
 same few fields always passed together; a string or number standing in for a
 domain concept; the same switch on the same type in several places; one
@@ -89,6 +110,15 @@ formatting or naming taste beyond these, and no nits. A test repeating another
 is a smell only when it asserts nothing the other does not. Under 400 words." A
 standard broken is a finding like any other; a smell is at most `minor` unless
 it hides a defect. The adversarial reviewer stays blind: it gets no brief.
+
+**A finding has to point at something.** When an answer is recorded, the loop
+checks what it can without judgement: the file a finding names exists in this
+code (or did before the change) and has that line; a standards finding's
+quoted rule is in the file it names, or the finding names its smell. A `minor`,
+`nit` or `question` that fails this is recorded `rejected` with that reason and
+is not triaged (`[rejected, not sent to triage: …]` in the output). A `blocker`
+or `major` that fails it stays open and is flagged (`[check first: …]`): a
+serious claim is judged, never dropped for a wrong line number.
 
 **Every reviewer and angle answers in the structured form.** The answer is one
 JSON object, and the angle agents and the advisor are told to give exactly that:

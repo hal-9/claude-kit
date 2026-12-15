@@ -200,6 +200,7 @@ test('work is delegated to the story-loop agents, whose names carry their model,
   assert.equal(checkAgent({ subagent_type: 'worker-sonnet', model: 'sonnet' }), null)
   assert.equal(checkAgent({ subagent_type: 'story-loop:verifier-opus' }), null)
   assert.equal(checkAgent({ subagent_type: 'story-loop:angle-opus' }), null)
+  assert.equal(checkAgent({ subagent_type: 'story-loop:angle-sonnet' }), null)
   // Any other type shows its own name in the agent panel, not the model it spends.
   assert.match(checkAgent({ subagent_type: 'general-purpose', model: 'opus' }), /verifier-opus/)
   assert.match(checkAgent({ subagent_type: 'Explore', model: 'haiku' }), /names carry their model/)

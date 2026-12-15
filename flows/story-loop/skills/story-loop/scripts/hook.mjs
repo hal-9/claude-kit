@@ -25,7 +25,7 @@ const HEARTBEAT_MS = 60_000
 // advisor model: read-only judgment for the contract, triage, the retro.
 export const PROFILES = {
   'worker-haiku': 'haiku', 'worker-sonnet': 'sonnet', 'worker-opus': 'opus', 'worker-opus-max': 'opus', 'advisor-fable': 'fable',
-  'verifier-opus': 'opus', 'angle-opus': 'opus',
+  'verifier-opus': 'opus', 'angle-opus': 'opus', 'angle-sonnet': 'sonnet',
 }
 // Commands with an effect outside this machine. With an unreadable state they are refused.
 const OUTWARD = /\bgit\b[^\n;&|]*\spush\b|\bgh\b[^\n;&|]*\b(pr|api|issue|release)\b/

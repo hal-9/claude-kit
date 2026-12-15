@@ -20,6 +20,7 @@ hold with these swaps:
    | `worker-opus-max` | `worker-sol-max` |
    | `verifier-opus` | `verifier-sol` |
    | `angle-opus` | `angle-sol` |
+   | `angle-sonnet` | `angle-astra` |
    | `advisor-fable` | `advisor-sol` |
 
 4. **The second reviewer is Claude**, the other vendor here. Use reviewer 2 in

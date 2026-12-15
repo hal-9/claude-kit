@@ -24,6 +24,7 @@
   "parallel": [["second_review", "test_review", "verify"]],
   "maxRounds": 2,
   "copilotRequests": 3,
+  "angles": { "probation": { "runs": 3, "findings": 8, "fix_rate": 0.15, "window": 5 } },
   "lanes": {
     "light": { "diff_lines": 150, "mutants": { "max": 10, "exts": [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"] } },
     "standard": { "diff_lines": 600, "mutants": { "max": 25, "exts": null } },
@@ -42,6 +43,7 @@
         "worker-opus-max": { "name": "worker-sol-max", "model": "gpt-6-sol" },
         "verifier-opus": { "name": "verifier-sol", "model": "gpt-6-sol" },
         "angle-opus": { "name": "angle-sol", "model": "gpt-6-sol" },
+        "angle-sonnet": { "name": "angle-astra", "model": "gpt-6-astra" },
         "advisor-fable": { "name": "advisor-sol", "model": "gpt-6.2-sol" }
       }
     },

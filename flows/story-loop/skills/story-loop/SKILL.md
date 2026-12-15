@@ -100,7 +100,7 @@ when this skill loaded). `LOOP status` prints every stage and which one is next.
    its model so the agent panel shows what it spends: the four
    `story-loop:worker-*` agents for work (a search is `worker-haiku`),
    `story-loop:verifier-opus` for the browser, `story-loop:angle-opus` for a
-   review angle. A hook refuses any other agent type (`general-purpose`,
+   review angle (`angle-sonnet` where the second review's plan says so). A hook refuses any other agent type (`general-purpose`,
    `Explore`). On a model story-loop was not tested with, the hook warns the
    human when the run starts or the model switches; the run goes on. Do not
    switch models yourself mid-run (a switch also throws away the prompt

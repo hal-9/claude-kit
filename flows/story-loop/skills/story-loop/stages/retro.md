@@ -12,6 +12,12 @@ whatever its verdict: a rejected or parked comment still says what a colleague
 had to ask about. Name it in a lesson; `check: none` with a note is the honest
 answer when there is nothing to learn.
 
+**An angle on the smaller model is a lesson.** When this run's second review
+ran an angle on `angle-sonnet` (its findings were rarely fixed here), write
+one lesson for it, `check: review`: rewrite its prompt so it stops raising
+what gets rejected (name the two most common rejection reasons), or propose
+dropping it. The human decides; the loop only stopped paying Opus for it.
+
 **Friction counts too.** A run can go wrong without being corrected: a worker
 that fought a stale instruction, guessed a port, or retried a failing command
 until it passed. The run keeps a small count of that whether or not
