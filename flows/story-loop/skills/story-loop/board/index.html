@@ -3561,7 +3561,8 @@ function renderMap(map, { patterns = {}, open = null, count = () => 0, done = ()
   function pick(id) {
     M.sel = id
     const n = nodes.get(id), p = patterns[n.pattern?.id], changes = count(n)
-    const source = x => x.source ? el('a', { href: x.source.url, target: '_blank', rel: 'noopener noreferrer', text: x.source.title }) : null
+    const safeHref = u => /^https?:\/\//i.test(String(u ?? '')) ? String(u) : null
+    const source = x => x.source && safeHref(x.source.url) ? el('a', { href: safeHref(x.source.url), target: '_blank', rel: 'noopener noreferrer', text: x.source.title }) : x.source ? el('span', { text: x.source.title }) : null
     // A pattern is a choice with a cost; a practice is a rule the code follows or breaks; a gap is what the catalog has no word for.
     const side = [
       p ? el('div', { class: 'am-pattern' },
@@ -3673,7 +3674,7 @@ function renderSignoff() {
     (s.out?.length || s.assumptions?.length) ? fold('Not in this story', count((s.out?.length ?? 0) + (s.assumptions?.length ?? 0), 'line') + ([...(s.out ?? []), ...(s.assumptions ?? [])].some(changed) ? ' · changed' : ''), [
       s.out?.length ? el('ul', null, s.out.map(x => el('li', null, x, ' ', changed(x)))) : null,
       s.assumptions?.length ? [el('p', { class: 'hint', text: 'Assumed, not asked:' }), el('ul', null, s.assumptions.map(x => el('li', null, x, ' ', changed(x))))] : null]) : null,
-    s.screens?.length ? fold('Screens', count(s.screens.length, 'design'), el('ul', null, s.screens.map(x => el('li', null, el('a', { class: 'ext', href: x.url, target: '_blank', rel: 'noopener noreferrer', text: x.title }))))) : null,
+    s.screens?.length ? fold('Screens', count(s.screens.length, 'design'), el('ul', null, s.screens.map(x => el('li', null, /^https?:\/\//i.test(String(x.url ?? '')) ? el('a', { class: 'ext', href: x.url, target: '_blank', rel: 'noopener noreferrer', text: x.title }) : el('span', { text: x.title }))))) : null,
     s.setup?.length ? fold('Run setup', asks.length ? `${count(asks.length, 'answer')} needed` : carried === s.setup.length ? 'as the last run here · nothing needs you' : 'nothing needs you',
       el('dl', { class: 'so-setup' }, s.setup.flatMap(x => [el('dt', { text: x.label }), el('dd', { text: x.value }), x.same ? el('span', { class: 'chip', text: 'as last run' }) : el('span'),
         x.ask ? el('p', { class: 'q', text: x.ask }) : null])), { open: asks.length > 0, ask: asks.length > 0 }) : null,

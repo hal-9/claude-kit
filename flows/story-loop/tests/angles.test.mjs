@@ -128,3 +128,10 @@ test('anchorProblem never reads outside the checkout', () => {
   const { dir } = repo()
   assert.match(anchorProblem(dir, { file: '../../etc/passwd', line: 1 }, 'security'), /not in this code/)
 })
+
+test('globRegex expands wildcards inside brace alternatives without throwing', () => {
+  const re = globRegex('{*.js,app/**/*.rb}')
+  assert.ok(re.test('index.js'))
+  assert.ok(re.test('app/models/user.rb'))
+  assert.ok(!re.test('app/models/user.py'))
+})

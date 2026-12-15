@@ -60,13 +60,14 @@ export function usage(run, events) {
     return open.size > 1 ? 'parallel' : open.size ? [...open][0] : last
   }
   const from = Date.parse(run.started_at)
+  const until = run.recorded_at ? Date.parse(run.recorded_at) : Infinity
   const seen = new Map() // one API message is written once per content block, with the same usage
   const top = new Set(run.transcripts ?? [])
   let first = null // the conductor's first call: what the session carries before the run adds anything
   for (const file of files) for (const row of jsonl(file)) {
     const u = row.message?.usage
     const ts = Date.parse(row.timestamp)
-    if (row.type !== 'assistant' || !u || !(ts >= from)) continue
+    if (row.type !== 'assistant' || !u || !(ts >= from) || (Number.isFinite(until) && ts > until)) continue
     seen.set(row.message.id ?? `${file}:${row.uuid}`, { ts, model: row.message.model ?? 'unknown', u })
     if (top.has(file) && (!first || ts < first.ts)) first = { ts, context: (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) }
   }
@@ -122,7 +123,8 @@ export function ledgerEntry(root, run, { ended = false, now = new Date().toISOSt
     mutants: outcomes.length ? count(outcomes, o => o) : null,
     quality: run.evidence?.quality ? { flags: count(Object.values(run.evidence.quality.flags ?? {}), f => f.kind), size: run.evidence.quality.size } : null,
     checks: Array.isArray(run.checks) ? run.checks.length : null, reviewer: run.reviewer ?? null,
-    lessons: run.lessons ?? [], catalog_gaps: run.catalog_gaps ?? [], usage: usage(run, events),
+    lessons: run.lessons ?? [], catalog_gaps: run.catalog_gaps ?? [], usage: usage({ ...run, recorded_at: now }, events),
+    durations: stageDurations(events),
     cleanup: Array.isArray(run.cleanup) ? run.cleanup : null,
     decisions: decisionsOf(root, run),
     friction: { ...frictionCounts(events), items: Array.isArray(run.friction) ? run.friction.map(x => ({ id: x.id, what: x.what })) : null },

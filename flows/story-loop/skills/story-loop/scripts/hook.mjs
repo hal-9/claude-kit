@@ -7,7 +7,7 @@
 //   Stop           hand over notes; keep the conductor going until a stage waits, blocks or all pass
 //   SessionStart   / PostModelSwitch: remember the session's model; tell a new session about the run
 //   PreModelSwitch warn when the conductor moves to a model story-loop was not tested with
-import { readFileSync, writeFileSync, appendFileSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, appendFileSync, existsSync, openSync, fstatSync, readSync, closeSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -41,7 +41,14 @@ export function splitCommand(command) {
   const body = command.replace(/\\\n/g, ' ').replace(/<<-?\s*(['"]?)(\w+)\1[^\n]*\n[\s\S]*?\n\s*\2\s*(?=\n|$)/g, m => m.split('\n')[0])
   for (let i = 0; i < body.length; i++) {
     const c = body[i]
-    if (quote) { cur += c; if (c === quote && body[i - 1] !== '\\') quote = null; continue }
+    if (quote) {
+      cur += c
+      if (c === quote) {
+        if (quote === "'") quote = null
+        else { let bs = 0; for (let k = i - 1; k >= 0 && body[k] === '\\'; k--) bs++; if (bs % 2 === 0) quote = null }
+      }
+      continue
+    }
     if (c === '"' || c === "'") { quote = c; cur += c; continue }
     if (c === ';' || c === '\n' || c === '|' || c === '&') { if (cur.trim()) parts.push(cur.trim()); cur = ''; continue }
     cur += c
@@ -209,16 +216,37 @@ const warn = message => console.log(JSON.stringify({ systemMessage: message }))
 // connector instructions, memory). The conductor pays it again on every one of its ~400 turns.
 // ponytail: a fixed line; 60k leaves room for the harness and the skill, not for a dozen chat connectors.
 const HEAVY_START = 60000
+const TAIL_BYTES = 64 * 1024
+function readTail(path) {
+  let fd
+  try {
+    fd = openSync(path, 'r')
+    const size = fstatSync(fd).size
+    const len = Math.min(size, TAIL_BYTES)
+    const buf = Buffer.allocUnsafe(len)
+    readSync(fd, buf, 0, len, size - len)
+    return { text: buf.toString('utf8'), partial: size > len }
+  } catch { return null } finally { if (fd !== undefined) try { closeSync(fd) } catch {} }
+}
 export function startTokens(transcriptPath, last = false) {
+  const scan = lines => {
+    for (const line of lines) {
+      let e; try { e = JSON.parse(line) } catch { continue }
+      const u = e?.type === 'assistant' && e.message?.usage
+      if (u) return (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)
+    }
+    return null
+  }
+  if (last) {
+    const tail = readTail(transcriptPath)
+    if (!tail) return null
+    const found = scan(tail.text.split('\n').reverse())
+    if (found !== null || !tail.partial) return found
+  }
   let lines = []
   try { lines = readFileSync(transcriptPath, 'utf8').split('\n') } catch { return null }
   if (last) lines.reverse()
-  for (const line of lines) {
-    let e; try { e = JSON.parse(line) } catch { continue }
-    const u = e?.type === 'assistant' && e.message?.usage
-    if (u) return (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0)
-  }
-  return null
+  return scan(lines)
 }
 const heavyStart = tokens => `story-loop: this session starts at ${Math.round(tokens / 1000)}k tokens before any work, and the conductor pays that again on every turn. ` +
   'For the next run, start the session with the chat connectors it does not use turned off (Slack, Gmail, Drive, Calendar, meeting notes…).'
@@ -264,7 +292,7 @@ export function checkAgent({ subagent_type: type = 'general-purpose', model } = 
 const FRONTEND = /\.(html?|haml|erb|slim|css|scss|sass|[cm]?jsx?|tsx?|vue|svelte)\b/i
 export function guidanceProblem(ti = {}, run = {}) {
   if (run.web_guidance || !run.stages || current(run) !== 'build') return null
-  if (!/^(story-loop:)?worker-/.test(ti.subagent_type ?? '') || !FRONTEND.test(String(ti.prompt ?? ''))) return null
+  if (!/^(story-loop[:\-])?worker-/.test(ti.subagent_type ?? '') || !FRONTEND.test(String(ti.prompt ?? ''))) return null
   return 'story-loop: this brief names front-end files and modern-web-guidance has not run for this story. ' +
     'Run the modern-web-guidance skill now and put the patterns it returns into the brief as concrete specs; ' +
     'only where the human says it cannot be used: loop.mjs put web_guidance "human: <why>".'
@@ -475,10 +503,11 @@ function main() {
         deny(`story-loop: session ${run.owner?.session} took over run ${run.story}; this session and its workers no longer change its code. Stop here and report what you had done.`)
       // Every refusal is decided before any write, so a busy lock can never turn one into an allow.
       if (tool === 'Agent' || tool === 'Task') {
-        const refused = (ours || state === 'unowned') && (checkAgent(ti, input.model, input.harness) ?? guidanceProblem(ti, run))
+        const refused = (ours || state === 'unowned') && (checkAgent(ti, input.model || knownModel(input.session_id), input.harness) ?? guidanceProblem(ti, run))
         if (refused) deny(refused)
       }
-      if (tool === 'Skill' && ours && /(^|:)modern-web-guidance$/.test(String(ti.skill ?? '')) && !run.web_guidance) {
+      const readGuidance = tool === 'Read' && /(^|\/)modern-web-guidance\/SKILL\.md$/i.test(String(ti.file_path ?? ti.path ?? ''))
+      if (((tool === 'Skill' && /(^|:)modern-web-guidance$/.test(String(ti.skill ?? ''))) || readGuidance) && ours && !run.web_guidance) {
         try { update(root, r => r.web_guidance ? undefined : { ...r, web_guidance: 'used' }) } catch { /* recorded on its next run */ }
       }
       // The first session to drive loop.mjs owns an unowned run.

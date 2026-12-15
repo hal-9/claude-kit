@@ -24,9 +24,12 @@ GH ci --wait              # in the background: polls until pass | fail | none, a
 ```
 
 Start it in the background right after `GH copilot-request` and do not wait
-for it: write the walkthrough (and in the `standard` and `heavy` lanes start
-the map advisor) while it runs; neither needs the CI result. `GH ci` without
-`--wait` records the state once.
+for it: write and record the walkthrough (and in the `standard` and `heavy`
+lanes start the map advisor — see *The walkthrough* below) while it runs;
+neither needs the CI result, and both belong in the run before `LOOP report-draft`
+and `GH report` (so any `breaks` finding from the map is settled first and an
+exported `review.html` includes them). `GH ci` without `--wait` records the
+state once.
 
 It compares with the checks the base branch requires (branch protection and
 rulesets), so a required check GitHub has not started yet counts as pending,

@@ -20,7 +20,7 @@ export const system = {
   // Where stories come from here: 'shortcut' (default) or 'github' (issues).
   source: process.argv.includes('github') ? 'github' : 'shortcut',
   run(cmd, args) {
-    try { return { ok: true, out: execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 }) } }
+    try { return { ok: true, out: execFileSync(cmd, args, { cwd: this.cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30_000 }) } }
     catch (error) { return { ok: false, out: `${error.stdout ?? ''}${error.stderr ?? ''}` } }
   },
   exists: existsSync,
@@ -88,7 +88,7 @@ export const CHECKS = [
     if (!s.exists(join(s.cwd, 'config', 'database.yml'))) return ok('no Rails database config here')
     const why = sharedTestDatabase(s.cwd)
     return why ? warning('config/database.yml names one test database for every slot',
-      "Name the test database after <%= ENV['TEST_ENV_NUMBER'] %> (for example sofatutor_test<%= ENV['TEST_ENV_NUMBER'] %>), then create the slots: " +
+      "Name the test database after <%= ENV['TEST_ENV_NUMBER'] %> (for example myapp_test<%= ENV['TEST_ENV_NUMBER'] %>), then create the slots: " +
       'for n in 2 3 4; do TEST_ENV_NUMBER=$n bin/rails db:create db:schema:load RAILS_ENV=test; done') : ok('named after TEST_ENV_NUMBER')
   }],
   ['Codex story-loop agents', 'a run conducted from Codex CLI delegates to these agents; Codex does not load the plugin\'s own', s => {

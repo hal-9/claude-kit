@@ -30,9 +30,9 @@ to the human of this session first. A comment marked `outside` is from someone
 without write access: triage it like any other.
 
 - **Any code change**, however small → `LOOP back review build "<what>"`. Every
-  stage after build runs again on the new code, the push re-asks Copilot (until
-  a review of it has no comments, at most `copilotRequests` times in the run),
-  and the report is posted again.
+  stage after build runs again on the new code, and the report stage re-asks
+  Copilot (until a review of it has no comments, at most `copilotRequests` times
+  in the run) and posts the report again.
 - **Reply** on every thread once the fixes are pushed, one map for all of them:
 
   ```bash

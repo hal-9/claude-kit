@@ -283,7 +283,7 @@ export function prActivity(root, run) {
   const pr = JSON.parse(gh(['pr', 'view', String(run.pr), '-R', repoOf(run), '--json', 'state,reviewDecision,reviews,comments'], root))
   const by = {}
   const count = login => { by[login] = (by[login] ?? 0) + 1 }
-  for (const r of pr.reviews ?? []) if (String(r.body ?? '').trim() || r.state !== 'COMMENTED') count(isCopilot(r.author?.login) ? 'Copilot' : r.author?.login ?? '?')
+  for (const r of pr.reviews ?? []) if (r.state !== 'PENDING') count(isCopilot(r.author?.login) ? 'Copilot' : r.author?.login ?? '?')
   for (const c of pr.comments ?? []) if (!String(c.body ?? '').startsWith(MARKER) && !/<!-- story-loop-reply /.test(String(c.body ?? ''))) count(isCopilot(c.author?.login) ? 'Copilot' : c.author?.login ?? '?')
   return { state: pr.state, decision: pr.reviewDecision || null, by, total: Object.values(by).reduce((a, b) => a + b, 0), at: new Date().toISOString() }
 }
@@ -605,7 +605,8 @@ export function promote(root, pattern, { dryRun = false } = {}) {
   hits.length >= 2 || (machine && hits.length === 1) ||
     fail(`${pattern} was seen in ${hits.length} run${hits.length === 1 ? '' : 's'}; an issue is filed at the first run for a ${MACHINE.join('/')} check, otherwise once it recurs (two or more)`)
   const repo = hits.at(-1).repo ?? fail('the ledger names no repository for these runs')
-  const found = JSON.parse(gh(['issue', 'list', '-R', repo, '--state', 'all', '--search', `"${title}" in:title`, '--json', 'title,url,state,stateReason,closedAt', '--limit', '50'], root))
+  const qTitle = title.replace(/"/g, '\\"')
+  const found = JSON.parse(gh(['issue', 'list', '-R', repo, '--state', 'all', '--search', `"${qTitle}" in:title`, '--json', 'title,url,state,stateReason,closedAt', '--limit', '50'], root))
     .find(i => i.title === title)
   // Closed as completed means the check was built: the pattern is handled (a mark made by hand stays).
   if (found?.state === 'CLOSED' && found.stateReason === 'COMPLETED') {
@@ -641,7 +642,8 @@ export function cleanup(root, { story = null, ids = [], dryRun = false } = {}) {
   const repo = source.repo ?? fail('the run names no repository')
   return entries.map(c => {
     const title = `Cleanup after ${source.story}: ${c.what}`
-    const found = JSON.parse(gh(['issue', 'list', '-R', repo, '--state', 'all', '--search', `"${title}" in:title`, '--json', 'title,url,state', '--limit', '50'], root)).find(i => i.title === title)
+    const qTitle = title.replace(/"/g, '\\"')
+    const found = JSON.parse(gh(['issue', 'list', '-R', repo, '--state', 'all', '--search', `"${qTitle}" in:title`, '--json', 'title,url,state', '--limit', '50'], root)).find(i => i.title === title)
     if (found) return { id: c.id, state: 'exists', title, url: found.url }
     const body = [`**What:** ${c.what}`, `**Where to see it:** ${c.where ?? c.from}`, `**What it costs while it stays:** ${c.cost}`, `**When it can be done:** ${c.when}`,
       '', `Left for later by ${source.story}${source.pr ? ` (PR #${source.pr})` : ''}.`, '', '_Filed by story-loop (`github.mjs cleanup`)._'].join('\n')

@@ -123,12 +123,37 @@ export function carriedKills(run, { tree } = {}) {
 // What a mutant is in the results: where, what was changed, and nothing of the work copy.
 const row = ({ id, file, line, from, to }) => ({ id, file, line, from, to })
 
+// Blank out inline comments with spaces of the same length (skipping string literals so "https://"
+// is not mistaken for a comment) so textual operators do not waste budget mutating trailing comments.
+function maskCode(line, ext) {
+  let out = '', quote = null
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i]
+    if (quote) {
+      if (c === '\\' && i + 1 < line.length) { out += c + line[i + 1]; i++; continue }
+      if (c === quote) quote = null
+      out += c
+      continue
+    }
+    if (ext === '.rb' && c === '#') return out + ' '.repeat(line.length - i)
+    if (ext !== '.rb' && c === '/' && line[i + 1] === '/') return out + ' '.repeat(line.length - i)
+    if (c === '"' || c === "'" || (ext !== '.rb' && c === '`')) quote = c
+    out += c
+  }
+  return out
+}
+
 // Every single-operator variant of one source line.
 export function mutantsFor(line, ext) {
   if (/^\s*(#|\/\/|\*|$)/.test(line)) return []
+  const masked = maskCode(line, ext)
   const out = []
   for (const [pattern, replacement] of OPERATORS[ext] ?? []) {
-    const mutated = line.replace(pattern, replacement)
+    const m = masked.match(pattern)
+    if (!m) continue
+    const before = line.slice(0, m.index), after = line.slice(m.index + m[0].length)
+    const piece = line.slice(m.index, m.index + m[0].length).replace(pattern, replacement)
+    const mutated = before + piece + after
     if (mutated !== line && !out.includes(mutated)) out.push(mutated)
   }
   for (const op of LINE_OPERATORS[ext] ?? []) {

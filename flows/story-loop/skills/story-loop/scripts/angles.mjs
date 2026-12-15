@@ -6,16 +6,19 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 
 // A path glob as a pattern: ** any depth, * within one segment, {a,b} alternatives.
-export function globRegex(glob) {
+function globPart(glob) {
   let out = ''
   for (let i = 0; i < glob.length; i++) {
     const c = glob[i]
     if (c === '*' && glob[i + 1] === '*') { out += '.*'; i++; if (glob[i + 1] === '/') i++ }
     else if (c === '*') out += '[^/]*'
-    else if (c === '{') { const end = glob.indexOf('}', i); if (end < 0) { out += '\\{'; continue } out += `(?:${glob.slice(i + 1, end).split(',').map(s => s.replace(/[.+^$()|[\]\\]/g, '\\$&')).join('|')})`; i = end }
+    else if (c === '{') { const end = glob.indexOf('}', i); if (end < 0) { out += '\\{'; continue } out += `(?:${glob.slice(i + 1, end).split(',').map(globPart).join('|')})`; i = end }
     else out += c.replace(/[.+?^$()|[\]\\]/g, '\\$&')
   }
-  return new RegExp(`^${out}$`)
+  return out
+}
+export function globRegex(glob) {
+  return new RegExp(`^${globPart(glob)}$`)
 }
 
 // The paths an angle's own prompt limits it to, or null when the prompt names no such limit.

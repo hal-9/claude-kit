@@ -77,8 +77,7 @@ signed on it), then `LOOP signoff …`, `LOOP wait contract human
 ```bash
 git fetch origin <base>
 git switch -c <branch> origin/<base>
-LOOP put branch <branch>          # fixed from the first publish on
-LOOP put base <base>              # before the first publish: the branch the story is never pushed to
+LOOP batch '[["put","branch","<branch>"],["put","base","<base>"]]'   # fixed from the first publish on; base is the branch never pushed to
 git commit --allow-empty -m "chore(gh-<n>): start issue [skip ci]"
 PUBLISH                           # a raw git push is refused during a run; it checks the push URL is <repo> first
 gh pr create --repo <repo> --draft --base <base> --head <branch> --title "<title>" --body-file <the seven sections> --assignee @me

@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 
 const HOOK = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'story-loop', 'scripts', 'hook.mjs')
 // Cursor's tools under Claude Code's names. File contents never leave here: only the path does.
-const TOOLS = { Shell: 'Bash', Write: 'Write', Delete: 'Edit', Read: 'Read' }
+const TOOLS = { Shell: 'Bash', Write: 'Write', StrReplace: 'Edit', EditNotebook: 'NotebookEdit', Delete: 'Edit', Read: 'Read' }
 const ALLOW = { permission: 'allow' }
 
 // What the hook cannot say on one event is said on a later one: a warning from before a tool
@@ -41,6 +41,7 @@ export function answer(c) {
     harness: 'cursor', session_id: session, model: c.model_id || c.model, transcript_path: c.transcript_path ?? undefined,
     cwd: ti.working_directory || c.cwd || c.workspace_roots?.[0] || process.env.CURSOR_PROJECT_DIR,
   }
+  const sub = c.subagent_id ? { agent_id: c.subagent_id, ...(c.subagent_type ? { agent_type: c.subagent_type } : {}), session_id: c.parent_conversation_id ?? session } : {}
   const tool = { tool_name: TOOLS[c.tool_name] ?? c.tool_name, tool_use_id: c.tool_use_id,
     tool_input: { ...ti, ...(ti.file_path ?? ti.path ? { file_path: resolve(base.cwd ?? '.', ti.file_path ?? ti.path) } : {}) } }
 
@@ -48,13 +49,13 @@ export function answer(c) {
     case 'preToolUse': {
       // A Task is checked at subagentStart, which names the agent type Cursor resolved.
       if (c.tool_name === 'Task') return ALLOW
-      const { denied, out } = hook({ ...base, ...tool, hook_event_name: 'PreToolUse' })
+      const { denied, out } = hook({ ...base, ...sub, ...tool, hook_event_name: 'PreToolUse' })
       if (denied) return { permission: 'deny', user_message: denied, agent_message: denied }
       if (out.systemMessage && c.tool_use_id) { const m = memo(session); m.data.warnings[c.tool_use_id] = out.systemMessage; m.save() }
       return ALLOW
     }
     case 'postToolUse': case 'postToolUseFailure': {
-      const { out } = hook({ ...base, ...tool, hook_event_name: event === 'postToolUse' ? 'PostToolUse' : 'PostToolUseFailure',
+      const { out } = hook({ ...base, ...sub, ...tool, hook_event_name: event === 'postToolUse' ? 'PostToolUse' : 'PostToolUseFailure',
         error: c.error_message, is_interrupt: c.is_interrupt, duration_ms: c.duration })
       const m = memo(session)
       const warning = m.data.warnings[c.tool_use_id]

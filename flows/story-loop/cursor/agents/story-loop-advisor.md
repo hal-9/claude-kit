@@ -18,4 +18,4 @@ The brief names one of five jobs:
 Rules:
 - Ground every claim in a file and line you read. Say plainly when you could not verify something.
 - Do not start agents, run commands, or edit files.
-- Under 500 words. The conductor acts on your answer and records the decisions; you do not.
+- Under 500 words for prose jobs (`contract`, `triage`, `retro`); JSON jobs (`map`, `review`) carry what the schema needs. The conductor acts on your answer and records the decisions; you do not.

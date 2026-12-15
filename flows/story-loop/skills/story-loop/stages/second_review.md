@@ -1,4 +1,4 @@
-# 6 · second_review
+# 4 · second_review
 
 A second reviewer tries to break the work. The further it is from the model
 that wrote the code, the more it catches, so take the first of these that is
@@ -83,8 +83,8 @@ prompt verbatim, the commit and request id, the review diff's path, the
 angle brief's path (printed as `angle brief:`; the signed decisions, what was
 left out, and every earlier finding with its verdict and reason), and
 "You have Read and Grep on the whole repo; leave the diff when the prompt
-tells you to. If the prompt's own condition does not apply to this diff, answer
-exactly NO-OP." Run nothing they print. Angles without a prompt name
+tells you to. If the prompt's own condition does not apply to this diff, return
+the JSON object with `"status": "no_op"` and the reason in `"note"`." Run nothing they print. Angles without a prompt name
 dev-loops' built-in reviewers; `LOOP config` leaves them out. No `.devloops`, no repo angles.
 
 **The standards angle, always.** The reviewer judges the change against the

@@ -364,9 +364,18 @@ tick(() => {
 
 function body(req) {
   return new Promise((ok, no) => {
-    let text = ''
-    req.on('data', chunk => { if (text.length > BODY_MAX) return; text += chunk; if (text.length > BODY_MAX) no(new Error('too large')) })
-    req.on('end', () => { try { ok(JSON.parse(text)) } catch (error) { no(error) } })
+    let settled = false, bytes = 0
+    const chunks = []
+    const done = (fn, val) => { if (!settled) { settled = true; fn(val) } }
+    req.on('data', chunk => {
+      if (settled) return
+      bytes += chunk.length
+      if (bytes > BODY_MAX) { req.destroy(); return done(no, new Error('too large')) }
+      chunks.push(chunk)
+    })
+    req.on('error', error => done(no, error))
+    req.on('aborted', () => done(no, new Error('aborted')))
+    req.on('end', () => { try { done(ok, JSON.parse(Buffer.concat(chunks).toString('utf8'))) } catch (error) { done(no, error) } })
   })
 }
 
@@ -523,17 +532,19 @@ const fontFile = name => { try { return /^[a-z0-9-]+\.woff2$/.test(name) ? readF
 const json = (res, data) => { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)) }
 const text = (res, code, message) => { res.writeHead(code, { 'content-type': 'text/plain; charset=utf-8' }); res.end(message) }
 
+let setupInFlight = null
+const originHost = value => { try { return new URL(value).host } catch { return null } }
 createServer(async (req, res) => {
   try {
     // Local page only: a foreign Host header means another site is talking to us.
     if (!/^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host ?? '')) return text(res, 403, 'local only')
     // A page from another origin may not change anything here, even through a local Host.
-    if (req.method !== 'GET' && req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return text(res, 403, 'local page only')
+    if (req.method !== 'GET' && req.headers.origin && originHost(req.headers.origin) !== req.headers.host) return text(res, 403, 'local page only')
     if (req.method !== 'GET' && req.headers['x-board-token'] !== TOKEN) return text(res, 403, 'the board page only: this request does not carry its token')
     const url = new URL(req.url, 'http://localhost')
     if (url.pathname === '/') {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'" })
-      return res.end(readFileSync(join(HERE, 'index.html'), 'utf8').replace('</head>', `<meta name="board-token" content="${TOKEN}">\n</head>`))
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'x-content-type-options': 'nosniff', 'content-security-policy': "frame-ancestors 'none'" })
+      return res.end(readFileSync(join(HERE, 'index.html'), 'utf8').replace('</head>', () => `<meta name="board-token" content="${TOKEN}">\n</head>`))
     }
     if (url.pathname === '/events') {
       // The snapshot is built before any header is sent: a state that cannot be shown answers 500, it does not crash the board.
@@ -549,7 +560,7 @@ createServer(async (req, res) => {
     }
     if (url.pathname === '/api/diff') {
       const file = url.searchParams.get('file')
-      const run = readJson(P.active)
+      const run = shown()
       if (!changes(run).some(c => c.file === file)) return text(res, 400, 'that file is not part of this change')
       return text(res, 200, diffOf(run, file))
     }
@@ -602,7 +613,7 @@ createServer(async (req, res) => {
     // the origin guard above applies; the check signs a test commit and calls gh.
     if (url.pathname === '/api/setup' && req.method === 'POST') {
       const args = [join(HERE, '..', 'scripts', 'doctor.mjs'), '--json', ...(url.searchParams.get('source') === 'github' ? ['github'] : [])]
-      const out = await new Promise(done => execFile(process.execPath, args, { cwd: ROOT, timeout: 120_000, maxBuffer: 1 << 20 }, (_, stdout) => done(stdout)))
+      const out = await (setupInFlight ??= new Promise(done => execFile(process.execPath, args, { cwd: ROOT, timeout: 120_000, maxBuffer: 1 << 20 }, (_, stdout) => { setupInFlight = null; done(stdout) })))
       try { JSON.parse(out) } catch { return text(res, 500, 'the setup check did not finish; run doctor.mjs by hand') }
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' })
       return res.end(out)
@@ -690,7 +701,7 @@ async function exportPage() {
 <style>body.static-export .notes, body.static-export .answer, body.static-export #notify, body.static-export .conn, body.static-export .top-btn#open-log { display: none !important; }</style>`
   // The fonts go into the file too: one page that needs no server and asks nothing of the outside.
   const fonts = (_, name) => { const font = fontFile(name); return font ? `url(data:font/woff2;base64,${font.toString('base64')})` : `url(/fonts/${name})` }
-  const html = page.replace(`<meta name="board-token" content="${token}">`, '').replace(/url\(\/fonts\/([a-z0-9-]+\.woff2)\)/g, fonts).replace('</head>', `${shim}\n</head>`)
+  const html = page.replace(`<meta name="board-token" content="${token}">`, '').replace(/url\(\/fonts\/([a-z0-9-]+\.woff2)\)/g, fonts).replace('</head>', () => `${shim}\n</head>`)
   writeFileSync(EXPORT, html)
   console.log(`story-loop board: exported ${snapshot.run.story} to ${EXPORT} (${Math.round(html.length / 1024)} KB, ${Object.keys(images).length} pictures)`)
 }

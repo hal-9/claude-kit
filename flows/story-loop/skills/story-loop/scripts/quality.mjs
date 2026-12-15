@@ -39,11 +39,12 @@ const GENERATED = /(^|\/)(package-lock\.json|yarn\.lock|bun\.lockb?|Gemfile\.loc
 // ponytail: path words are a heuristic; it misses hard changes in plainly named files and
 // flags harmless ones in an auth folder. A diff-aware rule (a new column, a changed route) if it misleads.
 export const HARD_PATH = /(^|\/)(db\/migrate|migrations?)\/|(^|\/)(schema\.rb|structure\.sql|schema\.prisma)$|(^|[\/_.-])(auth|oauth|authentication|authorization|billing|payments?)([\/_.-]|$)/i
-const COMMENT = String.raw`(?:#|//|/\*|\*|<!--|-#|--)`
+const COMMENT = String.raw`(?:^|\s)(?:#(?![0-9a-f]{3,8}\b)|//|/\*|\*(?=\s)|<!--|-#|--)`
+const DOC_FILE = /\.mdx?$/i
 const SIGNALS = [
-  ['lint-disable', /rubocop:(?:disable|todo)|eslint-disable|@ts-(?:ignore|expect-error|nocheck)|stylelint-disable|haml-lint:disable|#\s*noqa\b|#\s*type:\s*ignore/, () => true],
-  ['skipped-test', /\b(?:xit|xdescribe|xcontext|fit|fdescribe|fcontext)\b|\b(?:it|describe|context|test)\.(?:skip|only|todo)\b|^\s*(?:skip|pending)\b/, file => isTestFile(file)],
-  ['workaround-comment', new RegExp(`${COMMENT}.*\\b(?:workaround|hack|for now|temporar(?:y|ily)|quick fix|TODO|FIXME|XXX)\\b`, 'i'), () => true],
+  ['lint-disable', /rubocop:(?:disable|todo)|eslint-disable|biome-ignore|oxlint-disable|@ts-(?:ignore|expect-error|nocheck)|stylelint-disable|haml-lint:disable|(?:v8|c8|istanbul)\s+ignore\b|#\s*(?:ruff:\s*)?noqa\b|#\s*type:\s*ignore|\/\/\s*nolint\b/, file => !DOC_FILE.test(file)],
+  ['skipped-test', /\b(?:xit|xdescribe|xcontext|fit|fdescribe|fcontext)\b|\b(?:it|describe|context|test)\.(?:skip|only|todo)\b|^\s*(?:skip|pending)\s*(?:\(|['"`]|$)/, file => isTestFile(file)],
+  ['workaround-comment', new RegExp(`${COMMENT}.*\\b(?:workaround|hack|for now|temporar(?:y|ily)|quick fix|TODO|FIXME|XXX)\\b`, 'i'), file => !DOC_FILE.test(file)],
 ]
 
 // Net loss of tests and assertions in one test file's -U0 diff: a changed assertion is one out and
@@ -129,7 +130,7 @@ function main(argv) {
     }
     // Tests are sized by the behaviour they protect, not by a line budget: the lane budgets the code only.
     const size = { files: 0, added: 0, removed: 0, tests: 0 }
-    for (const row of git('diff', '--numstat', range).split('\n').filter(Boolean)) {
+    for (const row of git('-c', 'core.quotePath=false', 'diff', '--numstat', '--no-renames', range).split('\n').filter(Boolean)) {
       const [added, removed, file] = row.split('\t')
       if (GENERATED.test(file)) continue
       size.files += 1; size.added += Number(added) || 0; size.removed += Number(removed) || 0
@@ -141,7 +142,7 @@ function main(argv) {
     if (budget !== null && code(size) > budget)
       flags.size = { kind: 'size', text: `${code(size)} changed lines of code (+${size.tests} in tests); the ${lane} lane was signed off for ${budget}. Split the story, or have the human accept the size` }
     // The lane was proposed from the story text and signed; the diff is what was built. Re-signing into heavy clears it.
-    const hard = lane && lane !== 'heavy' ? git('diff', '--name-only', range).split('\n').filter(f => f && HARD_PATH.test(f)) : []
+    const hard = lane && lane !== 'heavy' ? git('-c', 'core.quotePath=false', 'diff', '--name-only', range).split('\n').filter(f => f && !isTestFile(f) && !GENERATED.test(f) && HARD_PATH.test(f)) : []
     if (hard.length)
       flags.lane = { kind: 'lane', text: `the ${lane} lane, but this changes what the lane table calls hard to undo: ${hard.slice(0, 5).join(', ')}${hard.length > 5 ? `, and ${hard.length - 5} more` : ''}. Re-sign into heavy with the human, or accept with why it is not` }
     const lint = opt.lint.map(command => {

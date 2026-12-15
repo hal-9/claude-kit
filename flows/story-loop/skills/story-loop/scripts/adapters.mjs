@@ -69,7 +69,7 @@ function parseJest(text) {
   let tests = 0
   for (const file of data.testResults) {
     const cases = Array.isArray(file.assertionResults) ? file.assertionResults : []
-    tests += cases.length
+    tests += cases.filter(c => !['pending', 'skipped', 'todo'].includes(c.status)).length
     if (file.status === 'failed' && !cases.length) {
       const message = String(file.message ?? file.failureMessage ?? '')
       failures.push({ name: file.name, kind: BUILD.test(message) ? 'build' : 'collection', message })
@@ -77,7 +77,10 @@ function parseJest(text) {
     for (const c of cases.filter(c => c.status === 'failed')) {
       const message = (c.failureMessages ?? []).join('\n')
       const assertion = (c.failureDetails ?? []).some(d => d?.matcherResult) || /expect\(|AssertionError|toBe|toEqual/.test(message)
-      failures.push({ name: c.fullName ?? c.title, kind: assertion ? 'assertion' : /beforeAll|beforeEach|afterAll/.test(message) ? 'setup' : 'runtime', message })
+      const kind = /Exceeded timeout|timed out/i.test(message) ? 'timeout'
+        : assertion ? 'assertion'
+        : /beforeAll|beforeEach|afterAll|afterEach/.test(message) ? 'setup' : 'runtime'
+      failures.push({ name: c.fullName ?? c.title, kind, message })
     }
   }
   return { tests, failures }
@@ -89,12 +92,14 @@ function parseRspec(text) {
   const failures = data.examples.filter(e => e.status === 'failed').map(e => {
     const cls = String(e.exception?.class ?? '')
     const message = String(e.exception?.message ?? '')
-    const kind = /RSpec::Expectations::|RSpec::Mocks::MockExpectationError/.test(cls) ? 'assertion' : /before\(:all\)|before\(:context\)/.test(message) ? 'setup' : 'runtime'
+    const kind = /Timeout::Error/.test(cls) || /timed out/i.test(message) ? 'timeout'
+      : /RSpec::Expectations::|RSpec::Mocks::MockExpectationError/.test(cls) ? 'assertion'
+      : /before\(:(?:all|context|each)\)|around\b/.test(message) ? 'setup' : 'runtime'
     return { name: e.full_description, kind, message }
   })
   if ((data.summary?.errors_outside_of_examples_count ?? 0) > 0)
     failures.push({ name: 'outside of examples', kind: data.examples.length ? 'setup' : 'collection', message: String(data.messages ?? '') })
-  return { tests: data.examples.length, failures }
+  return { tests: data.examples.filter(e => e.status !== 'pending').length, failures }
 }
 
 // JUnit XML as bun writes it: nested <testsuite>s (file, then describe blocks), one <testcase> per
@@ -110,7 +115,7 @@ function parseJunit(text) {
   let tests = 0, current = null
   for (const [tag] of String(text).matchAll(/<\/?(?:testsuite|testcase|failure|error|skipped)\b[^>]*>/g)) {
     const name = tag.match(/^<\/?(\w+)/)[1], closing = tag.startsWith('</'), empty = tag.endsWith('/>')
-    if (name === 'testsuite') { closing ? suites.pop() : suites.push(attr(tag, 'name')); continue }
+    if (name === 'testsuite') { if (closing) suites.pop(); else if (!empty) suites.push(attr(tag, 'name')); continue }
     if (name === 'testcase') {
       if (closing) { if (current && !current.skipped) tests++; current = null; continue }
       current = { name: [...suites, attr(tag, 'name')].join(' > '), noLine: attr(tag, 'line') === null }

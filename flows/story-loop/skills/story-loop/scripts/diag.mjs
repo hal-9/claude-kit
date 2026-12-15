@@ -32,12 +32,13 @@ const CREDENTIAL = /^(?:\.env.*|.*\.(?:pem|key|p12|pfx|sqlite3?|db)|id_[^/]*|\.n
 
 // ---- redaction -----------------------------------------------------------------
 
-const SECRET_KEY = /pass(word|wd)?|secret|token|api[_-]?key|private[_-]?key|credential|authorization|cookie/i
+const SECRET_KEY = /pass(word|wd)?|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|credential|authorization|cookie/i
 const SECRETS = [
+  [/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/g, '[redacted]'],
   [/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/@:]+(?::[^\s/@]*)?@/gi, '$1[redacted]@'], // credentials inside a URL
   [/\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key)\b(["']?\s*[:=]\s*)[^\n]+/gi, '$1$2[redacted]'],
   [/\b(bearer)\s+[A-Za-z0-9._~+/=-]{8,}/gi, '$1 [redacted]'],
-  [/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16})\b/g, '[redacted]'],
+  [/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g, '[redacted]'],
   [/\b([A-Za-z0-9_-]*(?:password|passwd|secret|token|api[_-]?key|private[_-]?key|access[_-]?key|_key\b|credential)[A-Za-z0-9_-]*)(["']?\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s'"&;,}]+)/gi, '$1$2[redacted]'],
   [/(--(?:password|token|secret|api-key)\s+)\S+/gi, '$1[redacted]'],
   [/(\s(?:-u|--user)\s+)[^\s:]+:\S+/g, '$1[redacted]'], // curl -u user:password
@@ -327,10 +328,11 @@ export function stageTimes(events) {
     if (mode) spans.set(key, { stage: e.stage, mode, since: e.ts })
   }
   const opens = [...spans.values()]
-  const stamps = events.map(e => Date.parse(e.ts)).filter(Number.isFinite)
+  let minTs = Infinity, maxTs = -Infinity
+  for (const e of events) { const t = Date.parse(e.ts); if (Number.isFinite(t)) { if (t < minTs) minTs = t; if (t > maxTs) maxTs = t } }
   const sum = mode => Object.values(times).reduce((n, t) => n + t[mode], 0)
   const totals = {
-    elapsed_ms: stamps.length ? Math.max(...stamps) - Math.min(...stamps) : 0,
+    elapsed_ms: maxTs >= minTs ? maxTs - minTs : 0,
     worker_ms: sum('work'), human_wait_ms: sum('wait_human'),
     background_wait_ms: sum('wait_copilot') + sum('wait_background'), blocked_ms: sum('blocked'),
   }

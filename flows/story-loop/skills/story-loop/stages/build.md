@@ -1,4 +1,4 @@
-# Build stage
+# 2 · build
 
 Adapted from savvy-flow (johnnyvizz/claude-kit, MIT). Same roles: you think, plan, decide and review; workers
 execute. Never do a worker's job yourself, and never let a worker do yours.

@@ -236,6 +236,7 @@ export function move(run, verb, stage, arg, reason, now = new Date().toISOString
       next.history = [...(next.history ?? []), { at: now, reopened: stage, attempt: st.attempt ?? 1, reason }]
       next.stages[stage] = { status: 'pending', rounds: st.rounds, attempt: (st.attempt ?? 1) + 1, reason }
       next.claims = Object.fromEntries(Object.entries(next.claims ?? {}).filter(([k]) => !k.startsWith(`${stage}:`)))
+      if (stage === 'test_review' && next.evidence?.mutants) { const { mutants: _m, ...rest } = next.evidence; next.evidence = rest }
       break
     default:
       fail(unknownVerb(verb))
@@ -664,7 +665,8 @@ const shortSha = sha => String(sha ?? 'none').slice(0, 7)
 function identityProblem(e, subject, what, mergeBase = e?.merge_base) {
   if (e.tree !== subject.tree) return `the ${what} cover older code; run it again`
   if (!mergeBase) return `the ${what} were recorded without the base their diff was taken from (before 0.21); run it again`
-  if (subject.merge_base && mergeBase !== subject.merge_base)
+  if (!subject.merge_base) return `the run's base "${subject.base}" does not resolve here, so no diff can be checked against it; fetch it or record the right base`
+  if (mergeBase !== subject.merge_base)
     return `the ${what} diffed against ${shortSha(mergeBase)}, but the run's base ${subject.base} gives ${shortSha(subject.merge_base)} now; run it again`
   return null
 }
@@ -708,7 +710,8 @@ export function evidenceProblem(root, run, id, subject = subjectOf(root, run)) {
       if (!request) return 'second_review was not started on this attempt; loop.mjs start second_review prints the request id the review is recorded under'
       if (request.tree !== subject.tree) return 'the code changed since this review was requested (tests are code too); run loop.mjs start second_review again and review this code'
       if (!request.merge_base) return 'the review request was made before 0.21 and names no base for its diff; run loop.mjs start second_review again'
-      if (subject.merge_base && request.merge_base !== subject.merge_base) return `the review covered the diff from ${shortSha(request.merge_base)}, but the run's base ${subject.base} gives ${shortSha(subject.merge_base)} now; run loop.mjs start second_review again`
+      if (!subject.merge_base) return `the run's base "${subject.base}" does not resolve here, so no diff can be checked against it; fetch it or record the right base`
+      if (request.merge_base !== subject.merge_base) return `the review covered the diff from ${shortSha(request.merge_base)}, but the run's base ${subject.base} gives ${shortSha(subject.merge_base)} now; run loop.mjs start second_review again`
       return reviewProblem(root, run, request) ?? findingsProblem((run.findings ?? []).filter(f => f.source !== 'copilot'), run.findings)
     }
   }
@@ -808,12 +811,19 @@ export function addNote(root, note) {
 // never marked done is handed to the session that owns the run now, once, under
 // the same id.
 export function deliver(root, via, session) {
+  // Fast-path without taking the global lock: most PostToolUse and waiter ticks have no pending notes.
+  const copy = via === 'copied from the board'
+  const pending = (notes) => notes.filter(n => n.status === 'queued' || n.status === 'copied' ||
+    (!copy && session && n.status === 'delivered' && n.delivered_to !== session))
+  try {
+    const peekRun = load(root)
+    if (!existsSync(inboxFile(root, peekRun))) return null
+    if (!pending(readInbox(root, peekRun)).length) return null
+  } catch { /* fall through to locked load for normal error handling */ }
   return withLock(root, () => {
     const run = load(root)
     const notes = readInbox(root, run)
-    const copy = via === 'copied from the board'
-    const open = notes.filter(n => n.status === 'queued' || n.status === 'copied' ||
-      (!copy && session && n.status === 'delivered' && n.delivered_to !== session))
+    const open = pending(notes)
     if (!open.length) return null
     const status = copy ? 'copied' : 'delivered'
     writeInbox(root, run, notes.map(n => open.includes(n) ? { ...n, status, via, ...(copy ? {} : { delivered_to: session ?? null }) } : n))
@@ -1023,7 +1033,7 @@ export function mutableFiles(root, run) {
   const exts = GRAPH.lanes[run.lane?.lane]?.mutants?.exts ?? MUTABLE
   const git = gitIn(root)
   let files = []
-  try { files = git('diff', '--name-only', '--diff-filter=AMR', `${diffBase(git, run.base)}...HEAD`).split('\n').filter(Boolean) } catch { return null }
+  try { files = git('-c', 'core.quotePath=false', 'diff', '--name-only', '--diff-filter=AMR', `${diffBase(git, run.base)}...HEAD`).split('\n').filter(Boolean) } catch { return null }
   return files.filter(f => exts.includes(extname(f)) && MUTABLE.includes(extname(f)) && !isTestFile(f))
 }
 // A skip that would hide evidence already on record, or work the gate can still do.
@@ -1103,7 +1113,7 @@ export function changedSince(root, commit) {
   if (!commit) return null
   const git = gitIn(root)
   try {
-    const numstat = git('diff', '--numstat', '--no-renames', `${commit}`, 'HEAD')
+    const numstat = git('-c', 'core.quotePath=false', 'diff', '--numstat', '--no-renames', `${commit}`, 'HEAD')
     const rows = numstat ? numstat.split('\n').map(l => l.split('\t')) : []
     return {
       files: rows.map(r => r[2]),
@@ -1930,10 +1940,15 @@ export function passProblem(root, run, stage) {
       const own = evidenceProblem(root, run, 'test_review', subject)
       if (own) return own
       // Tests added for surviving mutants are code the quality gate has not seen: check them now, not at the push.
-      if (run.stages.quality?.status === 'passed' && gateProblem(root, run, 'quality', subject))
-        return `test review changed the code after the quality gate; run quality.mjs again on it (a clean run brings the gate up to date). The gate says: ${gateProblem(root, run, 'quality', subject)}`
-      const sibling = groupOf('test_review').find(id => id !== 'test_review' && evidenceStale(root, run, id, tree))
-      if (sibling) return `${sibling} passed on code test review changed since (${evidenceStale(root, run, sibling, tree)}); run it again on this code: loop.mjs reopen ${sibling} "<why>"`
+      if (run.stages.quality?.status === 'passed') {
+        const qWhy = gateProblem(root, run, 'quality', subject)
+        if (qWhy) return `test review changed the code after the quality gate; run quality.mjs again on it (a clean run brings the gate up to date). The gate says: ${qWhy}`
+      }
+      for (const id of groupOf('test_review')) {
+        if (id === 'test_review') continue
+        const sWhy = evidenceStale(root, run, id, tree)
+        if (sWhy) return `${id} passed on code test review changed since (${sWhy}); run it again on this code: loop.mjs reopen ${id} "<why>"`
+      }
       return dirty(root) ? 'commit the test changes first' : null
     }
     case 'verify': {
@@ -1950,15 +1965,16 @@ export function passProblem(root, run, stage) {
     case 'second_review': {
       return evidenceProblem(root, run, 'second_review', subject) ?? (dirtyCode(root) ? 'commit first' : null)
     }
-    case 'push':
-      if (stale()) return stale()
-      if (storyProblem(run)) return storyProblem(run)
-      if (run.pushed?.state !== 'confirmed') return 'nothing published yet (publish.mjs)'
+    case 'push': {
+      const s = stale(); if (s) return s
+      const sp = storyProblem(run); if (sp) return sp
+      if (run.pushed?.state !== 'confirmed' || run.pushed?.stage === 'contract') return 'nothing published yet (publish.mjs)'
       return run.pushed.sha === head ? null : `the published commit ${run.pushed.sha.slice(0, 7)} is not HEAD ${head?.slice(0, 7)}; publish again`
-    case 'report':
+    }
+    case 'report': {
       // The last gate looks again at everything, not at the labels earlier stages left.
-      if (stale()) return stale()
-      if (findingsProblem(run.findings ?? [])) return findingsProblem(run.findings ?? [])
+      const s = stale(); if (s) return s
+      const fp = findingsProblem(run.findings ?? []); if (fp) return fp
       // The PR is ready and both kinds of reviewer were asked before the report: they read it while CI runs.
       if (run.ready?.sha !== head) return 'the PR is not marked ready for HEAD (github.mjs ready)'
       if (!run.copilot?.state) return 'Copilot was not asked to review (github.mjs copilot-request)'
@@ -1971,10 +1987,12 @@ export function passProblem(root, run, stage) {
       if (run.report?.sha === head && run.report.state !== 'confirmed') return `the report was ${run.report.state}, not confirmed on the PR; run github.mjs report again to reconcile`
       if (!(run.report?.sha === head && run.report.comment_id)) return 'the report for HEAD is not posted (github.mjs report)'
       if (run.walkthrough?.tree !== tree) return 'no walkthrough for HEAD: write it and record it with loop.mjs walkthrough <file>'
-      return run.walkthrough.merge_base === subject.merge_base ? null : 'the walkthrough explains the diff from another base than the run\'s now; write it again (loop.mjs walkthrough <file>)'
-    case 'review':
-      if (stale()) return stale()
+      return subject.merge_base && run.walkthrough.merge_base === subject.merge_base ? null : 'the walkthrough explains the diff from another base than the run\'s now; write it again (loop.mjs walkthrough <file>)'
+    }
+    case 'review': {
+      const s = stale(); if (s) return s
       return reviewRoundProblem(run) ?? (run.pushed?.sha === head ? null : 'HEAD is not the published commit; a code fix goes back to build (loop.mjs back review build "<what>")')
+    }
     case 'retro':
       return lessonsProblem(run)
   }
@@ -2458,9 +2476,10 @@ function command(root, run, verb, args) {
     const [sub, id, ...what] = args
     sub === 'done' && id && what.length || fail('usage: loop.mjs note done <id> "<what you did>"')
     return withLock(root, () => {
-      const notes = readInbox(root, run)
+      const live = load(root)
+      const notes = readInbox(root, live)
       notes.some(n => n.id === id) || fail(`no note "${id}"`)
-      writeInbox(root, run, notes.map(n => n.id === id ? { ...n, status: 'done', result: what.join(' '), done_at: new Date().toISOString() } : n))
+      writeInbox(root, live, notes.map(n => n.id === id ? { ...n, status: 'done', result: what.join(' '), done_at: new Date().toISOString() } : n))
       emit(root, { kind: 'note', text: `note ${id} handled: ${what.join(' ')}` })
       record(root, 'note.done', { note: id })
       console.log(`note ${id} done`)
@@ -2583,7 +2602,7 @@ function command(root, run, verb, args) {
       try { checks = JSON.parse(arg) } catch { fail('usage: loop.mjs verification set \'[{"id":"unit","command":"<command>","version":1}]\'') }
       const problem = verificationPlanProblem(checks); problem && fail(problem)
       const next = update(root, r => {
-        const weakened = (r.verification?.checks ?? []).filter(c => !checks.some(n => n.id === c.id && n.command === c.command && n.optional === c.optional)).map(c => c.id)
+        const weakened = (r.verification?.checks ?? []).filter(c => !checks.some(n => n.id === c.id && n.command === c.command && n.optional === c.optional && (n.required !== false) === (c.required !== false))).map(c => c.id)
         if (weakened.length) { const problem = unsignedChange(r, `dropping or changing required checks (${weakened.join(', ')})`, why.join(' ')); problem && fail(problem) }
         const changed = JSON.stringify(r.verification?.checks ?? null) !== JSON.stringify(checks)
         return changed ? { ...r, verification: { checks, revision: (r.verification?.revision ?? 0) + 1, records: {}, set_at: new Date().toISOString() } } : undefined
@@ -2593,7 +2612,7 @@ function command(root, run, verb, args) {
     if (sub === 'run') {
       const check = run.verification?.checks?.find(c => c.id === arg) ?? fail(`no check "${arg}" in the verification plan (loop.mjs verification set …)`)
       dirty(root) && fail('commit first; a verification check runs on committed code')
-      const tree = headTree(root), commit = headCommit(root), revision = run.verification.revision
+      const tree = headTree(root), commit = headCommit(root), revision = run.verification.revision, key = runKey(run)
       const started_at = new Date().toISOString()
       const r = spawnSync('sh', ['-c', check.command], { cwd: root, encoding: 'utf8', timeout: 30 * 60_000, maxBuffer: 64 << 20 })
       const exit = r.status ?? (r.signal ? `signal ${r.signal}` : 'did not run')
@@ -2604,7 +2623,7 @@ function command(root, run, verb, args) {
       writeFileSync(artifact, output)
       const moved = headTree(root) !== tree || dirty(root)
       const rec = { id: check.id, version: check.version ?? 1, revision, command: check.command, tree, commit, exit: moved ? 'code moved while it ran' : exit, started_at, ended_at: new Date().toISOString(), artifact }
-      update(root, x => x.verification?.revision === revision ? { ...x, verification: { ...x.verification, records: { ...x.verification.records, [check.id]: rec } } } : fail('the verification plan changed while the check ran; run it again'))
+      update(root, x => runKey(x) === key && x.verification?.revision === revision ? { ...x, verification: { ...x.verification, records: { ...x.verification.records, [check.id]: rec } } } : fail('the run or verification plan changed while the check ran; run it again'))
       record(root, 'verification.run', { check: check.id, outcome: rec.exit === 0 ? 'pass' : 'fail', tree, commit, exit: rec.exit })
       console.log(`${check.id}: ${rec.exit === 0 ? 'passed' : `FAILED (${rec.exit})`} on ${commit?.slice(0, 7)}\n${output.slice(-1500)}`)
       if (rec.exit !== 0) process.exitCode = 1
@@ -2904,17 +2923,13 @@ function command(root, run, verb, args) {
   const arg = verb === 'wait' || verb === 'back' ? rest.shift() : undefined
   const reason = rest.join(' ') || undefined
   MOVES.has(verb) || fail(unknownVerb(verb))
-  // Steering: a pause, or a hold on this stage, stops the run here. The refusal is the safe point.
-  if ((verb === 'start' || verb === 'skip') && holds(run, stage).length) {
-    const held = holds(run, stage)
-    update(root, r => takeEffect(r, held))
-    for (const d of held.filter(d => d.state === 'queued')) emit(root, { kind: 'steer', id: d.id, state: 'in_effect', text: `Steering ${d.id}, ${steerLabel(d)}: in effect` })
-    const tag = held.map(d => `${d.id} ${steerLabel(d)}`).join(', ')
-    fail(`${stage} does not start: the human steered the run (${tag}). Stop here: loop.mjs wait ${stage} human "paused from the board (${held.map(d => d.id).join(', ')})", ` +
-      'then loop.mjs await-human in the background and end your turn. Resume on the board releases it and wakes you')
-  }
-  let before
+  // Steering: checked atomically inside the same lock as the move so a directive arriving right before start/skip is never missed.
+  let before, held = []
   const next = update(root, r => {
+    if ((verb === 'start' || verb === 'skip') && holds(r, stage).length) {
+      held = holds(r, stage)
+      return takeEffect(r, held)
+    }
     before = r.stages[stage]
     if (verb === 'skip') { const problem = skipProblem(root, r, stage, reason); problem && fail(`${stage} cannot be skipped: ${problem}`) }
     if (verb === 'pass') {
@@ -2989,6 +3004,12 @@ function command(root, run, verb, args) {
     }
     return moved
   })
+  if (held.length) {
+    for (const d of held.filter(d => d.state === 'queued')) emit(root, { kind: 'steer', id: d.id, state: 'in_effect', text: `Steering ${d.id}, ${steerLabel(d)}: in effect` })
+    const tag = held.map(d => `${d.id} ${steerLabel(d)}`).join(', ')
+    fail(`${stage} does not start: the human steered the run (${tag}). Stop here: loop.mjs wait ${stage} human "paused from the board (${held.map(d => d.id).join(', ')})", ` +
+      'then loop.mjs await-human in the background and end your turn. Resume on the board releases it and wakes you')
+  }
   const now = next.stages[stage]
   record(root, 'transition', { verb, stage, attempt: before.attempt ?? 1, to: arg, outcome: 'accepted', reason, revision: next.revision,
     request: now.request?.id, tree: headTree(root), commit: headCommit(root), base: next.base ?? null,

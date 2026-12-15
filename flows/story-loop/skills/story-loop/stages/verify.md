@@ -1,4 +1,4 @@
-# 5 · verify
+# 6 · verify
 
 One check per Test Step × the dimensions that can change its outcome (variant,
 site and locale, viewport, user type, flag on and off) — the matrix the human
