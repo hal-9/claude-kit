@@ -6,7 +6,7 @@ prefers a check a machine runs to a sentence an agent has to remember.
 
 A correction is every finding that ended `fixed` (whoever found it: the second
 reviewer, Copilot, a board note, a human reviewer) and every round sent back
-(`back:1`, `back:2`, … in the order of `LOOP json`, field `history`). Every
+(`back:1`, `back:2`, … in the order of `LOOP json history`). Every
 finding from a human reviewer (`"source":"human-review"`) counts as one too,
 whatever its verdict: a rejected or parked comment still says what a colleague
 had to ask about. Name it in a lesson; `check: none` with a note is the honest

@@ -15,6 +15,7 @@ import { bind, record, toggle, exportBundle, diagDir, readEvents, readManifest, 
 import { appendLedger, readLedger, summary as ledgerSummary, lessons as ledgerLessons, decisions as ledgerDecisions, ledgerFile, readHandled, markHandled, frictionCounts } from './ledger.mjs'
 import { acquire } from './lease.mjs'
 import { readDevloops, configReport } from './devloops.mjs'
+import { reportDraft, SLOT } from './report-draft.mjs'
 
 export const GRAPH = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'graph.json'), 'utf8'))
 // Each stage's instructions are a file of their own, read when the stage starts (SKILL.md keeps what holds across stages).
@@ -1084,6 +1085,19 @@ export function reviewScope({ prior = null, delta = null, branchLines = 0, findi
 }
 
 // What changed between an earlier commit and HEAD; null when that commit is not in this history.
+// The diff as a file under the run's folder: reviewers, angles, the advisor and the walkthrough
+// read it from disk, so it never passes through the conductor's conversation (which every later
+// turn would pay for again). since: a commit for a delta; without one, the branch against its merge base.
+export function writeDiff(root, run, { since = null, name = null } = {}) {
+  const git = gitIn(root)
+  const from = since ?? git('merge-base', diffBase(git, run.base || 'main'), 'HEAD')
+  const head = git('rev-parse', 'HEAD')
+  const file = join(runDir(root, run), `${name ?? `diff-${from.slice(0, 12)}-${head.slice(0, 12)}`}.patch`)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, `${git('diff', '--no-color', from, head)}\n`)
+  return { file, from, head, stat: git('diff', '--shortstat', from, head).trim() || 'no changes' }
+}
+
 export function changedSince(root, commit) {
   if (!commit) return null
   const git = gitIn(root)
@@ -2341,7 +2355,25 @@ function main(argv) {
   if (verb === 'recover') return recover(root)
   const run = load(root)
   if (!verb || verb === 'status') return console.log(status(run, root))
-  if (verb === 'json') return console.log(JSON.stringify(run))
+  // One field (json lane, json stages.verify.request) keeps the whole run out of the conversation.
+  if (verb === 'json') return console.log(JSON.stringify(args[0] ? args[0].split('.').reduce((v, k) => v?.[k], run) ?? null : run))
+  if (verb === 'report-draft') {
+    const at = args.indexOf('--out')
+    const file = resolve(root, at >= 0 ? args[at + 1] ?? fail('usage: loop.mjs report-draft [--out <file>] [--force]') : join(runDir(root, run), 'report.md'))
+    // A report already filled in is the conductor's writing: it is not replaced by accident.
+    if (existsSync(file) && !readFileSync(file, 'utf8').includes(SLOT) && !args.includes('--force')) fail(`${file} is a finished report (no open slot); --force writes the draft over it`)
+    let flow = null
+    try { flow = readFileSync(join(runDir(root, run), 'flow.md'), 'utf8') } catch {}
+    const draft = reportDraft({ run, results: readResultsFile(root, run), flow })
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, draft)
+    return console.log(`report draft: ${file}  (${draft.split(SLOT).length - 1} slots to fill, each marked "${SLOT}"; the facts are from the run's state: do not retype them)`)
+  }
+  if (verb === 'diff') {
+    const since = args[0] === '--since' ? args[1] ?? fail('usage: loop.mjs diff [--since <commit>]') : null
+    const d = writeDiff(root, run, { since })
+    return console.log(`diff: ${d.file}  (${d.from.slice(0, 12)}..${d.head.slice(0, 12)}, ${d.stat})\nGive agents this path to read; do not print the diff into the conversation.`)
+  }
   if (verb === 'friction') return console.log(frictionReport(root, run))
   if (verb === 'diagnostics') return diagnostics(root, run, args)
   // The hook does the actual acquire, because only it knows the session id.
@@ -2966,11 +2998,15 @@ function command(root, run, verb, args) {
     console.log(`review request: ${id}  for commit ${commit?.slice(0, 12)}  (record the answer with: loop.mjs review <reviewer> <file> --request ${id})`)
     if (scope?.scope === 'delta') console.log(`review scope: delta since ${scope.since.slice(0, 12)}; ${scope.confirm.length ? `confirm ${scope.confirm.join(', ')} are closed, ` : ''}review the change as new code and look for what it broke (${scope.why})`)
     else if (scope) console.log(`review scope: full, blind (${scope.why})`)
+    try {
+      const d = writeDiff(root, next, { since: scope?.scope === 'delta' ? scope.since : null, name: `diff-${id}` })
+      console.log(`review diff: ${d.file}  (${d.stat}; give reviewers and angles this path, not the diff's text)`)
+    } catch {}
     const brief = angleBrief(next, readSignoff(root, next), id)
     if (brief) {
       const file = join(runDir(root, next), `angle-brief-${id}.md`)
       writeFileSync(file, brief)
-      console.log(`angle brief: ${file}  (give it to every angle with its prompt and the diff)`)
+      console.log(`angle brief: ${file}  (give its path to every angle with its prompt and the review diff's path)`)
     }
   }
 }

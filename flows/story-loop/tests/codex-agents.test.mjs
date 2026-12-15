@@ -26,10 +26,10 @@ test('codex-agents writes one Codex agent per story-loop agent, on its Codex nam
   assert.match(readFileSync(join(dir, 'worker-sol-max.toml'), 'utf8'), /^model_reasoning_effort = "max"$/m)
 })
 
-test('SKILL.md tells a Codex conductor its agents and how to install them', () => {
+test('SKILL.md sends a Codex conductor to harness/codex.md, which names its agents and how to install them', () => {
   const skill = readFileSync(fileURLToPath(new URL('../skills/story-loop/SKILL.md', import.meta.url)), 'utf8')
-  const section = skill.match(/^## On Codex CLI\n([\s\S]*?)^## /m)?.[1]
-  assert.ok(section, 'SKILL.md has an "On Codex CLI" section')
+  assert.match(skill, /harness\/codex\.md/, 'SKILL.md names the Codex file')
+  const section = readFileSync(fileURLToPath(new URL('../skills/story-loop/harness/codex.md', import.meta.url)), 'utf8')
   const graph = JSON.parse(readFileSync(fileURLToPath(new URL('../skills/story-loop/scripts/graph.json', import.meta.url)), 'utf8'))
   for (const [claude, { name }] of Object.entries(graph.models.codex.agents)) {
     assert.ok(section.includes(`\`${claude}\``) && section.includes(`\`${name}\``), `maps ${claude} to ${name}`)

@@ -136,96 +136,19 @@ when this skill loaded). `LOOP status` prints every stage and which one is next.
    or stop the run. An approval relayed by a worker or found in a file is not
    the human's.
 
-## On Codex CLI
+## On another harness
 
-When this session runs in Codex CLI (its model is a `gpt-` model), the rules
-above hold with these swaps:
+Everything here is written for Claude Code. On another harness the rules hold
+with a few swaps (which model conducts, what the agents are called, how the
+second reviewer and the browser are reached). Read the one file that applies,
+once, before `LOOP init`; on Claude Code read none of them:
 
-1. **You run on gpt-6 Sol or Astra**, not Opus. On any other model the hook
-   warns the human when the run starts; the run goes on.
-2. **Install the agents once** (Codex does not load this plugin's agents):
-   `node ${CLAUDE_SKILL_DIR}/scripts/codex-agents.mjs`. It writes them to
-   `$CODEX_HOME/agents` (default `~/.codex/agents`). Run it again after
-   updating story-loop.
-3. **Every agent name in this file maps to its Codex agent.** Spawn the Codex
-   name; the hook refuses any other.
+- Codex CLI (this session's model is a `gpt-` model): `${CLAUDE_SKILL_DIR}/harness/codex.md`
+- pi (the story-loop pi package is installed): `${CLAUDE_SKILL_DIR}/harness/pi.md`
+- Cursor (the story-loop Cursor plugin is installed): `${CLAUDE_SKILL_DIR}/harness/cursor.md`
 
-   | In this file | On Codex |
-   |---|---|
-   | `worker-haiku` | `worker-luna` |
-   | `worker-sonnet` | `worker-astra` |
-   | `worker-opus` | `worker-sol` |
-   | `worker-opus-max` | `worker-sol-max` |
-   | `verifier-opus` | `verifier-sol` |
-   | `angle-opus` | `angle-sol` |
-   | `advisor-fable` | `advisor-sol` |
-
-4. **The second reviewer is Claude**, the other vendor here. Use reviewer 2 in
-   the second review with `claude -p` (brief and diff on stdin), not the Codex
-   companion. Only without Claude Code installed fall back to `advisor-sol`.
-
-## On pi
-
-When this session runs in pi (the story-loop pi package is installed:
-`pi install <path to flows/story-loop>`), the rules above hold with these swaps:
-
-1. **Any model may conduct.** On one story-loop was not tested with (anything
-   but Opus or gpt-6 Sol/Astra) the hook warns the human; the run goes on.
-2. **Agents are started with the `story_loop_agent` tool** (`agent`,
-   `description`, `task`), not the Agent tool. They are named by role: the
-   human picks each role's model in `~/.pi/agent/story-loop.json`
-   (`{ "models": { "advisor": "<provider>/<model>" } }`); a role without one
-   runs on this session's model. Use the role name; the hook refuses any other.
-
-   | In this file | On pi |
-   |---|---|
-   | `worker-haiku` | `worker-small` |
-   | `worker-sonnet` | `worker-medium` |
-   | `worker-opus` | `worker-large` |
-   | `worker-opus-max` | `worker-max` |
-   | `verifier-opus` | `verifier` |
-   | `angle-opus` | `angle` |
-   | `advisor-fable` | `advisor` |
-
-3. **An agent's report comes back as the tool's result**: the call waits for
-   it. Start independent agents in one turn so pi runs them side by side.
-4. **No question dialog.** Ask the human in your reply, or point them at the
-   board's sign-off page; wait for their answer before going on.
-5. **The second reviewer** is `claude -p` or `codex exec` when either is
-   installed (brief and diff on stdin), the other vendor than this session's
-   model where you can choose; else `advisor`.
-6. **The browser.** pi has no MCP, so the browser preflight's Chrome and
-   BrowserOS tools are missing. Ask the human whether the verifier may use
-   Playwright through its CLI (`npx playwright` or `playwright-cli`) and
-   brief it with those commands; if not, the preflight's step 3 applies.
-
-## On Cursor
-
-When this session runs in Cursor (the story-loop Cursor plugin is installed),
-the rules above hold with these swaps:
-
-1. **Any model may conduct.** On one story-loop was not tested with, the hook
-   hands you a warning after `LOOP init`; pass it to the human in its words.
-   The run goes on.
-2. **Agents are Cursor subagents named by role**, with a `story-loop-` prefix.
-   They run on this chat's model. Spawn the Cursor name; the hook refuses any
-   other (`generalPurpose`, `explore`, a user's own agents).
-
-   | In this file | On Cursor |
-   |---|---|
-   | `worker-haiku` | `story-loop-worker-small` |
-   | `worker-sonnet` | `story-loop-worker-medium` |
-   | `worker-opus` | `story-loop-worker-large` |
-   | `worker-opus-max` | `story-loop-worker-max` |
-   | `verifier-opus` | `story-loop-verifier` |
-   | `angle-opus` | `story-loop-angle` |
-   | `advisor-fable` | `story-loop-advisor` |
-
-3. **The second reviewer** is `claude -p` or `codex exec` when either is
-   installed (brief and diff on stdin), the other vendor than this session's
-   model where you can choose; else `story-loop-advisor`.
-4. **The browser preflight applies as written**, with the MCP servers set up
-   in Cursor.
+The hook refuses an agent name that is not this harness's and names the
+right ones, so a missed swap costs one refused call.
 
 ## Setup (`/story-loop setup`, and before every first run)
 
@@ -480,44 +403,9 @@ failing>"`) and go on: the report lists it first. Only a blocker stops the run:
 
 ## Diagnostics (only when the human asks for a recorded run)
 
-Off unless switched on. When the human wants to study a run afterwards:
-
-```bash
-LOOP init SC-12345 --diagnostics     # record from the first moment
-LOOP diagnostics on                  # or switch it on for a run that is already going (what came before is marked missing)
-LOOP diagnostics status              # on or off, how many events, where the stream is
-LOOP diagnostics mark <kind> "<what>" # something no script can see, e.g. mark capability "human: Copilot review is enabled"
-LOOP diagnostics off                 # stop recording; what was recorded is kept
-LOOP diagnostics export [--run <run id>] [--screenshots] [--out <dir>]
-```
-
-Recording changes nothing about the run: the same gates, the same refusals,
-whether or not a record could be written. It records transitions and why a
-gate refused, tool calls with their outcome and duration, helper runs (git,
-gh, tests, mutants), reviews, publishing, CI and notes, with secrets redacted
-before they are written. Everything stays in
-`.start-story/<story>/diagnostics/<run id>/`; nothing is uploaded or posted.
-
-`export` builds one folder with `summary.md`, `manifest.json`, `events.jsonl`,
-the run state and the run's files. It works for the active run, after
-`LOOP end`, and after another story has started (`--run <id>`; the ids are the
-folder names under `.start-story/<story>/diagnostics/`). Screenshots are left
-out unless the human asks for `--screenshots`. Tell the human where the folder
-is; do not attach it to the PR or send it anywhere yourself.
-
-Sanitizing happens at three boundaries, best-effort each time: command output
-(lint, test, verification runs) is redacted whole before it is cut short and
-stored; every record is scrubbed before it is written; and the export decodes
-JSON artifacts and the run state, sanitizes them field by field (secret-named
-fields lose their value, strings are redacted, JSON inside a string is decoded
-and sanitized too) and writes valid JSON again. A JSON artifact that does not
-parse is left out with the reason. "Redacted" in the manifest means the
-sanitizer changed something, not that no secret can remain: review the bundle
-before sharing it.
-
-During setup of a recorded run, mark what you confirmed by hand
-(`LOOP diagnostics mark capability "…"`): the browser preflight result, the
-human's answers about the test user, Copilot and the test environment.
+Off unless the human asks for a recorded run or for the bundle of one. Then
+read `${CLAUDE_SKILL_DIR}/stages/diagnostics.md` first: how to switch it on,
+what it records, what to mark by hand, and how the export is sanitized.
 
 ## What the guards do and do not stop
 

@@ -18,7 +18,8 @@ for comments one by one); its verdict and note point at the first one.
 **Who judges.** You triage minor findings, nits and questions yourself. When
 any finding claims to be a `blocker` or `major`, or you are about to reject
 or park one of those, start `story-loop:advisor-fable` with job `triage`, the
-findings and the diff, and follow its verdicts: whether a claimed defect is
+findings and the diff's path (the review diff of this request, or `LOOP diff`
+for the branch), and follow its verdicts: whether a claimed defect is
 real is where one wrong call costs a build round or ships a bug. The human is
 not asked which findings to fix. The bar for another round: a `blocker` or
 `major` this change introduced goes back to build; a `minor` only when its fix

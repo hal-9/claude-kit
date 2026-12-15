@@ -215,6 +215,43 @@ test('start second_review writes the angle brief and says where it is', () => {
   assert.match(brief, /r1 rejected \(codex\/standards\/st1\): harness repeated — per-component test files are the convention/)
 })
 
+test('the diff under review is a file, and one field of the run or the branch diff is one command', () => {
+  const r = atReview()
+  ok(r.answer('codex', [{ angle: 'standards', status: 'complete', findings: [] }]))
+  update(r.dir, x => { x.stages.second_review.status = 'blocked'; return x })
+  writeFileSync(join(r.dir, 'orders.js'), 'export const edit = (user, order) => order.owner === user\n')
+  spawnSync('git', ['commit', '-qam', 'fix'], { cwd: r.dir })
+  const out = ok(cli(r.dir, 'start', 'second_review')).stdout
+  const path = out.match(/review diff: (\S+)/)?.[1]
+  assert.ok(path, out)
+  // The reviewer reads the patch from disk; the conductor never prints it.
+  assert.match(readFileSync(path, 'utf8'), /^diff --git a\/orders\.js/m)
+  const branch = ok(cli(r.dir, 'diff')).stdout
+  assert.match(readFileSync(branch.match(/diff: (\S+)/)[1], 'utf8'), /orders\.js/)
+  assert.match(branch, /do not print the diff/)
+  assert.equal(ok(cli(r.dir, 'json', 'story')).stdout.trim(), JSON.stringify(load(r.dir).story))
+  assert.equal(ok(cli(r.dir, 'json', 'stages.second_review.status')).stdout.trim(), '"running"')
+  assert.equal(ok(cli(r.dir, 'json', 'no.such.field')).stdout.trim(), 'null')
+})
+
+test('report-draft renders the facts from the run and leaves marked slots; a filled report is not overwritten', () => {
+  const r = atReview()
+  ok(r.answer('codex', [{ angle: 'standards', status: 'complete', findings: [f('st1', 'harness repeated')] }]))
+  ok(cli(r.dir, 'finding', 'r1', 'parked', 'a scope question: the human decides; first step: ask'))
+  const out = ok(cli(r.dir, 'report-draft')).stdout
+  const file = out.match(/report draft: (\S+)/)[1]
+  const draft = readFileSync(file, 'utf8')
+  assert.match(draft, new RegExp(`## story-loop report · ${load(r.dir).story} · head`))
+  assert.match(draft, /\| r1 \| \w+ \| harness repeated \| a scope question/)
+  assert.match(draft, /1 parked:\n  - r1 \(codex/)
+  assert.match(draft, /story-loop:fill/)
+  // Drafting again over an unfinished draft is fine; over a finished report it is refused.
+  ok(cli(r.dir, 'report-draft'))
+  writeFileSync(file, draft.replace(/<!-- story-loop:fill[^>]*-->/g, 'written'))
+  assert.match(cli(r.dir, 'report-draft').stderr, /is a finished report \(no open slot\); --force/)
+  ok(cli(r.dir, 'report-draft', '--force'))
+})
+
 test('the ledger counts an angle\'s findings under its angle, whatever name the answers were recorded under', () => {
   const run = { story: 'sc-1', stages: {}, findings: [
     { id: 'r1', source: 'angles', sources: ['angles/standards/st1'], verdict: 'rejected' },

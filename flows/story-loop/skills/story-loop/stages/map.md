@@ -11,8 +11,9 @@ cost. The map is that review surface. It is written twice with one shape:
   shows it first; a component opens its code.
 
 `story-loop:advisor-fable` writes it, job `map`. Give it: the description (and
-for the built map `git diff <base>...HEAD`, the tasks and findings from
-`LOOP json`, and the planned map), and the output of `LOOP patterns`. Workers
+for the built map the path `LOOP diff` prints, the path of the run's state
+`.start-story/active.json` to read `tasks` and `findings` from, and the planned
+map), and the output of `LOOP patterns`. Workers
 never get the catalog: it describes what was built, it does not steer it.
 
 `LOOP patterns` prints the catalog as an index, cut down to what can apply:

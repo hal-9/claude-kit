@@ -11,7 +11,7 @@ const SKILL = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'sto
 const LOOP = join(SKILL, 'scripts', 'loop.mjs')
 const read = (...p) => readFileSync(join(SKILL, ...p), 'utf8')
 // SKILL.md holds what holds across stages; a stage's text goes into its own file, not back here.
-const SKILL_MAX_LINES = 540
+const SKILL_MAX_LINES = 440
 
 test('every stage of the graph has its file, and SKILL.md stays short', () => {
   for (const { id } of GRAPH.stages) assert.ok(existsSync(stageFile(id)), `stages/${id}.md`)

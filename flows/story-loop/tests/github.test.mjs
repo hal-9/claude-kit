@@ -211,6 +211,9 @@ test('the report is one comment: a retry edits it, and a lost answer is reconcil
   assert.equal(calls().filter(c => c.includes('PATCH')).length, 1)
   assert.equal(existsSync(state), false)
   assert.throws(() => gh.report(root, body, ['shot.png']), /cannot carry attachments/)
+  // A draft with a slot the conductor has not filled is not a report yet.
+  const draft = join(root, 'draft.md'); writeFileSync(draft, 'facts\n<!-- story-loop:fill what this change does -->\n')
+  assert.throws(() => gh.report(root, draft), /still has 1 open slot/)
 })
 
 test('H04: every gh call names the run\'s repository; a run without one is refused', async () => {

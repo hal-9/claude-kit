@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url'
 import { GRAPH, findRoot, repoRoot, storyId, load, update, emit, baseName, runKey, opContext, opStart, opUpdate, opEnd, gateProblems, headCommit, diffBase, gitIn } from './loop.mjs'
 import { bind, record } from './diag.mjs'
 import { readLedger, readHandled, markHandled } from './ledger.mjs'
+import { SLOT } from './report-draft.mjs'
 
 const fail = message => { throw new Error(message) }
 const GH = process.env.STORY_LOOP_GH || 'gh'
@@ -516,6 +517,9 @@ export function requiredChecks(root, repo, base) {
 
 // One report comment per run, found again by its marker so a retry edits it instead of posting twice.
 export function report(root, bodyFile, attach = []) {
+  const text = readFileSync(bodyFile, 'utf8')
+  // The draft's open slots (loop.mjs report-draft) are for the conductor; a report is not posted with one left.
+  if (text.includes(SLOT)) fail(`${bodyFile} still has ${text.split(SLOT).length - 1} open slot(s) marked "${SLOT}"; fill each in (or delete it) before posting`)
   const run = load(root)
   const ctx = begin(root, run, 'report', 'report')
   const head = run.pushed?.state === 'confirmed' ? run.pushed.sha : fail('nothing published')
@@ -525,7 +529,7 @@ export function report(root, bodyFile, attach = []) {
   // The report speaks for one commit; if the PR moved on, it would describe code nobody checked.
   const live = prHead(root, run)
   live === head || fail(`the PR head is ${live.slice(0, 7)}, not the published ${head.slice(0, 7)}; someone else pushed. The report is not posted`)
-  const body = `${MARKER}\n${readFileSync(bodyFile, 'utf8')}`
+  const body = `${MARKER}\n${text}`
   const digest = createHash('sha256').update(body).digest('hex')
   const me = gh(['api', 'user', '--jq', '.login'], root).trim()
   const find = () => paged(root, `repos/${repo}/issues/${run.pr}/comments?per_page=100`, '{id, body, user: .user.login}')

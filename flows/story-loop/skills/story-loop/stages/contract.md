@@ -44,7 +44,7 @@ all goes on the sign-off page (below), not into the chat:
 - that signing off also allows this run to commit and push to this one story
   branch without asking again;
 - that the repository and branch are the ones they mean: show the repository
-  (`LOOP json`, field `repo`), the story branch and the base branch;
+  (`LOOP json repo`), the story branch and the base branch;
 - the browser for the verify stage: Chrome (the Claude in Chrome extension) or
   BrowserOS neo — run the browser preflight from `stages/verify.md` (*Browser preflight*) now, so a missing
   browser is fixed while the human is here and not hours later. Then start the
@@ -249,7 +249,7 @@ list do not count for the new one, even where the ids are the same.
 
 The run records its GitHub repository at `init` (the issue's, or the origin
 remote's) and every GitHub step names it explicitly. When it could not be read
-(`LOOP json` shows `"repo": null`), set it once: `LOOP put repo <owner/name>`.
+(`LOOP json repo` prints `null`), set it once: `LOOP put repo <owner/name>`.
 A PR from a fork is not supported: the publisher and the GitHub steps work on
 one repository.
 

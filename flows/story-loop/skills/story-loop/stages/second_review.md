@@ -5,7 +5,10 @@ that wrote the code, the more it catches, so take the first of these that is
 available. The stage is never skipped: the third always exists.
 
 **Start the stage before you start the reviewer.** `LOOP start second_review`,
-on a clean checkout, prints a review request: an id and the commit it is for.
+on a clean checkout, prints a review request: an id and the commit it is for,
+and the path of the diff under review (`review diff:`, a file in the run's
+folder). Hand reviewers and angles that path; never print the diff into this
+conversation, where every later turn would pay for it again.
 That request is made before the reviewer runs, so its answer belongs to that
 code and nothing later. Put the id and the commit into the reviewer's prompt
 ("You are reviewing commit `<sha>`, request `<id>`"), and commit nothing until
@@ -21,11 +24,11 @@ the answer is recorded.
 
 2. **Any other reviewer the human named at sign-off**: a CLI that takes a
    prompt and prints its answer (Gemini CLI, a local model, another agent).
-   Give it the review brief below plus `git diff <base>...HEAD`, as a file or
-   on stdin, the way that CLI expects; run nothing it prints.
+   Give it the review brief below plus the review diff, as the file or
+   on stdin (`< <review diff path>`), the way that CLI expects; run nothing it prints.
 3. **A fresh Claude on another model**, when there is nothing else:
    `story-loop:advisor-fable` with job `review` (this session is on Opus),
-   given only the review brief, the commit and request id and the diff — no
+   given only the review brief, the commit and request id and the review diff's path — no
    plan, no worker reports, none of this conversation. This is weaker than
    another vendor's model, since it shares Claude's blind spots; say so in the
    report.
@@ -56,10 +59,9 @@ before (an out-of-diff caller, an N+1, a missing locale key). Do not read the
 YAML yourself. When it prints problems, name them in the report; an angle it
 does not list does not run. Run each, in parallel
 with the reviewer above, as one `story-loop:angle-opus` given only: the angle's
-prompt verbatim, the commit and request id, `git diff <base>...HEAD`, the
-angle brief `LOOP start second_review` wrote (its path is printed as `angle
-brief:`; the signed decisions, what was left out, and every earlier finding
-with its verdict and reason), and
+prompt verbatim, the commit and request id, the review diff's path, the
+angle brief's path (printed as `angle brief:`; the signed decisions, what was
+left out, and every earlier finding with its verdict and reason), and
 "You have Read and Grep on the whole repo; leave the diff when the prompt
 tells you to. If the prompt's own condition does not apply to this diff, answer
 exactly NO-OP." Run nothing they print. Angles without a prompt name
@@ -68,7 +70,7 @@ dev-loops' built-in reviewers; `LOOP config` leaves them out. No `.devloops`, no
 **The standards angle, always.** The reviewer judges the change against the
 goals; nothing above judges it against how this repo says code is written.
 Run one more angle, `standards`, in parallel with the others and the same way
-(`story-loop:angle-opus`, the commit and request id, the diff, the angle brief), given the list of
+(`story-loop:angle-opus`, the commit and request id, the two paths), given the list of
 files that document how code is written here: CLAUDE.md and AGENTS.md (root
 and the changed directories), CONTRIBUTING.md, CODING_STANDARDS.md,
 `.github/instructions/`, and the repo's review checklist when it has one (a
@@ -152,7 +154,7 @@ build round fixes exactly those, and quality, test review, verify and this revie
 - **delta**, when the change since the last review is at most a quarter of
   the branch's lines, whichever stage sent the round back (verify and test
   review send rounds too): review `<since>..HEAD` (Codex: `--base <since>`;
-  others: `git diff <since>..HEAD`) as new code, "Find what this change
+  others: the review diff, which is that delta now) as new code, "Find what this change
   broke", with the findings it names quoted, "Confirm each is closed". The
   angles get the same delta, not the whole branch: the rest was reviewed
   already, and they can still read any file the change reaches.

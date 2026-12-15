@@ -70,20 +70,21 @@ lines in tests beside them), which files to read first, and for the tests
 this story added: the behaviour each one protects, and what was deliberately
 left untested.
 
-Write the report from the run state (`LOOP json`), not from memory: the final
-head, the lane, how the plan was approved (`signoff.approval`: `board` is the
-human's click; `chat` is your record of their words, said so and quoted), per
-Test Step the checks and verdicts (n of the approved m),
-the quality gate (lint commands run, every accepted signal with its reason),
-the mutation outcomes (killed of valid; invalid, timeouts and skipped named),
-findings by verdict with every rejected and parked one named, required CI
-with where the required set came from (the policy, or the human's list),
-the rounds each stage took, any second reviewer weaker than another vendor,
-where the browser tested and how that is tied to this commit — when the verify
-stage is stamped `unlinked`, say in plain words that the browser checks were
-not run against the reviewed code —
-a short *Cleanup* section (below) and a line that the ticks are an agent's run,
-not a human review.
+**The facts are rendered, not retyped.** After `GH ci` and the cleanup entries
+below, `LOOP report-draft` writes `.start-story/<story>/report.md` from the
+run's state: the head, the lane and how the plan was approved, what needs a
+decision, the flow chart, per check its verdict (n of the approved m), the
+quality gate, the mutation outcomes, findings by verdict with every rejected
+and parked one named, required CI and where the required set came from, the
+rounds, the later half of *Cleanup*, and the line that the ticks are an
+agent's run. Do not run `LOOP json` for it and do not retype a number. Open
+the file and fill what is marked `story-loop:fill`: what the change does,
+which files to read first, what changed in the flow chart, the tests this
+story added (the behaviour each protects, what was left untested on purpose)
+and what the change removed. Add what only you know: a second reviewer weaker
+than another vendor, a rerun and why. `GH report` refuses a file with a slot
+left. Running the draft again replaces an unfinished one; a finished report
+is kept unless you pass `--force`.
 
 **What is left for later is recorded, not only written.** Three kinds of
 "later" leave nothing behind but a sentence: the feature flag the change ships
@@ -120,7 +121,7 @@ It creates or edits the one report comment (found again by a marker), so a
 retry never posts twice. It refuses when the PR head is no longer the
 published commit. If it fails, the report stays `attempted` and the stage does
 not pass; run it again to reconcile. Screenshots go where the human chose at
-sign-off (`LOOP json`, field `evidence_sharing`): `pr` → add
+sign-off (`LOOP json evidence_sharing`): `pr` → add
 `--attach .start-story/<story>/evidence/<file>` (current `gh` uploads them to
 GitHub, visible to whoever can see the PR; check `gh pr comment --help` lists
 `--attach`); `artifact` → export the board as one self-contained page
@@ -145,9 +146,10 @@ board opens it full screen from its *The change* card; it shows the code
 from git and the mutant outcomes per line, so the walkthrough holds only
 words and line numbers, never code.
 
-Start `story-loop:worker-sonnet` with: `git diff <base>...HEAD`, `LOOP json`
-(tasks with the files and Test Steps they serve, findings, mutants, quality
-signals, the lane's hard decisions), the verify results and the build
+Start `story-loop:worker-sonnet` with: the path `LOOP diff` prints, the path
+of the run's state `.start-story/active.json` (it reads from there the tasks
+with the files and Test Steps they serve, findings, mutants, quality signals,
+the lane's hard decisions; do not print it here), the verify results and the build
 reports (the hypothesis that held, for a bug). It writes
 `.start-story/<story>/walkthrough.json`:
 
