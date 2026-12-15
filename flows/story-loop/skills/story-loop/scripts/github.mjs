@@ -4,6 +4,7 @@
 //   node github.mjs ready                        mark the PR ready for review at the published commit
 //   node github.mjs copilot-request              ask Copilot to review the published commit
 //   node github.mjs copilot-wait [--minutes 15]  wait for that review (bounded); exit 3 on timeout
+//   node github.mjs ci [--wait [--minutes 20]]   the required CI of the published head; --wait until it is no longer pending
 //   node github.mjs comments                     the Copilot review's top-level comments, one JSON per line
 //   node github.mjs human-comments               what human reviewers wrote, one JSON per line, and the PR's state
 //   node github.mjs review-wait [--minutes 30]  wait until a reviewer does something on the PR; exit 3 when nothing came
@@ -173,6 +174,11 @@ export function findReview(reviews, head) {
 // A wait that never ends is worse than one that is refused: both numbers are positive and finite.
 const positive = (value, name) => Number.isFinite(value) && value > 0 ? value : fail(`--${name} needs a positive number, got "${value}"`)
 
+// How long to wait before poll n: short at first, because Copilot and a small CI run finish
+// within a minute or two and a fixed minute wastes half of one on average; then the caller's interval.
+const RAMP = [15, 20, 30, 45]
+export const pollWait = (n, interval) => Math.min(interval, RAMP[n] ?? interval) * 1000
+
 export async function copilotWait(root, { minutes = 15, interval = 60 } = {}) {
   positive(minutes, 'minutes'); positive(interval, 'interval')
   const run = load(root)
@@ -191,7 +197,8 @@ export async function copilotWait(root, { minutes = 15, interval = 60 } = {}) {
     opEnd(root, ctx, outcome, reason)
   }
   const deadline = Date.parse(requested_at) + minutes * 60_000
-  let backoff = interval * 1000
+  let polls = 0
+  let backoff = pollWait(0, interval)
   for (;;) {
     try {
       const reviews = paged(root, `repos/${repoOf(run)}/pulls/${run.pr}/reviews?per_page=100`, '{id, user: .user.login, type: .user.type, commit_id, state, submitted_at, body}')
@@ -208,7 +215,7 @@ export async function copilotWait(root, { minutes = 15, interval = 60 } = {}) {
         emit(root, { kind: 'note', text: `Copilot reviewed ${head.slice(0, 7)}` })
         return review
       }
-      backoff = interval * 1000
+      backoff = pollWait(++polls, interval)
     } catch (error) {
       if (error.kind === 'stale') throw error
       // Only a rate limit or a provider hiccup is worth waiting out; anything else (auth, malformed output) stops here.
@@ -475,6 +482,32 @@ export function ci(root) {
   return { sha: head, state, checks, required, missing, policy: provenance }
 }
 
+// The same decision, waited for: reads the required CI until it is no longer pending, as one
+// background helper the Stop hook can see (so the conductor is idle, not polling by hand, and is
+// woken when it ends). Returns the result; a timeout (exit 3) leaves it pending, on record.
+export async function ciWait(root, { minutes = 20, interval = 60 } = {}) {
+  positive(minutes, 'minutes'); positive(interval, 'interval')
+  const ctx = opStart(root, 'ci-wait', 'report', { minutes, interval })
+  const deadline = Date.now() + minutes * 60_000
+  let polls = 0
+  for (;;) {
+    let result = null
+    try { result = ci(root) } catch (error) {
+      // A rate limit or a provider hiccup is worth waiting out; a moved head, a changed base or an auth error is the answer.
+      if (error.kind !== 'rate_limited' && error.kind !== 'transient') { opEnd(root, ctx, 'failed', error.message); throw error }
+    }
+    if (result && result.state !== 'pending') { opEnd(root, ctx, 'ok', result.state); return result }
+    const wait = pollWait(polls++, interval)
+    if (Date.now() + wait > deadline) {
+      const error = new Error(`required CI is still pending after ${minutes} minutes${result?.missing?.length ? ` (not started: ${result.missing.join(', ')})` : ''}; wait again (github.mjs ci --wait), or ask the human whether the missing checks will ever run`)
+      error.kind = 'timeout'
+      opEnd(root, ctx, 'timeout', error.message)
+      throw error
+    }
+    await sleep(wait)
+  }
+}
+
 // Which status checks the base branch requires, from branch protection and rulesets.
 //   state     "known", "empty" (read, and nothing is required) or "unknown"
 //   required  [{ name, app_id }]: app_id null means any producer of that name
@@ -653,7 +686,7 @@ async function main([cmd, ...args]) {
       return console.log(`PR is ${state}${draft ? ' (draft)' : ''}${decision ? ` · ${decision.toLowerCase().replace(/_/g, ' ')}` : ''} · ${list.length} reviewer comment${list.length === 1 ? '' : 's'}`)
     }
     case 'ci': {
-      const result = ci(root)
+      const result = args.includes('--wait') ? await ciWait(root, { minutes: Number(opt('minutes') ?? 20), interval: Number(opt('interval') ?? 60) }) : ci(root)
       console.log(`required CI on ${result.sha.slice(0, 7)}: ${result.state}${result.checks.length ? '' : ' (no required checks)'}`)
       for (const c of result.checks) console.log(`  ${c.bucket.padEnd(8)} ${c.name}${c.app_id ? ` (app ${c.app_id})` : ''}  from ${c.producers.join(', ')}`)
       for (const name of result.missing) console.log(`  missing  ${name}  (required, not created by GitHub yet)`)
@@ -670,7 +703,7 @@ async function main([cmd, ...args]) {
       const done = reply(root, opt('map') ?? fail('reply needs --map <file>'))
       return Object.entries(done).forEach(([id, r]) => console.log(`${id}  ${r.disposition}${r.commit ? ` ${r.commit.slice(0, 7)}` : ''}`))
     }
-    default: fail('usage: github.mjs ready | copilot-request | copilot-wait [--minutes n] | review-wait [--minutes n] | comments | human-comments | ci | report --body-file <f> [--attach img]... | reply --map <file> | promote <pattern> [--dry-run] | cleanup [<id>...] [--story <story>] [--dry-run]')
+    default: fail('usage: github.mjs ready | copilot-request | copilot-wait [--minutes n] | review-wait [--minutes n] | comments | human-comments | ci [--wait [--minutes n]] | report --body-file <f> [--attach img]... | reply --map <file> | promote <pattern> [--dry-run] | cleanup [<id>...] [--story <story>] [--dry-run]')
   }
 }
 

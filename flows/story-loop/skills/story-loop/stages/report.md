@@ -20,8 +20,13 @@ yet. Do not wait for any of them here: their comments are the review stage's.
 Then the required CI of the published head:
 
 ```bash
-GH ci                     # records pass | pending | fail | none for the PR head
+GH ci --wait              # in the background: polls until pass | fail | none, at most --minutes 20
 ```
+
+Start it in the background right after `GH copilot-request` and do not wait
+for it: write the walkthrough (and in the `standard` and `heavy` lanes start
+the map advisor) while it runs; neither needs the CI result. `GH ci` without
+`--wait` records the state once.
 
 It compares with the checks the base branch requires (branch protection and
 rulesets), so a required check GitHub has not started yet counts as pending,
@@ -34,8 +39,8 @@ latest result per producer decides (a rerun replaces the failed run); GitHub's
 `skipped` and `neutral` satisfy a requirement as they do on GitHub, and a state
 the script does not know is `unknown`, never green. Merge-queue and
 merge-commit runs are not read: the decision is about the PR's head commit. Its last line says what the required set
-is and where it came from. Pending → wait (run it again later, in the
-background); failing → read the failure; a code fix goes
+is and where it came from. Still pending at the deadline → it ends
+with an error that says so; start it again. Failing → read the failure; a code fix goes
 `LOOP back report build "<what>"`.
 
 `unknown` means the policy could not be read: GitHub answers 404 or 403 both

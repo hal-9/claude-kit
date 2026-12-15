@@ -167,6 +167,21 @@ test('comments are the review\'s own top-level threads across pages; replies and
   assert.equal(load(root).copilot.comments.review, 99)
 })
 
+test('ci --wait polls until required CI settles, and a deadline is an error and not a pass', async () => {
+  const root = published()
+  const protection = { match: 'protection/required_status_checks', stdout: jsonl([{ name: 'rspec' }]), times: 99 }
+  const noRules = { match: 'rules/branches', stdout: '', times: 99 }
+  // check-runs and statuses are both read per poll: two answers are one pending poll
+  rules([view(), protection, noRules, runs([{ name: 'rspec', bucket: 'pending' }], 2), runs([{ name: 'rspec', bucket: 'pass' }], 99)])
+  assert.equal((await gh.ciWait(root, { minutes: 1, interval: 0.01 })).state, 'pass')
+  assert.equal(load(root).ci.state, 'pass')
+  rules([view(), protection, noRules, runs([{ name: 'rspec', bucket: 'pending' }], 99)])
+  await assert.rejects(gh.ciWait(root, { minutes: 0.0005, interval: 0.01 }), e => e.kind === 'timeout' && /still pending/.test(e.message))
+  assert.equal(gh.pollWait(0, 60), 15_000)
+  assert.equal(gh.pollWait(9, 60), 60_000)
+  assert.equal(gh.pollWait(0, 5), 5_000)
+})
+
 test('required CI is evaluated on the PR head: pending and failing are not passing', () => {
   const root = published()
   const head = view()

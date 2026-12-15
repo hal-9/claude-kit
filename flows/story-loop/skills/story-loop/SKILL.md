@@ -54,7 +54,7 @@ when this skill loaded). `LOOP status` prints every stage and which one is next.
    `LOOP wait <stage> human|copilot|reviewers|background "<reason>"` or `LOOP block <stage> "<reason>"`.
    Waiting is being idle: a worker's report, a background command's end and a
    board answer each wake you. The hook lets you end the turn while workers or
-   the loop's own helpers (`mutate`, `copilot-wait`) run; for any other command
+   the loop's own helpers (`mutate`, `copilot-wait`, `ci --wait`) run; for any other command
    you started in the background (a Codex review), record
    `LOOP wait <stage> background "<what>"` and end the turn, then
    `LOOP start <stage>` again when it wakes you. Never hold the turn with a
