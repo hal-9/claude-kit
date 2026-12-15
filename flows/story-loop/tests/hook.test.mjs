@@ -232,6 +232,8 @@ test('a run that starts in a heavy session is told what every turn pays, never r
   assert.equal(warning(fire(root, { ...bash('node /x/scripts/loop.mjs init SC-1'), transcript_path: transcript(40000) })), '')
   // once per run: a stage start in the same session says nothing
   assert.equal(warning(fire(root, { ...bash('node /x/scripts/loop.mjs start build'), transcript_path: transcript(110000) })), '')
+  // a stage boundary with a large context tells the human it is a safe point to compact
+  assert.match(warning(fire(root, { ...bash('node /x/scripts/loop.mjs start build'), transcript_path: transcript(300000) })), /context is at 351k tokens.*\/compact/)
 })
 
 test('an untested conductor model is warned about, never refused', () => {
