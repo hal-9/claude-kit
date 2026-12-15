@@ -506,3 +506,31 @@ test('a test that fails once and passes on the rerun is a flaky test, not a kill
   assert.equal(out.killed, 0)
   assert.match(mutate(dir, '--explore', '--test', 'node check.mjs', 'calc.mjs').stdout + JSON.stringify(load(dir).evidence.mutants.outcomes), /inconclusive/)
 })
+
+test('a kill is confirmed by running the failed test alone; the rest of the suite does not run a second time', () => {
+  const count = join(mkdtempSync(join(tmpdir(), 'sl-narrow-')), 'count')
+  // Two tests: one checks big(), the other only counts how often it ran.
+  const suite = `import { test } from 'node:test'\nimport assert from 'node:assert/strict'\nimport { readFileSync, writeFileSync } from 'node:fs'\nimport { big } from './calc.mjs'\n` +
+    `test('big is above ten (and not ten)', () => { assert.equal(big(11), true); assert.equal(big(10), false); assert.equal(big(5), false) })\n` +
+    `test('bystander', () => { let n = 0; try { n = Number(readFileSync(${JSON.stringify(count)}, 'utf8')) } catch {}; writeFileSync(${JSON.stringify(count)}, String(n + 1)) })\n`
+  const { dir } = fixture('export const big = n => n > 10\n', '')
+  writeFileSync(join(dir, 'calc.test.mjs'), suite)
+  spawnSync('git', ['add', '.'], { cwd: dir }); spawnSync('git', ['commit', '-qm', 'suite'], { cwd: dir })
+  const run = spawnSync('node', [SCRIPT, '--base', 'base', '--explore', '--test', 'node --test --test-reporter=$STORY_LOOP_NODE_REPORTER --test-reporter-destination=$STORY_LOOP_REPORT calc.test.mjs', 'calc.mjs'], { cwd: dir, encoding: 'utf8' })
+  const out = result(run.stdout)
+  assert.ok(out.killed >= 2, run.stdout + run.stderr)
+  assert.equal(out.survived, 0)
+  // Every kill was confirmed by a narrowed run, and no whole-suite rerun followed.
+  assert.equal(out.stats.narrowed_runs, out.killed)
+  assert.equal(out.stats.mutant_runs, out.valid + out.killed)
+  // The bystander ran once for the baseline and once per mutant: never in a confirmation.
+  assert.equal(Number(readFileSync(count, 'utf8')), 1 + out.valid)
+})
+
+test('a cap smaller than the mutants is spread over the changed lines, not spent on the first one', () => {
+  const { dir } = fixture('export const big = n => n > 10 && n < 99\nexport const small = n => n < 3 || n === 7\n', "import { big } from './calc.mjs'\nif (!big(11)) process.exit(1)\n")
+  const out = mutate(dir, '--explore', '--test', 'node check.mjs', '--max', '2', 'calc.mjs').stdout
+  const ran = [...out.matchAll(/^(?:killed|SURVIVED)\s+calc\.mjs:(\d+)/gm)].map(m => m[1])
+  assert.deepEqual(ran, ['1', '2'], out)
+  assert.match(out, /not run\s+calc\.mjs:1 /)
+})

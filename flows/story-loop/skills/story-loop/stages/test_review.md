@@ -91,7 +91,9 @@ stage passes only when all of it is accounted for:
 - **killed** → the report attributes the failure to the mutant: an assertion
   failed, or a test body threw (a runtime error) and the unmutated code passed
   when run again right after; and a second run of the mutant fails the same test
-  again (once only is a flaky test: `inconclusive`). The kind is kept (`assertion`, `runtime`,
+  again (once only is a flaky test: `inconclusive`). That second run first asks
+  the runner for the failed test alone, which is quick; when that does not show
+  the same failure, the whole command runs again. The kind is kept (`assertion`, `runtime`,
   `setup`, `exit-code`) and shown in the walkthrough. A failed hook counts only
   the same way: setup can fail because of the code under test.
 - **SURVIVED** → a missing test: have a worker write it and run the mutants
@@ -125,7 +127,10 @@ stage passes only when all of it is accounted for:
   written through.
 
 **The lane sets how much mutation the story gets** (`graph.json`, `lanes.*.mutants`),
-read from the run, so you pass no `--max` unless you mean to change it:
+read from the run, so you pass no `--max` unless you mean to change it. The
+cap is spent on mutants that parse, and spread over the changed lines (every
+line gets one mutant before any line gets a second), so a capped file is
+sampled across the whole change:
 
 | Lane | Mutants per call | Files |
 | --- | --- | --- |

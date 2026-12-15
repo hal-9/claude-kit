@@ -35,9 +35,9 @@
 // decision before test review passes. --explore runs and prints but records nothing.
 // Each copy gets the untracked paths the repo's .devloops lists (worktree.entries, linked or
 // copied, as a parallel story's worktree does) and node_modules; --link adds more.
-// ponytail: mutants are textual, one operator per line, at most --max per call. Swap in
-// Stryker/mutant if a budget appears.
-import { readFileSync, writeFileSync, existsSync, mkdirSync, symlinkSync, cpSync, rmSync, readdirSync, realpathSync } from 'node:fs'
+// ponytail: mutants are textual, one operator per line, at most --max per call (valid ones,
+// spread over the changed lines). Swap in Stryker/mutant if a budget appears.
+import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, symlinkSync, cpSync, rmSync, readdirSync, realpathSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
@@ -47,7 +47,7 @@ import { fileURLToPath } from 'node:url'
 import { GRAPH, findRoot, load, emit, update, headTree, opStart, opUpdate, opEnd, diffBase, baseName, isTestFile, worktreeEntries } from './loop.mjs'
 import { record, sanitizeOutput } from './diag.mjs'
 import { acquire, tryAcquire, release } from './lease.mjs'
-import { ADAPTERS, NODE_REPORTER, detectAdapter, parseReport, judge, settle } from './adapters.mjs'
+import { ADAPTERS, NODE_REPORTER, detectAdapter, parseReport, judge, settle, only } from './adapters.mjs'
 
 const COMMON = [
   [/===/, '!=='], [/!==/, '==='], [/(?<![=!])==(?!=)/, '!='], [/!=(?!=)/, '=='],
@@ -226,7 +226,7 @@ function pruneAbandoned(root) {
 
 // Output is kept whole while it runs (bounded), and sanitized before it is cut or stored.
 const RAW_LIMIT = 1 << 20
-function runTests(command, slot, seconds, stats) {
+function runTests(command, slot, seconds, stats, extraEnv = {}) {
   const report = join(slot.reports, `report-${++slot.runs}.json`)
   rmSync(report, { force: true })
   stats.running++; stats.peak = Math.max(stats.peak, stats.running)
@@ -236,7 +236,7 @@ function runTests(command, slot, seconds, stats) {
     // project's `node --test` into a child that reports to us instead of to its reporter.
     const { NODE_TEST_CONTEXT, ...env } = process.env
     const child = spawn(command, { shell: true, cwd: slot.worktree, detached: true, stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...env, ...slotEnv(slot.n), STORY_LOOP_REPORT: report, STORY_LOOP_NODE_REPORTER: NODE_REPORTER } })
+      env: { ...env, ...extraEnv, ...slotEnv(slot.n), STORY_LOOP_REPORT: report, STORY_LOOP_NODE_REPORTER: NODE_REPORTER } })
     slot.child = child
     const keep = chunk => { out = (out + chunk).slice(-RAW_LIMIT) }
     child.stdout.on('data', keep); child.stderr.on('data', keep)
@@ -352,8 +352,26 @@ async function main(argv) {
         queue.push({ id: mutantId(file, n, mutated.trim()), file, line: n, from: lines[n - 1].trim(), to: mutated.trim(), ext, lines, mutated })
   }
   const outcomes = new Array(queue.length)
-  const runnable = queue.map((_, i) => i).slice(0, Number(opt.max))
-  for (const i of queue.map((_, i) => i).slice(runnable.length)) outcomes[i] = { ...row(queue[i]), outcome: 'skipped', why: `over --max ${opt.max}` }
+  // The cap follows the diff. It is spent on mutants that parse (one that does not was never going
+  // to run a test), and spread over the changed lines: one mutant for every line before any line
+  // gets a second, so a cap reached in a long file still samples all of the change, not its top.
+  const seen = new Map()
+  const spread = queue.map((m, i) => { const key = `${m.file}:${m.line}`, n = seen.get(key) ?? 0; seen.set(key, n + 1); return [n, i] })
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, i]) => i)
+  const runnable = []
+  const scratch = mkdtempSync(join(tmpdir(), 'story-loop-syntax-'))
+  try {
+    for (const i of spread) {
+      if (runnable.length >= Number(opt.max)) break
+      const m = queue[i], probe = join(scratch, `mutant${m.ext}`)
+      writeFileSync(probe, m.lines.with(m.line - 1, m.mutated).join('\n'))
+      m.valid = parses(root, m.file, probe)
+      if (m.valid === false) outcomes[i] = { ...row(m), outcome: 'invalid' }
+      else runnable.push(i)
+    }
+  } finally { rmSync(scratch, { recursive: true, force: true }) }
+  runnable.sort((a, b) => a - b)
+  for (const i of queue.keys()) if (!outcomes[i] && !runnable.includes(i)) outcomes[i] = { ...row(queue[i]), outcome: 'skipped', why: `over --max ${opt.max}` }
   if (carry.why) console.log(`nothing taken over from the earlier results: ${carry.why}`)
 
   const results = []
@@ -363,7 +381,7 @@ async function main(argv) {
     live = { runRoot, ctx, base, tree, results, identity }
   }
   const note = (kind, fields) => { if (live) record(live.runRoot, kind, fields) }
-  const stats = { baselines: 0, rechecks: 0, mutants: 0, running: 0, peak: 0, slots: 0, waited_ms: 0, began: Date.now() }
+  const stats = { baselines: 0, rechecks: 0, mutants: 0, narrowed: 0, narrow_misses: 0, running: 0, peak: 0, slots: 0, waited_ms: 0, began: Date.now() }
 
   const abandoned = pruneAbandoned(root)
   if (abandoned.length) note('mutate.abandoned', { removed: abandoned })
@@ -454,23 +472,34 @@ async function main(argv) {
         writeFileSync(path, m.lines.with(m.line - 1, m.mutated).join('\n'))
         let restored = false
         try {
-          const valid = parses(root, m.file, path)
+          // Whether it parses was settled before the cap was spent (above): only mutants that may be valid get here.
+          const valid = m.valid
           const began = Date.now()
-          if (valid === false) outcomes[i] = { ...row(m), outcome: 'invalid' }
-          else {
+          {
             stats.mutants++
             const exec = await runTests(opt.test, slot, Number(opt.timeout), stats)
             const first = readReport(adapter, exec.report)
             let judged = judge(exec, adapter, first)
             // One failing run can be a flaky test. A kill counts when the mutant fails again, in the same test
-            // (the exit adapter: fails again at all). ponytail: doubles the runs of killed mutants; a per-test
-            // rerun would be cheaper but needs each runner's test filter.
+            // (the exit adapter: fails again at all). The second run first asks for the failed tests alone
+            // (adapters.mjs only): a real kill shows there at a fraction of the suite's time. Anything else
+            // there, and the whole command runs again, as it always did. Two narrowed runs in a row that
+            // show nothing mean the filter does not fit this command: it is not tried again in this call.
             if (judged.outcome === 'killed') {
-              stats.mutants++
-              const again = await runTests(opt.test, slot, Number(opt.timeout), stats)
               const names = new Set((first?.failures ?? []).map(f => f.name))
-              const held = adapter === 'exit' ? again.code !== 0 && again.code !== null
-                : (readReport(adapter, again.report)?.failures ?? []).some(f => names.has(f.name))
+              const sameTest = exec => (readReport(adapter, exec.report)?.failures ?? []).some(f => names.has(f.name))
+              const narrow = stats.narrow_misses < 2 ? only(adapter, opt.test, [...names]) : null
+              let held = false
+              if (narrow) {
+                stats.mutants++; stats.narrowed++
+                held = sameTest(await runTests(narrow.command, slot, Number(opt.timeout), stats, narrow.env))
+                stats.narrow_misses = held ? 0 : stats.narrow_misses + 1
+              }
+              if (!held) {
+                stats.mutants++
+                const again = await runTests(opt.test, slot, Number(opt.timeout), stats)
+                held = adapter === 'exit' ? again.code !== 0 && again.code !== null : sameTest(again)
+              }
               if (!held) judged = { outcome: 'inconclusive', why: 'the mutant failed a test once but not the same test on a second run: a flaky test, not a kill. Fix or quarantine the flaky test and run again' }
             }
             // A failure the report cannot pin on the mutant is checked against the unmutated code, in this slot, now.
@@ -512,7 +541,7 @@ async function main(argv) {
 
   const byId = Object.fromEntries(results.map(r => [r.id, r.outcome]))
   const summary = { ...tally(byId), carried: 0, unsupported, tree,
-    stats: { adapter, slots: stats.slots, mutant_runs: stats.mutants, baseline_runs: stats.baselines, rechecks: stats.rechecks, peak_test_processes: stats.peak, waited_ms: stats.waited_ms, elapsed_ms: Date.now() - stats.began, max_rss_mb: Math.round(process.resourceUsage().maxRSS / 1024) } }
+    stats: { adapter, slots: stats.slots, mutant_runs: stats.mutants, narrowed_runs: stats.narrowed, baseline_runs: stats.baselines, rechecks: stats.rechecks, peak_test_processes: stats.peak, waited_ms: stats.waited_ms, elapsed_ms: Date.now() - stats.began, max_rss_mb: Math.round(process.resourceUsage().maxRSS / 1024) } }
   const label = { killed: 'killed  ', survived: 'SURVIVED', invalid: 'invalid ', timeout: 'timeout ', infra: 'infra   ', inconclusive: 'unclear ', unverified: 'UNVERIFIED', skipped: 'not run ', collection: 'collect ', build: 'build   ', no_tests: 'NO TESTS' }
   for (const r of results) console.log(`${label[r.outcome]} ${r.file}:${r.line}  ${r.from}  ->  ${r.to}${['survived', 'timeout', 'unverified', 'skipped', 'infra', 'inconclusive', 'no_tests'].includes(r.outcome) ? `  [${r.id}]` : ''}${r.kill_kind && r.kill_kind !== 'assertion' ? `  (${r.kill_kind}, clean code passed)` : ''}${r.why && r.outcome !== 'killed' ? `  (${r.why})` : ''}`)
   const notCovered = scope.filter(f => !covered.includes(f))

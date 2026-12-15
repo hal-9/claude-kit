@@ -129,6 +129,29 @@ function parseJunit(text) {
   return { tests, failures }
 }
 
+// The same command, narrowed to the named tests: { command, env }, or null when this adapter or
+// this command cannot be narrowed safely. mutate.mjs uses it for the second run that tells a kill
+// from a flaky test: a real kill fails again in the same test, and running that test alone shows
+// it at a fraction of the suite's time. It is only ever a shortcut to "failed again": when the
+// narrowed run does not show the same failure (the filter matched nothing, the name is spelled
+// differently, the test passed), the caller runs the whole command, as before.
+// Checked against the runners: node takes the pattern from NODE_OPTIONS (after the files it is
+// ignored), bun and rspec take it after the files. ponytail: jest and vitest follow their
+// documented -t; a mismatch there costs one short run and falls back.
+const quote = s => `'${String(s).replace(/'/g, `'\\''`)}'`
+const regex = s => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+export function only(adapter, command, names) {
+  const list = [...new Set(names)].filter(Boolean).slice(0, 5)
+  // A pipe, a redirect, a `;` or a background `&` after the runner: an option added at the end would land on something else.
+  if (!list.length || /[|;<>]|&(?!&)(?<!&&)/.test(command)) return null
+  const leaf = n => n.split(' > ').at(-1)
+  if (adapter === 'node') return { command, env: { NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --test-name-pattern=${JSON.stringify(list.map(regex).join('|'))}`.trim() } }
+  if (adapter === 'bun') return { command: `${command} -t ${quote(list.map(n => regex(leaf(n))).join('|'))}`, env: {} }
+  if (adapter === 'jest' || adapter === 'vitest') return { command: `${command} -t ${quote(list.map(regex).join('|'))}`, env: {} }
+  if (adapter === 'rspec') return { command: `${command} ${list.map(n => `-e ${quote(n)}`).join(' ')}`, env: {} }
+  return null
+}
+
 // What one run of the test command says about a mutant, before any clean recheck:
 //   { outcome, recheck, kill_kind, why }
 // recheck: true means the outcome holds only if the unmutated code, run again in the same
