@@ -195,15 +195,30 @@ execute step — where it pushes, run `PUBLISH` instead (a raw push is refused)
 — check the branch out, and record the rest:
 
 ```bash
-LOOP put branch <branch>          # before the first PUBLISH; it does not change after publishing
-LOOP put base <base branch>       # before the first PUBLISH too: it says which branch the story must never be pushed to
-LOOP put title "<story title>"; LOOP put pr <number>
-LOOP put story_url <url>         # the story's web link (its Shortcut app_url); the board links the title to it
-LOOP checks set '[{"id":"1-desktop","step":1,"case":"desktop"},{"id":"1-mobile","step":1,"case":"mobile"}]'
-LOOP put lane '{"lane":"standard","why":"<likelihood × cost of change>","hard":["<decision>"],"flag":"<flag name>"}'   # "hard":[] and "flag":false when there are none
-LOOP put evidence_sharing pr|artifact|none
+LOOP batch '[
+  ["put","branch","<branch>"],
+  ["put","base","<base branch>"],
+  ["put","title","<story title>"],
+  ["put","pr","<number>"],
+  ["put","story_url","<url>"],
+  ["checks","set","[{\"id\":\"1-desktop\",\"step\":1,\"case\":\"desktop\"},{\"id\":\"1-mobile\",\"step\":1,\"case\":\"mobile\"}]"],
+  ["put","lane","{\"lane\":\"standard\",\"why\":\"<likelihood × cost of change>\",\"hard\":[\"<decision>\"],\"flag\":\"<flag name>\"}"],
+  ["put","evidence_sharing","pr|artifact|none"]
+]'
+```
+
+Then, as its own call (a stage move is never part of a batch):
+
+```bash
 LOOP pass contract "signed off, draft PR <number>"
 ```
+
+One call records all of it, in order; a refusal names the entry and what did
+not run. `branch` and `base` are recorded before the first `PUBLISH`: the
+branch does not change after publishing, and the base says which branch the
+story must never be pushed to. `story_url` is the story's web link (its
+Shortcut `app_url`); the board links the title to it. In the lane, `"hard":[]`
+and `"flag":false` when there are none.
 
 `PUBLISH` checks the destination before it writes anything: the remote's push
 URL must be the run's repository (`git@github.com:owner/name` and

@@ -1237,9 +1237,11 @@ test('batch records several findings and puts in one call, in order, and says wh
   assert.equal(load(dir).findings[2].verdict, 'parked')
   // Stage moves stay one per call, and nothing runs when one is in the list.
   const move = cli(dir, 'batch', JSON.stringify([['finding', 'r1', 'parked', 'x'], ['pass', 'build', 'done']]))
-  assert.match(move.stderr, /batch takes finding, put, note, review, angles; "pass" is its own call/)
+  assert.match(move.stderr, /batch takes finding, put, note, review, angles, checks, quality, mutant; "pass" is its own call/)
   assert.equal(load(dir).findings[0].verdict, 'fixed')
   assert.match(cli(dir, 'batch', 'not json').stderr, /usage: loop\.mjs batch/)
+  // Accepts and the check list batch too: each is refused or taken by its own rules, not turned away by the batch.
+  assert.match(cli(dir, 'batch', JSON.stringify([['mutant', 'accept', 'm1', 'equivalent'], ['quality', 'accept', 'size', 'x']])).stderr, /0 of 2 recorded\n.*refused: no mutation results yet/)
 })
 
 test('a browser pass stands when only tests were committed since, a review does not, and a resumed review keeps its answer', () => {

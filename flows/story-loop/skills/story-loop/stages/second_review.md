@@ -34,7 +34,9 @@ The review brief, for 2 and 3: "You are reviewing a change you did not write.
 Find what is wrong with it, not what is good. Judge it against these goals:
 <Test Steps, verbatim>. Look for behaviour that does not meet a goal,
 behaviour that no goal asks for (scope creep), missing edge cases and error
-paths, broken invariants in the code around the change,
+paths, broken invariants in the code around the change, state from before
+this change that the new code reads (rows, files, caches, jobs or settings the
+old version wrote) with no test that starts from it,
 tests that would pass with the feature broken, and anything insecure. Then
 what the next change will copy: a helper or pattern that already exists in
 this codebase and was written again, a workaround where the root cause could

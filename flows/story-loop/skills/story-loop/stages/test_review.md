@@ -106,6 +106,7 @@ stage passes only when all of it is accounted for:
 - **timeout / not run (over `--max`)** → decide each: raise `--max` or
   `--timeout` and run again, or `LOOP mutant accept <id> "<reason>"`.
   `LOOP mutant accept <file> "<reason>"` covers the not-run mutants of one file.
+  Several accepts go in one call: `LOOP batch '[["mutant","accept","<id>","<why>"],…]'`.
 - **invalid / build** → did not parse or compile; not counted, nothing to do.
 - **collection** → the mutant made a test file fail to load (the clean code
   loads): no behaviour was tested, so it is not counted as a kill.

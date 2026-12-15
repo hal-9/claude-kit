@@ -2365,7 +2365,7 @@ const MOVES = new Set(['start', 'pass', 'skip', 'block', 'wait', 'back', 'reopen
 // Several records in one call: a triage of eight findings is one conductor turn, not eight,
 // and every turn re-reads the whole conversation. In order; the first refusal stops it and the
 // output says what landed and what did not run. Stage moves stay one per call.
-const BATCHABLE = ['finding', 'put', 'note', 'review', 'angles']
+const BATCHABLE = ['finding', 'put', 'note', 'review', 'angles', 'checks', 'quality', 'mutant']
 function batch(root, args) {
   let ops = null
   try { ops = JSON.parse(args[0]) } catch {}

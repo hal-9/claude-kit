@@ -399,9 +399,10 @@ function main() {
   const state = ownerState(run, input.session_id)
   const ours = state === 'ours'
   // Another session in this checkout working on another branch is not part of the run: no guards for it.
+  // Asked only when it can matter: the owning session is never a bystander, and git is a process per tool call.
   let branch = null
-  try { branch = gitIn(root)('rev-parse', '--abbrev-ref', 'HEAD') } catch {}
-  const bystander = !ours && Boolean(run.branch) && Boolean(branch) && branch !== run.branch
+  if (!ours && run.branch) try { branch = gitIn(root)('rev-parse', '--abbrev-ref', 'HEAD') } catch {}
+  const bystander = Boolean(branch) && branch !== run.branch
   // Recording is the run's own switch (loop.mjs diagnostics on); with it off this binds to nothing.
   bind(root, run, { session: input.session_id ?? null, agent: input.agent_id ? `${input.agent_type ?? 'agent'}:${input.agent_id}` : 'conductor', stage: current(run) })
   diagnose(root, input, knownModel(input.session_id))

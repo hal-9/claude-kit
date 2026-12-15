@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -35,6 +35,26 @@ test('merging and marking ready are refused in every plain spelling', () => {
     assert.match(checkCommand(cmd), /never merges/, cmd)
   assert.equal(checkCommand('gh pr view 12'), null)
   assert.equal(checkCommand('gh pr edit 12 --add-reviewer @copilot'), null)
+})
+
+// The stage files are what the conductor copies from: a command line in them that the guard
+// refuses costs a denial and a retry on every run.
+test('no command line in SKILL.md or a stage file is one the hook refuses', () => {
+  const skill = fileURLToPath(new URL('../skills/story-loop/', import.meta.url))
+  const files = ['SKILL.md', ...readdirSync(join(skill, 'stages')).filter(f => f.endsWith('.md')).map(f => join('stages', f))]
+  const ALIAS = { LOOP: 'loop', GH: 'github', PUBLISH: 'publish', QUALITY: 'quality', MUTATE: 'mutate' }
+  let lines = 0
+  for (const file of files) {
+    for (const [, block] of readFileSync(join(skill, file), 'utf8').matchAll(/```bash\n([\s\S]*?)```/g)) {
+      for (const line of block.split('\n')) {
+        const cmd = line.replace(/\b(LOOP|GH|PUBLISH|QUALITY|MUTATE)\b/g, (_, a) => `node /x/scripts/${ALIAS[a]}.mjs`)
+        lines++
+        assert.equal(stepsProblem(cmd), null, `${file}: ${line}`)
+        assert.equal(checkCommand(cmd), null, `${file}: ${line}`)
+      }
+    }
+  }
+  assert.ok(lines > 50, 'the stage files have bash examples to check')
 })
 
 test('one lifecycle step per Bash call: auto mode denies a compound command unless every part is allowed', () => {

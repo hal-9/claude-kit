@@ -29,7 +29,8 @@ as complexity come from them. It records, for this exact code tree:
 Each signal has an id (`file:line:kind`, or `size`, or `lane`). Remove it (a worker fixes
 the root cause; then `LOOP back quality build "<what>"` if code changes, commit,
 run again), or, only when it is right as it stands:
-`LOOP quality accept <id> "<why>"`. `size` is accepted with what made it grow
+`LOOP quality accept <id> "<why>"` (several at once:
+`LOOP batch '[["quality","accept","<id>","<why>"],…]'`). `size` is accepted with what made it grow
 (`"over by 120 lines: drag-and-drop order and the preview, added at sign-off"`);
 `lane` with why the files it names are not hard to undo here (`"the auth
 folder's copy strings only"`), or the story is re-signed into `heavy` with

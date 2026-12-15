@@ -88,10 +88,20 @@ gh issue edit <n> --repo <repo> --add-assignee @me
 Check the PR is a draft, then record it and pass the stage:
 
 ```bash
-LOOP put title "<issue title>"; LOOP put pr <number>
-LOOP put story_url <issue URL>    # the board links the title to it
-LOOP checks set '<the agreed matrix as [{"id":…,"step":…,"case":…}]>'
-LOOP put lane '<{"lane":…,"why":…,"hard":[…],"flag":"<name>"|false}>'
-LOOP put evidence_sharing pr|artifact|none
+LOOP batch '[
+  ["put","title","<issue title>"],
+  ["put","pr","<number>"],
+  ["put","story_url","<issue URL>"],
+  ["checks","set","<the agreed matrix as [{\"id\":…,\"step\":…,\"case\":…}], as one JSON string>"],
+  ["put","lane","<{\"lane\":…,\"why\":…,\"hard\":[…],\"flag\":\"<name>\"|false}, as one JSON string>"],
+  ["put","evidence_sharing","pr|artifact|none"]
+]'
+```
+
+Then, as its own call:
+
+```bash
 LOOP pass contract "signed off, draft PR <number>"
 ```
+
+`story_url` is what the board links the title to.
