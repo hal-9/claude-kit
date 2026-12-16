@@ -222,3 +222,13 @@ test('H21: every new commit must be signed, not just the tip; history already on
   assert.throws(() => publish(dir), new RegExp(`not signed or badly signed.*${unsigned}`))
   assert.equal(git('ls-remote', 'origin', `refs/heads/${B}`), before)
 })
+
+test('a second review without the independent reviewer, or without the standards angle, publishes nothing', () => {
+  for (const drop of ['fixture', 'angle-standards']) {
+    const { dir, origin } = repo({ remote: true })
+    withRun(dir); atPush(dir)
+    update(dir, r => { r.reviews = r.reviews.filter(v => v.reviewer !== drop); return r })
+    assert.throws(() => publish(dir), drop === 'fixture' ? /independent reviewer/ : /did not complete: standards/)
+    assert.equal(remoteRef(origin, `refs/heads/${B}`), null, `nothing pushed without ${drop}`)
+  }
+})

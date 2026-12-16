@@ -154,11 +154,12 @@ board opens it full screen from its *The change* card; it shows the code
 from git and the mutant outcomes per line, so the walkthrough holds only
 words and line numbers, never code.
 
-Start `story-loop:worker-sonnet` with: the path `LOOP diff` prints, the path
-of the run's state `.start-story/active.json` (it reads from there the tasks
-with the files and Test Steps they serve, findings, mutants, quality signals,
-the lane's hard decisions; do not print it here), the verify results and the build
-reports (the hypothesis that held, for a bug). It writes
+Start `story-loop:worker-sonnet` with: the path `LOOP diff` prints, the
+commands that print the fields it needs, one each: `LOOP json tasks` (the files
+and Test Steps each serves), `LOOP json findings`, `LOOP json evidence.mutants`,
+`LOOP json evidence.quality`, `LOOP json lane.hard` (it runs them; do not print
+them here, and do not hand it the whole state file), the path of the verify
+results and the build reports (the hypothesis that held, for a bug). It writes
 `.start-story/<story>/walkthrough.json`:
 
 ```json

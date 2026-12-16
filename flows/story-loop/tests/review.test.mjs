@@ -33,6 +33,7 @@ const BYPASS = { id: 's1', severity: 'blocker', title: 'authorization bypass: an
 
 test('a blocker the reviewer reported cannot be dropped from triage', () => {
   const { dir, answer } = atReview()
+  ok(answer('angle-standards', [{ angle: 'standards', status: 'complete', findings: [] }]))
   ok(answer('codex', [{ angle: 'security', status: 'complete', findings: [BYPASS] }]))
   const [finding] = load(dir).findings
   assert.deepEqual([finding.sources, finding.severity, finding.verdict], [['codex/security/s1'], 'blocker', 'open'], 'ingested as the reviewer wrote it')
@@ -71,6 +72,9 @@ test('partial, failed, malformed and missing angle results never read as success
   // A legitimate no-op needs its reason, and then counts.
   assert.match(answer('angle-security', [{ angle: 'security', status: 'no_op', findings: [] }]).stderr, /say why/)
   ok(answer('angle-security', [{ angle: 'security', status: 'no_op', note: 'no auth, input or data surface in this diff', findings: [] }]))
+  // The angles alone are not the review: the independent reviewer answers too.
+  assert.match(passProblem(dir, load(dir), 'second_review'), /independent reviewer/)
+  ok(answer('codex', [{ angle: 'adversarial', status: 'complete', findings: [] }]))
   assert.equal(passProblem(dir, load(dir), 'second_review'), null)
   assert.ok(id)
 })
@@ -83,6 +87,7 @@ test('several reviewers naming one defect stay fully accounted for after dedupli
       codex: [{ angle: 'security', status: 'complete', findings: [BYPASS] }],
       claude: [{ angle: 'standards', status: 'complete', findings: [{ id: 'a7', severity: 'major', title: 'edit() ignores the order owner' }, { id: 'a8', severity: 'nit', title: 'name' }] }],
     }
+    ok(answer('angle-standards', [{ angle: 'standards', status: 'complete', findings: [] }]))
     for (const who of order) ok(answer(who, said[who]))
     const before = passProblem(dir, load(dir), 'second_review')
     const byTitle = t => load(dir).findings.find(f => f.title.startsWith(t)).id
@@ -118,7 +123,8 @@ test('a result for a stale request or older code cannot satisfy the current revi
 })
 
 test('free text is recorded but needs a structured transcription before it counts', () => {
-  const { dir, id } = atReview()
+  const { dir, id, answer } = atReview()
+  ok(answer('angle-standards', [{ angle: 'standards', status: 'complete', findings: [] }]))
   const text = join(dir, '.start-story', 'codex.txt')
   writeFileSync(text, 'BLOCKER: any user can edit any order (orders.js:1)\n')
   ok(cli(dir, 'review', 'codex', text, '--request', id))
@@ -131,4 +137,34 @@ test('free text is recorded but needs a structured transcription before it count
   writeFileSync(bad, JSON.stringify({ schema: REVIEW_SCHEMA, request: id, transcribes: sha, angles: [{ angle: 'standards', status: 'complete', findings: [BYPASS] }] }))
   ok(cli(dir, 'review', 'codex', bad, '--request', id))
   assert.match(passProblem(dir, load(dir), 'second_review'), /r1 is open/)
+})
+
+test('start second_review stays within its git budget, first round and delta round', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { dir, commit } = repo()
+  commit('orders.js', 'export const edit = (user, order) => true\n' + 'x\n'.repeat(200))
+  withRun(dir)
+  update(dir, r => { for (const id of ['contract', 'build', 'quality', 'test_review', 'verify']) r.stages[id].status = 'passed'; return r })
+  const trace = join(dir, '.start-story', 'git-trace')
+  // Each git process writes one "built-in: git" line under GIT_TRACE.
+  const gits = () => {
+    writeFileSync(trace, '')
+    const r = ok(spawnSync('node', [LOOP, 'start', 'second_review'], { cwd: dir, encoding: 'utf8', env: { ...process.env, GIT_TRACE: trace } }))
+    return { n: readFileSync(trace, 'utf8').split('\n').filter(l => /built-in: git /.test(l)).length, out: r.stdout }
+  }
+  const first = gits()
+  const id = load(dir).stages.second_review.request.id
+  for (const [reviewer, angle] of [['codex', 'adversarial'], ['angle-standards', 'standards']]) {
+    const f = join(dir, '.start-story', `${reviewer}.json`)
+    writeFileSync(f, JSON.stringify({ schema: REVIEW_SCHEMA, request: id, reviewer, angles: [{ angle, status: 'complete', findings: [] }] }))
+    ok(cli(dir, 'review', reviewer, f, '--request', id))
+  }
+  ok(cli(dir, 'back', 'second_review', 'build', 'a fix'))
+  commit('orders.js', 'export const edit = (user, order) => user.id === order.owner\n' + 'x\n'.repeat(200))
+  update(dir, r => { for (const s of ['build', 'quality', 'test_review', 'verify']) r.stages[s].status = 'passed'; return r })
+  const delta = gits()
+  assert.match(delta.out, /review scope: delta/)
+  // 0.37.0 spent 26 and 24 here: the subject, the changed files and the baseline are each computed once now.
+  assert.ok(first.n <= 19, `first round: ${first.n} git processes`)
+  assert.ok(delta.n <= 21, `delta round: ${delta.n} git processes`)
 })

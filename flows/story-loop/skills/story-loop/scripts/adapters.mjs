@@ -30,7 +30,8 @@ export function detectAdapter(command) {
 const INFRA = /\b(ECONNREFUSED|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|EADDRINUSE|EHOSTUNREACH)\b|could not connect to server|Connection refused|PG::ConnectionBad|Redis::CannotConnectError/i
 const BUILD = /\bTS\d{4}\b|error TS\d+|SyntaxError|Cannot find module|Unexpected token/
 
-// One normalized report: { tests, failures: [{ name, kind, message }] } with kind one of
+// One normalized report: { tests, failures: [{ name, file, kind, message }] } (file: the test file, where
+// the runner says; null where it does not) with kind one of
 //   assertion   an expectation in a test body failed
 //   runtime     a test body threw (TypeError, a failed call): attributable once clean code passes
 //   setup       a hook (before/beforeAll/before(:all)) failed
@@ -57,7 +58,7 @@ function parseNode(text) {
       // A file that threw while loading is reported as one failed "test" named after the file, with no cause.
       : r.fileLevel ? (BUILD.test(message) ? 'build' : 'collection')
       : 'runtime'
-    return { name: r.name, kind, message, code: r.code ?? null }
+    return { name: r.name, file: r.file ?? null, kind, message, code: r.code ?? null }
   })
   return { tests: tests.length, failures }
 }
@@ -72,7 +73,7 @@ function parseJest(text) {
     tests += cases.filter(c => !['pending', 'skipped', 'todo'].includes(c.status)).length
     if (file.status === 'failed' && !cases.length) {
       const message = String(file.message ?? file.failureMessage ?? '')
-      failures.push({ name: file.name, kind: BUILD.test(message) ? 'build' : 'collection', message })
+      failures.push({ name: file.name, file: file.name ?? null, kind: BUILD.test(message) ? 'build' : 'collection', message })
     }
     for (const c of cases.filter(c => c.status === 'failed')) {
       const message = (c.failureMessages ?? []).join('\n')
@@ -80,7 +81,7 @@ function parseJest(text) {
       const kind = /Exceeded timeout|timed out/i.test(message) ? 'timeout'
         : assertion ? 'assertion'
         : /beforeAll|beforeEach|afterAll|afterEach/.test(message) ? 'setup' : 'runtime'
-      failures.push({ name: c.fullName ?? c.title, kind, message })
+      failures.push({ name: c.fullName ?? c.title, file: file.name ?? null, kind, message })
     }
   }
   return { tests, failures }
@@ -95,10 +96,10 @@ function parseRspec(text) {
     const kind = /Timeout::Error/.test(cls) || /timed out/i.test(message) ? 'timeout'
       : /RSpec::Expectations::|RSpec::Mocks::MockExpectationError/.test(cls) ? 'assertion'
       : /before\(:(?:all|context|each)\)|around\b/.test(message) ? 'setup' : 'runtime'
-    return { name: e.full_description, kind, message }
+    return { name: e.full_description, file: e.file_path ?? null, kind, message }
   })
   if ((data.summary?.errors_outside_of_examples_count ?? 0) > 0)
-    failures.push({ name: 'outside of examples', kind: data.examples.length ? 'setup' : 'collection', message: String(data.messages ?? '') })
+    failures.push({ name: 'outside of examples', file: null, kind: data.examples.length ? 'setup' : 'collection', message: String(data.messages ?? '') })
   return { tests: data.examples.filter(e => e.status !== 'pending').length, failures }
 }
 
@@ -118,7 +119,7 @@ function parseJunit(text) {
     if (name === 'testsuite') { if (closing) suites.pop(); else if (!empty) suites.push(attr(tag, 'name')); continue }
     if (name === 'testcase') {
       if (closing) { if (current && !current.skipped) tests++; current = null; continue }
-      current = { name: [...suites, attr(tag, 'name')].join(' > '), noLine: attr(tag, 'line') === null }
+      current = { name: [...suites, attr(tag, 'name')].join(' > '), file: suites[0] ?? null, noLine: attr(tag, 'line') === null }
       if (empty) { tests++; current = null }
       continue
     }
@@ -129,7 +130,7 @@ function parseJunit(text) {
       : /AssertionError/.test(type) ? 'assertion'
       : current.noLine && /\(unnamed\)$/.test(current.name) ? 'setup'
       : BUILD.test(`${type}: ${message}`) ? 'build' : 'runtime'
-    failures.push({ name: current.name, kind, message: `${type}: ${message}` })
+    failures.push({ name: current.name, file: current.file, kind, message: `${type}: ${message}` })
   }
   return { tests, failures }
 }
@@ -180,6 +181,26 @@ export function judge(exec, adapter, report) {
   const kind = failures.some(f => f.kind === 'runtime') ? 'runtime' : failures.some(f => f.kind === 'setup') ? 'setup' : 'timeout'
   const suspicious = failures.some(f => INFRA.test(f.message) || INFRA.test(f.code ?? ''))
   return { outcome: 'killed', recheck: true, kill_kind: kind, why: suspicious ? 'the failure looks like a dependency outage' : `a ${kind} failure, not an assertion` }
+}
+
+// Whether a second run of a killed mutant confirms the kill: { confirmed, ambiguous?, why }. The second run
+// is judged like the first (judge()), so a timeout, a signal, a missing or contradictory report confirms
+// nothing, and then one of its failures must be one of the failures that made the first run a kill: the
+// same test (its name and, where the report says, its file) failing the same way (kind). A test that
+// fails an assertion once and throws when its setup is filtered out is not the same failure.
+// narrowed: the second run selected tests by name; a match it cannot tie to a file could be a
+// same-titled test elsewhere, so it is ambiguous and the caller runs the whole command instead.
+// The exit adapter has no report: mutate.mjs keeps its weaker rule (fails again at all).
+const KILL_KINDS = ['assertion', 'runtime', 'setup', 'timeout']
+export function confirmKill(adapter, first, exec, report, { narrowed = false } = {}) {
+  const judged = judge(exec, adapter, report)
+  if (judged.outcome !== 'killed') return { confirmed: false, why: `the second run is no kill (${judged.why ?? judged.outcome})` }
+  const same = (a, b) => a.name === b.name && a.kind === b.kind && (a.file ?? null) === (b.file ?? null)
+  const wanted = (first?.failures ?? []).filter(f => KILL_KINDS.includes(f.kind))
+  const hits = report.failures.filter(f => KILL_KINDS.includes(f.kind) && wanted.some(w => same(w, f)))
+  if (!hits.length) return { confirmed: false, why: 'the second run did not fail the same test the same way' }
+  if (narrowed && hits.every(f => !f.file)) return { confirmed: false, ambiguous: true, why: 'the narrowed run cannot tell which file its failing test is in' }
+  return { confirmed: true }
 }
 
 // The final outcome once the clean recheck (if any) ran: healthy is whether unmutated code passed.

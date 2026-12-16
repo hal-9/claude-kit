@@ -22,7 +22,7 @@ import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GRAPH, findRoot, repoRoot, storyId, load, update, emit, baseName, runKey, opContext, opStart, opUpdate, opEnd, gateProblems, headCommit, diffBase, gitIn } from './loop.mjs'
+import { GRAPH, findRoot, repoRoot, storyId, load, update, emit, baseName, runKey, staleReason, opContext, opStart, opUpdate, opEnd, gateProblems, headCommit, diffBase, gitIn } from './loop.mjs'
 import { bind, record } from './diag.mjs'
 import { readLedger, readHandled, markHandled } from './ledger.mjs'
 import { SLOT } from './report-draft.mjs'
@@ -76,9 +76,10 @@ const begin = (root, run, kind, stage) => { const ctx = opContext(root, run, kin
 
 // The PR's head commit, after checking it still is the PR this run opened:
 // same story branch, same base, not a fork.
-export function prHead(root, run) {
+// still: optional, (run) => why the caller's step no longer works for this run, or null (see ciWait).
+export function prHead(root, run, still = null) {
   const pr = JSON.parse(gh(['pr', 'view', String(run.pr), '-R', repoOf(run), '--json', 'headRefOid,headRefName,baseRefName,isCrossRepository,state,isDraft'], root))
-  observe(root, run, pr)
+  observe(root, run, pr, still)
   pr.isCrossRepository && fail(`PR ${run.pr} comes from a fork; story-loop publishes to and reports on one repository (${run.repo})`)
   pr.headRefName === run.branch || fail(`PR ${run.pr} in ${run.repo} is for branch "${pr.headRefName}", not the story branch "${run.branch}"`)
   pr.baseRefName === baseOf(run) || fail(`PR ${run.pr} now targets "${pr.baseRefName}", not "${baseOf(run)}" as recorded; if the human changed it: loop.mjs put base ${pr.baseRefName}`)
@@ -87,7 +88,7 @@ export function prHead(root, run) {
 
 // A human may close, merge or mark the PR ready at any time. That is theirs to
 // do: it is written down and said, never undone.
-function observe(root, run, pr) {
+function observe(root, run, pr, still = null) {
   if (typeof pr.state !== 'string') return
   const seen = { state: pr.state, draft: pr.isDraft ?? null }
   const last = run.pr_state
@@ -95,7 +96,7 @@ function observe(root, run, pr) {
   const changed = last ? `was ${last.state}${last.draft ? ' (draft)' : ''}` : 'first seen'
   const notable = seen.state !== 'OPEN' || seen.draft === false
   try {
-    update(root, r => runKey(r) === runKey(run) ? { ...r, pr_state: { ...seen, at: new Date().toISOString(), previous: last ?? null } } : undefined)
+    update(root, r => runKey(r) === runKey(run) && !still?.(r) ? { ...r, pr_state: { ...seen, at: new Date().toISOString(), previous: last ?? null } } : undefined)
   } catch { /* observing must never stop the step that asked */ }
   record(root, 'pr.lifecycle', { ...seen, previous: last ?? null })
   if (!notable) return
@@ -441,12 +442,18 @@ export function manualChecks(run, repo, base) {
   return Array.isArray(run.required_checks) && f?.repo === repo && f?.base === base ? run.required_checks : null
 }
 
-export function ci(root) {
+// bound: { ctx, target } when ciWait polls: the operation it started and the repository, PR, base and
+// published commit it froze then. Each poll is checked against them under the lock before it reads
+// anything, and its result is written only for them; standalone, ci(root) binds itself to now.
+export function ci(root, bound = null) {
   const run = load(root)
-  const ctx = begin(root, run, 'ci', 'report')
+  const ctx = bound?.ctx ?? begin(root, run, 'ci', 'report')
+  const still = bound ? r => staleReason(r, ctx) ?? targetChanged(r, bound.target) : () => null
+  // The existing stale path: a poll for a newer attempt, another run or another target writes nothing and ends the wait.
+  if (bound) opUpdate(root, ctx, () => undefined, { before: 'a poll' }, r => targetChanged(r, bound.target))
   const repo = repoOf(run)
   const base = baseOf(run)
-  const head = prHead(root, run)
+  const head = prHead(root, run, still)
   // What must pass: the base branch's policy, plus what the human named (any source, by name).
   // An unreadable policy is unknown, never "nothing required"; then only the human's list stands in for it.
   const policy = requiredChecks(root, repo, base)
@@ -464,7 +471,7 @@ export function ci(root) {
   // this run published, they belong to another commit and are recorded as nothing.
   const after = prHead(root, run)
   if (after !== head || head !== run.pushed?.sha) {
-    opUpdate(root, ctx, r => ({ ...r, ci: { sha: after, state: 'head_moved', at: new Date().toISOString() } }), { head, after })
+    opUpdate(root, ctx, r => ({ ...r, ci: { sha: after, state: 'head_moved', at: new Date().toISOString() } }), { head, after }, r => bound ? targetChanged(r, bound.target) : null)
     fail(`the PR head is ${after.slice(0, 7)}, not the published ${run.pushed?.sha?.slice(0, 7) ?? 'commit'}; someone else pushed. These checks are not this run's`)
   }
   const buckets = matched.map(m => m.bucket)
@@ -476,7 +483,7 @@ export function ci(root) {
     : reqs.length ? 'pass' : 'none'
   const result = { sha: head, state, checks, required, requirements: reqs, missing, policy: provenance, repo, base, at: new Date().toISOString() }
   opUpdate(root, ctx, r => ({ ...r, ci: result }), result,
-    r => r.pushed?.sha === head && baseName(r.base) === base ? null : 'the run\'s published commit or base changed while CI was read')
+    r => (bound ? targetChanged(r, bound.target) : null) ?? (r.pushed?.sha === head && baseName(r.base) === base ? null : 'the run\'s published commit or base changed while CI was read'))
   record(root, 'ci', { outcome: state, expected: reqs, observed: observed.map(c => `${c.name}@${c.type === 'check' ? c.app_id : 'status'}:${c.bucket}`), missing, policy: provenance, commit: head, base })
   emit(root, { kind: 'note', text: `required CI on ${head.slice(0, 7)}: ${state}` })
   return { sha: head, state, checks, required, missing, policy: provenance }
@@ -485,16 +492,24 @@ export function ci(root) {
 // The same decision, waited for: reads the required CI until it is no longer pending, as one
 // background helper the Stop hook can see (so the conductor is idle, not polling by hand, and is
 // woken when it ends). Returns the result; a timeout (exit 3) leaves it pending, on record.
+// What a CI wait is for, frozen when it starts: a poll for anything else is stale.
+const ciTarget = run => ({ repo: run.repo ?? null, pr: run.pr ?? null, base: baseName(run.base) || null, sha: run.pushed?.sha ?? null })
+function targetChanged(run, t) {
+  const now = ciTarget(run)
+  const moved = ['repo', 'pr', 'base', 'sha'].filter(k => now[k] !== t[k])
+  return moved.length ? `the run's ${moved.map(k => ({ repo: 'repository', pr: 'PR', base: 'base', sha: 'published commit' })[k]).join(', ')} changed since this wait started` : null
+}
 export async function ciWait(root, { minutes = 20, interval = 60 } = {}) {
   positive(minutes, 'minutes'); positive(interval, 'interval')
   const ctx = opStart(root, 'ci-wait', 'report', { minutes, interval })
+  const bound = { ctx, target: ciTarget(load(root)) }
   const deadline = Date.now() + minutes * 60_000
   let polls = 0
   for (;;) {
     let result = null
-    try { result = ci(root) } catch (error) {
-      // A rate limit or a provider hiccup is worth waiting out; a moved head, a changed base or an auth error is the answer.
-      if (error.kind !== 'rate_limited' && error.kind !== 'transient') { opEnd(root, ctx, 'failed', error.message); throw error }
+    try { result = ci(root, bound) } catch (error) {
+      // A rate limit or a provider hiccup is worth waiting out; a moved head, a changed base, a newer attempt or an auth error is the answer.
+      if (error.kind !== 'rate_limited' && error.kind !== 'transient') { opEnd(root, ctx, error.kind === 'stale' ? 'stale' : 'failed', error.message); throw error }
     }
     if (result && result.state !== 'pending') { opEnd(root, ctx, 'ok', result.state); return result }
     const wait = pollWait(polls++, interval)

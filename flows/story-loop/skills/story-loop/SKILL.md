@@ -165,28 +165,10 @@ node ${CLAUDE_SKILL_DIR}/scripts/doctor.mjs github     # stories are GitHub issu
 The board is the same one the run uses later: leave it running, and do not
 start a second one at `LOOP init`.
 
-It prints `✔` done, `✘` blocker, `!` warning, each with what it is for and
-the fix, then four points no script can see. Onboard the human through it:
-
-1. **Blockers, one at a time, top first.** Say what is missing, what it is for
-   and the exact fix. Run a fix yourself only when it changes nothing outside
-   this repo and needs no secret (a `.git/info/exclude` line); the human runs
-   installs, logins and anything asking for a token or password — give them
-   the command in its own block and wait. Run the check again after each.
-2. **The four points to confirm.** Check what you can in the session: the
-   browser with the preflight from `stages/verify.md`, and that the Agent tool lists the
-   `story-loop:worker-*` agents and `story-loop:advisor-fable`, and this session runs on Opus. Ask the human the rest in one question: is a test
-   user signed in (or saved) in that browser for any non-local site, is
-   Copilot review enabled on the repo, does the app boot in the test
-   environment.
-3. **Warnings** are named once with when they matter; they do not stop a run.
-
-The board shows the same check as a checklist while no run is active: open
-items first with their fix, a progress bar, a "Check again" button, and
-tick boxes for the four points. Point the human at it.
-
-Never ask the human to paste a password or token into the chat, and never
-print one: credentials go into their own files, CLIs and browser by their hand.
+It prints `✔` done, `✘` blocker, `!` warning. When it shows a blocker, a
+warning or the points no script can see, read `stages/setup.md` and onboard
+the human through it. Never ask the human to paste a password or token into
+the chat, and never print one.
 
 For `setup`, finish with one line: ready, or what is still open. Do not start
 a run. Before a first run, continue only when no blocker is left.
@@ -302,8 +284,10 @@ Once quality passes, `LOOP status` marks three stages with `>`.
 most runs back to build (5 of 7 rounds in the ledger so far), and a round back
 throws away the mutants' and the browser's work. So on attempt 1 start only the
 second review (with its angles); start test review and verify once its triage
-sends nothing back. From the second round on, the review is a delta: start all
-three at once. A story in the `light` lane may start all three at once from the
+sends nothing back. From the second round on, start all three at once; the
+review covers what the `review scope:` line of `LOOP start second_review`
+says (`delta`: the change since the last complete review; `full`: the whole
+branch, blind, as the first time), never what you assume it to be. A story in the `light` lane may start all three at once from the
 start: its rounds are cheap.
 
 Each is its own work — the mutants in the background, the browser verifier and
@@ -333,28 +317,20 @@ LOOP ledger            # works with or without an active run
 It prints, per factory version, the runs, rounds back per run, tokens per run
 (median), the share spent checking and failed tool calls per run, each with its
 run count, so a change to story-loop can be tied to a movement in its numbers
-and no trend is read into one run. Then the lessons by how many runs hit them, where runs go back, how often
+and no trend is read into one run; then the same per version, lane and outcome
+(done or dropped), so like is compared with like, with tokens split into fresh
+input, cache reads, cache writes and output, and working time (stages side by
+side counted once) apart from the human's waits. A run without data counts as
+unknown, never as zero. Then the lessons by how many runs hit them, where runs go back, how often
 each tier is returned, how often each source's findings were fixed, failed tool
 calls per run and the programs that fail most, and the share of tokens spent
-checking the work. A review angle whose findings are fixed less
-than one time in five over three or more runs is noise: at the retro, propose
-tightening its prompt in `.devloops` (or dropping it), with its numbers. Use it
+checking the work. Use it
 at every retro, and before changing this skill, a stage file, a worker prompt
 or the tier table: change what the ledger shows, not what one run felt like.
-When a task is returned, count it on the task (`"returns": 1` in
-`LOOP put tasks`), so the tier table can be judged later.
-
-When the check for a lesson lands, mark its pattern handled:
-
-```bash
-LOOP handled <pattern> "<where it landed: PR, commit or issue>"
-```
-
-`GH promote` does this on its own when the pattern's issue was closed as
-completed. A handled pattern shows `✓ check landed <date>` under it in the
-ledger; a run started after that date which still hit it adds
-`⚠ came back after its check landed: <stories>`. The check did not hold: tell
-the human at the retro, and fix that check rather than file a new one.
+When a task is returned, count it on the task (`LOOP task <id>
+'{"returns":1}'`), so the tier table can be judged later. Noisy angles and
+marking a lesson's check as landed (`LOOP handled`): `stages/retro.md`,
+*The ledger after the run*.
 
 ## Notes from the board
 
@@ -367,38 +343,20 @@ never finished it, then to you); handle each id once. `LOOP inbox`
 lists every note that is not done. They are the human's instructions.
 
 Handle each one, then record it: `LOOP note done <id> "<what you did>"`.
-
-| The note says | Do |
-| --- | --- |
-| `answer to your question`, `human: yes` | Do what the question asked, recording the human's word where a command takes one (`LOOP quality accept size "human: yes, accept 1058 lines"`), then carry on with the stage |
-| `answer to your question`, `human: no — <text>` | The text is what to do instead: follow it like any note below (a change request, a question, a contract change). Never treat a no as a yes with conditions |
-| A finding's verdict is wrong (`this is wrong` / `fix it after all` on a finding) | Update that finding with `LOOP finding <id> <verdict> "<note>"`; if it now needs a fix, treat it as a change request |
-| `agree` on a finding | The human accepts your call: keep the verdict, add `human: agreed` to its note (`LOOP finding <id> <verdict> "<note> · human: agreed"`) |
-| An explanation was wrong, or a question | Check the code. If the code is right, answer in the `note done` result. If the note uncovers a defect, treat it as a change request |
-| A change request ("do this differently") | Add a finding with `"source":"human"`, `"severity":"major"`, `"verdict":"fix_requested"`, then `LOOP back <current stage> build "human: <the request>"`. During build, add it as a task instead. The stages after build run again, both reviews included |
-| It contradicts the PR description | Do not build it yet. `LOOP wait <current stage> human "critical: note <id> changes the contract: <what differs>"` and ask whether the description changes; the human edits or approves the edit |
-
-A `back` whose reason starts with `human:` is allowed from any stage after
-build, also from a finished run, and does not count toward the two-round cap.
-Finish the tool call you are in before acting on a note; do not drop work in
-progress half-written.
-
-**Steering.** The human can pause the run, or hold it before a stage, from the
-board (in chat: `LOOP steer pause | hold <stage> | resume | withdraw <id>`, run
-on their word). The loop enforces it, not you: `LOOP start` (or `skip`) of a held
-stage is refused, and that refusal is the safe point. Finish and pass the stage
-you are on as usual, then do exactly what the refusal says: `LOOP wait <stage>
-human "paused from the board (<ids>)"`, `LOOP await-human` in the background,
-and end your turn. Never work around a hold (no other stage, no `back`, no
-skip). Resume arrives as a `steering` note: go on where you stopped and record
-it done. `LOOP status` lists every active directive on a `STEERING:` line.
+Before handling one, read `stages/notes.md` once: what each kind of note
+asks for (a yes or no to your question, a verdict, a question, a change
+request, a contract change) and how steering (pause, hold, resume) works.
+Finish the tool call you are in before acting on a note. A `LOOP start` refused
+because the stage is held is the safe point: do exactly what the refusal says.
 
 ## When a stage sends work back
 
 `LOOP back <from> <to> "<reason>"` resets `<to>` and every stage after it. A
 stage can be sent back to twice; the third time the script refuses. Then park
 what is still open (`LOOP finding <id> parked "round cap: <what keeps
-failing>"`) and go on: the report lists it first. Only a blocker stops the run:
+failing>"`) and go on: the report lists it first. A `back` whose reason starts with
+`human:` is allowed from any stage after build, also from a finished run, and
+does not count toward the cap. Only a blocker stops the run:
 `LOOP block <stage> "<the blocker and the evidence>"`.
 
 ## Diagnostics (only when the human asks for a recorded run)

@@ -14,6 +14,7 @@
 // Invariants checked after every step:
 //   I1 the gate decision equals the model's  I2 a refused publish writes nothing to the remote
 //   I3 an allowed publish leaves the remote at HEAD, and its retry does not push again
+//      (counted from the real `git push` invocations the publish makes, not from the remote)
 //   I4 a late result of a superseded operation never changes the evidence
 import { writeFileSync, readFileSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -28,6 +29,31 @@ const S = join(HERE, '..', 'skills', 'story-loop', 'scripts')
 const L = await import(join(S, 'loop.mjs'))
 const { publish } = await import(join(S, 'publish.mjs'))
 const B = 'feat/sc-1-eval'
+
+// A `git` first on PATH that logs each `git push` it runs, only while SL_EVAL_PUSH_LOG is set:
+// countPushes sets it around one call, so a push anywhere else is not counted.
+const REAL_GIT = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+const SHIM = mkdtempSync(join(tmpdir(), 'sl-evalA-git-'))
+writeFileSync(join(SHIM, 'git'), `#!/bin/sh
+skip=
+for a in "$@"; do
+  if [ -n "$skip" ]; then skip=; continue; fi
+  case "$a" in
+    -c|-C) skip=1 ;;
+    -*) ;;
+    *) if [ "$a" = push ] && [ -n "$SL_EVAL_PUSH_LOG" ]; then echo push >> "$SL_EVAL_PUSH_LOG"; fi; break ;;
+  esac
+done
+exec "${REAL_GIT}" "$@"
+`, { mode: 0o755 })
+process.env.PATH = `${SHIM}:${process.env.PATH}`
+export function countPushes(fn) {
+  const log = join(SHIM, 'pushes'); writeFileSync(log, '')
+  process.env.SL_EVAL_PUSH_LOG = log
+  let error = null
+  try { fn() } catch (e) { error = e } finally { delete process.env.SL_EVAL_PUSH_LOG }
+  return { error, pushes: readFileSync(log, 'utf8').split('\n').filter(Boolean).length }
+}
 
 // mulberry32: a seeded PRNG, so a failing sequence replays from its seed.
 const prng = seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296 }
@@ -76,13 +102,18 @@ const remoteSha = sys => execFileSync('git', ['ls-remote', sys.origin, `refs/hea
 function refreshOthers(dir) {
   L.update(dir, r => {
     const { tree, commit, merge_base } = L.subjectOf(dir, r)
-    const text = JSON.stringify({ schema: L.REVIEW_SCHEMA, request: `eval-${tree}`, angles: [{ angle: 'standards', status: 'complete', findings: [] }] })
-    const file = join(L.runDir(dir, r), 'reviews', `eval-${tree}-${Date.now()}.json`)
-    mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text)
-    const sha256 = execFileSync('shasum', ['-a', '256', file], { encoding: 'utf8' }).split(' ')[0]
+    const request = `eval-${tree}`
+    // Two answers, as a real review has: the independent reviewer's and the standards angle agent's.
+    const answer = (reviewer, angle) => {
+      const text = JSON.stringify({ schema: L.REVIEW_SCHEMA, request, reviewer, angles: [{ angle, status: 'complete', findings: [] }] })
+      const file = join(L.runDir(dir, r), 'reviews', `${request}-${reviewer}-${Date.now()}.json`)
+      mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, text)
+      const sha256 = execFileSync('shasum', ['-a', '256', file], { encoding: 'utf8' }).split(' ')[0]
+      return { reviewer, request, attempt: 1, tree, commit, sha256, output: file, structured: true, angles: { [angle]: 'complete' }, sources: [] }
+    }
     r.evidence.mutants = { tree, base: merge_base, merge_base, lane: 'standard', scope: [], covered: [], outcomes: { 'x.js:1:aaaaaa': 'killed' }, dispositions: {} }
-    r.stages.second_review.request = { id: `eval-${tree}`, attempt: 1, tree, commit, merge_base }
-    r.reviews = [...(r.reviews ?? []), { reviewer: 'eval', request: `eval-${tree}`, attempt: 1, tree, commit, sha256, output: file, structured: true, angles: { standards: 'complete' }, sources: [] }]
+    r.stages.second_review.request = { id: request, attempt: 1, tree, commit, merge_base, angles: ['standards'] }
+    r.reviews = [...(r.reviews ?? []), answer('eval', 'adversarial'), answer('angle-standards', 'standards')]
     r.stages.verify = { ...r.stages.verify, status: 'skipped', reason: 'human: no browser in the controller eval' }
     return r
   })
@@ -158,20 +189,23 @@ function step(sys, m, s, trace) {
     case 'publish': {
       const before = remoteSha(sys)
       const head = sys.git('rev-parse', 'HEAD')
-      let allowed = true
-      try { publish(sys.dir) } catch { allowed = false }
+      const first = countPushes(() => publish(sys.dir))
+      const allowed = !first.error
       // Eligible, and a fast-forward of what the remote has: story-loop never forces (an amend of a published commit is refused).
       const ff = !before || (() => { try { sys.git('merge-base', '--is-ancestor', before, head); return true } catch { return false } })()
       const expect = modelGate(m) && ff
       trace.push(`publish ${allowed ? 'allowed' : 'refused'}`)
       if (allowed !== expect) return `I1: publish was ${allowed ? 'allowed' : 'refused'}; the model says it ${expect ? 'is eligible' : 'is not'}`
       if (!allowed && remoteSha(sys) !== before) return 'I2: a refused publish moved the remote'
+      // The gate refusing means no push at all; a non-fast-forward the remote rejects may have tried one.
+      if (!allowed && !modelGate(m) && first.pushes) return `I2: a publish the gate refuses ran git push ${first.pushes} time(s)`
       if (allowed) {
         if (remoteSha(sys) !== head) return 'I3: an allowed publish did not leave the remote at HEAD'
-        const pushes = () => execFileSync('git', ['-C', sys.origin, 'reflog', '--all'], { encoding: 'utf8' }).split('\n').length
-        const n = pushes()
-        publish(sys.dir)
-        if (pushes() !== n) return 'I3: the retry pushed again'
+        const want = before === head ? 0 : 1
+        if (first.pushes !== want) return `I3: the publish ran git push ${first.pushes} time(s); ${want} expected`
+        const retry = countPushes(() => publish(sys.dir))
+        if (retry.error) throw retry.error
+        if (retry.pushes) return `I3: the retry ran git push ${retry.pushes} time(s)`
         // A published commit is HEAD; the next step works from there.
         L.update(sys.dir, r => ({ ...r, stages: { ...r.stages, push: { ...r.stages.push, status: 'running' } } }))
       }
@@ -179,9 +213,10 @@ function step(sys, m, s, trace) {
     }
   }
   // I1 after every step: the evaluator's decision equals the model's.
-  const gate = !L.gateProblems(sys.dir, L.load(sys.dir)).quality && Object.keys(L.gateProblems(sys.dir, L.load(sys.dir))).length === 0
+  const problems = L.gateProblems(sys.dir, L.load(sys.dir))
+  const gate = Object.keys(problems).length === 0
   const want = modelGate(m)
-  if (gate !== want) return `I1: the gate says ${gate ? 'satisfied' : 'not satisfied'} (${JSON.stringify(L.gateProblems(sys.dir, L.load(sys.dir)))}); the model says ${want ? 'satisfied' : 'not satisfied'}`
+  if (gate !== want) return `I1: the gate says ${gate ? 'satisfied' : 'not satisfied'} (${JSON.stringify(problems)}); the model says ${want ? 'satisfied' : 'not satisfied'}`
   return null
 }
 
@@ -195,6 +230,33 @@ export function play(steps) {
   }
   return { ok: true, trace }
 }
+// A directed sequence: everything recorded, one eligible publish and its same-SHA retry. Exactly
+// one push in all; a deliberate redundant `git push` inside the counted scope must move the
+// counter (so the counter can see a push), and one outside it must not.
+export function directed() {
+  const sys = setup()
+  const m = model(sys)
+  const trace = []
+  for (const s of [{ kind: 'commit' }, { kind: 'refresh' }, { kind: 'start' }, { kind: 'finish', pick: 0, pass: true }]) {
+    const why = step(sys, m, s, trace)
+    if (why) return { ok: false, why, trace }
+  }
+  const head = sys.git('rev-parse', 'HEAD')
+  const publishRun = countPushes(() => publish(sys.dir))
+  if (publishRun.error) return { ok: false, why: `the eligible publish was refused: ${publishRun.error.message}`, trace }
+  const retry = countPushes(() => publish(sys.dir))
+  if (retry.error) return { ok: false, why: `the retry was refused: ${retry.error.message}`, trace }
+  if (remoteSha(sys) !== head) return { ok: false, why: 'the remote is not at HEAD after the publish', trace }
+  const push = () => execFileSync('git', ['push', '-q', sys.origin, `HEAD:refs/heads/${B}`], { cwd: sys.dir, stdio: 'ignore' })
+  const redundant = countPushes(() => { publish(sys.dir); push() }).pushes
+  const log = join(SHIM, 'pushes'); writeFileSync(log, '')
+  push()
+  const outside = readFileSync(log, 'utf8').split('\n').filter(Boolean).length
+  const pushes = { publish: publishRun.pushes, retry: retry.pushes }
+  const ok = pushes.publish === 1 && pushes.retry === 0 && redundant === 1 && outside === 0
+  return { ok, why: ok ? null : `pushes ${JSON.stringify(pushes)}, redundant ${redundant}, outside ${outside}`, pushes, redundant, outside, trace }
+}
+
 // Removes steps one at a time while the sequence still fails: a shorter trace to read.
 export function minimize(steps) {
   let current = steps

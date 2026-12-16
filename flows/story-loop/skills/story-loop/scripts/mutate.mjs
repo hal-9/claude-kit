@@ -44,10 +44,10 @@ import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GRAPH, findRoot, load, emit, update, headTree, opStart, opUpdate, opEnd, diffBase, baseName, isTestFile, worktreeEntries } from './loop.mjs'
+import { GRAPH, findRoot, load, emit, update, headTree, runKey, opStart, opUpdate, opEnd, diffBase, baseName, isTestFile, worktreeEntries } from './loop.mjs'
 import { record, sanitizeOutput } from './diag.mjs'
 import { acquire, tryAcquire, release } from './lease.mjs'
-import { ADAPTERS, NODE_REPORTER, detectAdapter, parseReport, judge, settle, only } from './adapters.mjs'
+import { ADAPTERS, NODE_REPORTER, detectAdapter, parseReport, judge, settle, only, confirmKill } from './adapters.mjs'
 
 const COMMON = [
   [/===/, '!=='], [/!==/, '==='], [/(?<![=!])==(?!=)/, '!='], [/!=(?!=)/, '=='],
@@ -98,6 +98,21 @@ function parses(root, file, path) {
   if (!typescript) return null
   const out = typescript.transpileModule(readFileSync(path, 'utf8'), { fileName: file, reportDiagnostics: true, compilerOptions: { jsx: 'preserve', allowJs: true } })
   return !out.diagnostics.some(d => d.category === typescript.DiagnosticCategory.Error)
+}
+// 0..n-1 in an order whose every prefix is spread over the range: both ends, the middle, then the
+// middles of the halves, and so on, down to every index.
+export function spreadOrder(n) {
+  if (n <= 0) return []
+  const out = n > 1 ? [0, n - 1] : [0]
+  const spans = [[0, n - 1]]
+  while (spans.length) {
+    const [a, b] = spans.shift()
+    if (b - a < 2) continue
+    const m = (a + b) >> 1
+    out.push(m)
+    spans.push([a, m], [m, b])
+  }
+  return out
 }
 const WORKTREE_PREFIX = 'story-loop-mut-'
 // ponytail: a fixed ceiling; each slot is a worktree and a full test process.
@@ -313,6 +328,8 @@ async function main(argv) {
     else if (argv[i].startsWith('--')) opt[argv[i].slice(2)] = argv[++i]
     else opt.files.push(argv[i])
   }
+  // Wall time and the budget include preparation (syntax checks), not only the test runs.
+  const began = Date.now()
   if (!opt.test || !opt.files.length) throw new Error("usage: mutate.mjs --test '<command>' [--adapter node|jest|vitest|rspec|exit] [--base ref] [--max n] [--timeout s] [--jobs n] [--weight n] [--budget s] [--link path] [--explore] <file>...")
   for (const name of ['max', 'timeout', 'jobs', 'weight', 'budget'])
     if (opt[name] !== undefined && !(Number.isFinite(Number(opt[name])) && Number(opt[name]) > 0)) throw new Error(`--${name} needs a positive number, got "${opt[name]}"`)
@@ -335,6 +352,8 @@ async function main(argv) {
   // Whose evidence this will be is settled now, before any test runs, and never again.
   const runRoot = opt.explore ? null : findRoot(root)
   const runNow = runRoot ? load(runRoot) : null
+  // Who this call works for, captured once: preparation below takes time, and the claim checks it is still so.
+  const startedFor = runNow ? { run: runKey(runNow), story: runNow.story, attempt: runNow.stages.test_review?.attempt ?? 1 } : null
   // Inside a run the diff is taken against the run's base; a --base that gives another merge base is other evidence.
   const gitq = (...args) => git(...args).trim()
   const runBase = runNow?.base ? diffBase(gitq, runNow.base) : null
@@ -377,12 +396,23 @@ async function main(argv) {
         queue.push({ id: mutantId(file, n, mutated.trim()), file, line: n, from: lines[n - 1].trim(), to: mutated.trim(), ext, lines, mutated })
   }
   const outcomes = new Array(queue.length)
+  const results = []
+  // The files this call answers for are its units, claimed now, before the slow syntax checks: a newer call
+  // for one of them replaces it, and a round back meanwhile makes this call stale instead of adopting the new attempt.
+  if (runRoot) {
+    const ctx = opStart(runRoot, 'mutate', 'test_review', { files: opt.files, test: opt.test, adapter, requested_base: opt.base ?? null, merge_base: base, max: Number(opt.max), timeout_s: Number(opt.timeout) }, covered, startedFor)
+    live = { runRoot, ctx, base, tree, results, identity }
+  }
+  const budgetEnds = opt.budget ? began + Number(opt.budget) * 1000 : Infinity
   // The cap follows the diff. It is spent on mutants that parse (one that does not was never going
-  // to run a test), and spread over the changed lines: one mutant for every line before any line
-  // gets a second, so a cap reached in a long file still samples all of the change, not its top.
+  // to run a test, and the next candidate takes its place), and spread over the changed lines: one
+  // mutant for every line before any line gets a second, and within each round over the whole diff
+  // (every file and hunk, its beginning, middle and end before what lies between), so a cap reached
+  // in a long diff still samples all of it, not its top. Deterministic: the same diff, the same sample.
   const seen = new Map()
-  const spread = queue.map((m, i) => { const key = `${m.file}:${m.line}`, n = seen.get(key) ?? 0; seen.set(key, n + 1); return [n, i] })
-    .sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(([, i]) => i)
+  const rounds = []
+  queue.forEach((m, i) => { const key = `${m.file}:${m.line}`, n = seen.get(key) ?? 0; seen.set(key, n + 1); (rounds[n] ??= []).push(i) })
+  const spread = rounds.flatMap(round => spreadOrder(round.length).map(k => round[k]))
   const runnable = []
   const scratch = mkdtempSync(join(tmpdir(), 'story-loop-syntax-'))
   try {
@@ -399,14 +429,8 @@ async function main(argv) {
   for (const i of queue.keys()) if (!outcomes[i] && !runnable.includes(i)) outcomes[i] = { ...row(queue[i]), outcome: 'skipped', why: `over --max ${opt.max}` }
   if (carry.why) console.log(`nothing taken over from the earlier results: ${carry.why}`)
 
-  const results = []
-  if (runRoot) {
-    // The files this call answers for are its units: a newer call for one of them replaces it.
-    const ctx = opStart(runRoot, 'mutate', 'test_review', { files: opt.files, test: opt.test, adapter, requested_base: opt.base ?? null, merge_base: base, max: Number(opt.max), timeout_s: Number(opt.timeout) }, covered)
-    live = { runRoot, ctx, base, tree, results, identity }
-  }
   const note = (kind, fields) => { if (live) record(live.runRoot, kind, fields) }
-  const stats = { baselines: 0, rechecks: 0, mutants: 0, narrowed: 0, narrow_misses: 0, running: 0, peak: 0, slots: 0, waited_ms: 0, began: Date.now() }
+  const stats = { baselines: 0, rechecks: 0, mutants: 0, narrowed: 0, narrow_misses: 0, running: 0, peak: 0, slots: 0, waited_ms: 0, began }
 
   const abandoned = pruneAbandoned(root)
   if (abandoned.length) note('mutate.abandoned', { removed: abandoned })
@@ -414,7 +438,6 @@ async function main(argv) {
   const want = Math.min(Number(opt.jobs), runnable.length)
   const stamp = `${process.pid}-${Date.now()}`
   active = { root, slots: [] }
-  const budgetEnds = opt.budget ? Date.now() + Number(opt.budget) * 1000 : Infinity
   try {
     while (want && !active.slots.length) {
       const got = leaseSlot(root, weight)
@@ -505,27 +528,30 @@ async function main(argv) {
             const exec = await runTests(opt.test, slot, Number(opt.timeout), stats)
             const first = readReport(adapter, exec.report)
             let judged = judge(exec, adapter, first)
-            // One failing run can be a flaky test. A kill counts when the mutant fails again, in the same test
-            // (the exit adapter: fails again at all). The second run first asks for the failed tests alone
-            // (adapters.mjs only): a real kill shows there at a fraction of the suite's time. Anything else
-            // there, and the whole command runs again, as it always did. Two narrowed runs in a row that
-            // show nothing mean the filter does not fit this command: it is not tried again in this call.
+            // One failing run can be a flaky test. A kill counts when the mutant fails again: the second run is a
+            // kill itself, failing the same test (name and file) the same way (adapters.mjs confirmKill; the exit
+            // adapter: fails again at all). The second run first asks for the failed tests alone: a real kill
+            // shows there at a fraction of the suite's time. Anything else there (no match, another failure
+            // kind, a match it cannot tie to a file), and the whole command runs again, as it always did. Two
+            // narrowed runs in a row that confirm nothing mean the filter does not fit: not tried again in this call.
             if (judged.outcome === 'killed') {
               const names = new Set((first?.failures ?? []).map(f => f.name))
-              const sameTest = exec => (readReport(adapter, exec.report)?.failures ?? []).some(f => names.has(f.name))
-              const narrow = stats.narrow_misses < 2 ? only(adapter, opt.test, [...names]) : null
-              let held = false
+              const confirm = (exec, narrowed) => confirmKill(adapter, first, exec, readReport(adapter, exec.report), { narrowed })
+              const narrow = adapter !== 'exit' && stats.narrow_misses < 2 ? only(adapter, opt.test, [...names]) : null
+              let held = false, why = null
               if (narrow) {
                 stats.mutants++; stats.narrowed++
-                held = sameTest(await runTests(narrow.command, slot, Number(opt.timeout), stats, narrow.env))
+                const c = confirm(await runTests(narrow.command, slot, Number(opt.timeout), stats, narrow.env), true)
+                held = c.confirmed
                 stats.narrow_misses = held ? 0 : stats.narrow_misses + 1
               }
               if (!held) {
                 stats.mutants++
                 const again = await runTests(opt.test, slot, Number(opt.timeout), stats)
-                held = adapter === 'exit' ? again.code !== 0 && again.code !== null : sameTest(again)
+                if (adapter === 'exit') held = again.code !== 0 && again.code !== null
+                else ({ confirmed: held, why } = confirm(again, false))
               }
-              if (!held) judged = { outcome: 'inconclusive', why: 'the mutant failed a test once but not the same test on a second run: a flaky test, not a kill. Fix or quarantine the flaky test and run again' }
+              if (!held) judged = { outcome: 'inconclusive', why: `the mutant failed a test once, but a second run did not confirm it${why ? ` (${why})` : ''}: a flaky test, not a kill. Fix or quarantine the flaky test and run again` }
             }
             // A failure the report cannot pin on the mutant is checked against the unmutated code, in this slot, now.
             if (judged.recheck) {
@@ -568,7 +594,12 @@ async function main(argv) {
   const summary = { ...tally(byId), carried: 0, unsupported, tree,
     stats: { adapter, slots: stats.slots, mutant_runs: stats.mutants, narrowed_runs: stats.narrowed, baseline_runs: stats.baselines, rechecks: stats.rechecks, peak_test_processes: stats.peak, waited_ms: stats.waited_ms, elapsed_ms: Date.now() - stats.began, max_rss_mb: Math.round(process.resourceUsage().maxRSS / 1024) } }
   const label = { killed: 'killed  ', survived: 'SURVIVED', invalid: 'invalid ', timeout: 'timeout ', infra: 'infra   ', inconclusive: 'unclear ', unverified: 'UNVERIFIED', skipped: 'not run ', collection: 'collect ', build: 'build   ', no_tests: 'NO TESTS' }
-  for (const r of results) console.log(`${label[r.outcome]} ${r.file}:${r.line}  ${r.from}  ->  ${r.to}${['survived', 'timeout', 'unverified', 'skipped', 'infra', 'inconclusive', 'no_tests'].includes(r.outcome) ? `  [${r.id}]` : ''}${r.kill_kind && r.kill_kind !== 'assertion' ? `  (${r.kill_kind}, clean code passed)` : ''}${r.why && r.outcome !== 'killed' ? `  (${r.why})` : ''}`)
+  // Rows not run are counted per file with their reason, never printed one by one: the full rows are in the log.
+  const notRun = new Map()
+  for (const r of results.filter(r => r.outcome === 'skipped')) { const key = `${r.file}\0${r.why ?? ''}`; notRun.set(key, (notRun.get(key) ?? 0) + 1) }
+  for (const r of results.filter(r => r.outcome !== 'skipped')) console.log(`${label[r.outcome]} ${r.file}:${r.line}  ${r.from}  ->  ${r.to}${['survived', 'timeout', 'unverified', 'skipped', 'infra', 'inconclusive', 'no_tests'].includes(r.outcome) ? `  [${r.id}]` : ''}${r.kill_kind && r.kill_kind !== 'assertion' ? `  (${r.kill_kind}, clean code passed)` : ''}${r.why && r.outcome !== 'killed' ? `  (${r.why})` : ''}`)
+  for (const [key, n] of notRun) { const [file, why] = key.split('\0'); console.log(`not run: ${file} ${n}${why ? ` (${why})` : ''}`) }
+  if (notRun.size) console.log('Mutants not run need a reason before test review passes, per file: loop.mjs mutant accept <file> "<why>" (each one\'s id is in the log)')
   const notCovered = scope.filter(f => !covered.includes(f))
   console.log(`\n${summary.killed} of ${summary.valid} valid mutants killed` +
     [summary.invalid && `${summary.invalid} did not parse (not counted)`, summary.build && `${summary.build} did not compile (not counted)`,
@@ -584,20 +615,28 @@ async function main(argv) {
   if (outside.length) console.log(`Changed files of a type this runner cannot mutate (name them in the report): ${outside.join(', ')}`)
   if (laneSkipped.length) console.log(`Not mutated in the ${lane.name} lane (name them in the report): ${laneSkipped.join(', ')}`)
   console.log(`RESULT ${JSON.stringify(summary)}`)
-  if (opt.explore) return console.log('explore: nothing recorded; test review is unchanged')
+  if (opt.explore) {
+    // Read-only for the run; the rows still go to a file, so every outcome stays inspectable.
+    const file = join(mkdtempSync(join(tmpdir(), 'story-loop-explore-')), 'mutants.json')
+    writeFileSync(file, JSON.stringify({ status: 'explore', base, tree, identity, ...summary, results }, null, 2) + '\n')
+    console.log(`every row: ${file}`)
+    return console.log('explore: nothing recorded; test review is unchanged')
+  }
 
   // Inside a run the result is evidence for test review, with the per-mutant log next to it:
   // for the run and attempt this call started in, and for no other.
   if (!live) return
   const { ctx } = live
   const log = keepLog('finished', { ...summary, results }) ?? fail(`the mutant log could not be written under ${runRoot}`)
+  console.log(`every row: ${log}`)
   try {
     opUpdate(runRoot, ctx, (r, owned) => {
       // Calls on one tree and base merge per file: the newest call for a file replaces that
       // file's outcomes (its earlier log stays as history), other files keep theirs, in any
-      // order the calls finish. Results of another run, attempt, tree or base are other evidence.
+      // order the calls finish. Results of another run, attempt, tree, base or lane are other evidence:
+      // on a re-signed lane no earlier coverage, outcome, kill kind or reason is carried.
       const had = r.evidence?.mutants
-      const prev = had && had.tree === tree && had.base === base && (had.merge_base ?? had.base) === base && (had.run ?? ctx.run) === ctx.run && (had.attempt ?? ctx.attempt) === ctx.attempt ? had : {}
+      const prev = had && had.tree === tree && had.base === base && (had.merge_base ?? had.base) === base && (had.run ?? ctx.run) === ctx.run && (had.attempt ?? ctx.attempt) === ctx.attempt && had.lane === lane.name ? had : {}
       const fileOf = id => id.split(':').slice(0, -2).join(':')
       const mine = new Set(owned)
       const merged = { ...Object.fromEntries(Object.entries(prev.outcomes ?? {}).filter(([id]) => !mine.has(fileOf(id)))),
@@ -615,7 +654,7 @@ async function main(argv) {
         logs: [...(prev.logs ?? []), log],
       }
       return { ...r, evidence: { ...r.evidence, mutants } }
-    }, { log, summary }, () => null, { partial: true })
+    }, { log, summary }, r => (r.lane?.lane ?? null) === laneName ? null : `the story was re-signed as ${r.lane?.lane ?? 'no lane'} after this mutate started under ${laneName ?? 'no lane'}; run it again under the new lane`, { partial: true })
   } catch (error) {
     opEnd(runRoot, ctx, error.kind === 'stale' ? 'stale' : 'failed', error.message)
     live = null

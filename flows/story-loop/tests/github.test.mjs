@@ -182,6 +182,45 @@ test('ci --wait polls until required CI settles, and a deadline is an error and 
   assert.equal(gh.pollWait(0, 5), 5_000)
 })
 
+test('a CI wait stays on the attempt it started for: a newer report attempt or a replaced run gets nothing from it', async () => {
+  const pause = ms => new Promise(ok => setTimeout(ok, ms))
+  const protection = { match: 'protection/required_status_checks', stdout: jsonl([{ name: 'rspec' }]), times: 99 }
+  const noRules = { match: 'rules/branches', stdout: '', times: 99 }
+  for (const change of ['attempt', 'run']) {
+    const root = published()
+    update(root, r => { r.stages.report.status = 'running'; return r })
+    // First poll pending (and the PR seen as a draft), every later poll green (and the PR ready).
+    rules([view({ state: 'OPEN', isDraft: true }, 2), view({ state: 'OPEN', isDraft: false }), protection, noRules, runs([{ name: 'rspec', bucket: 'pending' }], 2), runs([{ name: 'rspec', bucket: 'pass' }], 99)])
+    const waiting = gh.ciWait(root, { minutes: 1, interval: 0.3 })
+    for (let i = 0; i < 200 && !calls().some(c => /check-runs/.test(c)); i++) await pause(10)
+    update(root, r => {
+      delete r.ci
+      if (change === 'attempt') r.stages.report.attempt = 2
+      // A new run starts with no helpers of its own.
+      else { r.id = 'replacement'; r.ops = {} }
+      return r
+    })
+    await assert.rejects(waiting, e => e.kind === 'stale', change)
+    const now = load(root)
+    assert.equal(now.ci, undefined, `${change}: no CI result written into the new ${change}`)
+    assert.equal(now.pr_state?.draft, true, `${change}: no lifecycle change observed for it either`)
+    assert.deepEqual(now.ops ?? {}, {}, `${change}: no waiter left outstanding`)
+  }
+})
+
+test('a CI wait stops when the published commit or the base changes under it', async () => {
+  const pause = ms => new Promise(ok => setTimeout(ok, ms))
+  const protection = { match: 'protection/required_status_checks', stdout: jsonl([{ name: 'rspec' }]), times: 99 }
+  const noRules = { match: 'rules/branches', stdout: '', times: 99 }
+  const root = published()
+  rules([view(), protection, noRules, runs([{ name: 'rspec', bucket: 'pending' }], 2), runs([{ name: 'rspec', bucket: 'pass' }], 99)])
+  const waiting = gh.ciWait(root, { minutes: 1, interval: 0.3 })
+  for (let i = 0; i < 200 && !calls().some(c => /check-runs/.test(c)); i++) await pause(10)
+  update(root, r => ({ ...r, pr: 8 }))
+  await assert.rejects(waiting, e => e.kind === 'stale' && /PR|published|base/.test(e.message))
+  assert.equal(load(root).ci.state, 'pending', 'the pending result of the original wait is all there is')
+})
+
 test('required CI is evaluated on the PR head: pending and failing are not passing', () => {
   const root = published()
   const head = view()

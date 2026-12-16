@@ -44,6 +44,7 @@ test('a reviewer id reused in a later round is a new finding, never merged into 
   const first = r.id
   r.nextRound()
   const out = ok(r.answer('codex', [{ angle: 'standards', status: 'complete', findings: [f('st1', 'round two: a different defect')] }])).stdout
+  ok(r.answer('angle-standards', [{ angle: 'standards', status: 'complete', findings: [] }]))
   const findings = load(r.dir).findings
   assert.equal(findings.length, 2, 'the round-two finding is added, not folded into r1')
   assert.deepEqual([findings[1].title, findings[1].verdict], ['round two: a different defect', 'open'])
@@ -176,6 +177,7 @@ test('a finding may duplicate one from the other review: second review and fix c
 test('second review passes when its duplicate points at a Copilot finding', () => {
   const r = atReview()
   ok(r.answer('codex', [{ angle: 'standards', status: 'complete', findings: [f('st1', 'tag not focusable')] }]))
+  ok(r.answer('angle-standards', [{ angle: 'standards', status: 'complete', findings: [] }]))
   update(r.dir, run => ({ ...run, findings: [...run.findings, { id: 'r2', source: 'copilot', comment: 11, severity: 'major', title: 'focusable tag', verdict: 'open' }] }))
   ok(cli(r.dir, 'finding', 'r1', 'duplicate', '--of', 'r2'))
   assert.equal(passProblem(r.dir, load(r.dir), 'second_review'), null)
@@ -274,6 +276,7 @@ test('the reviewer\'s explanation is kept on import', () => {
 test('a parked finding says what it means and what a fix costs, in plain words, before the review passes', () => {
   const r = atReview()
   ok(r.answer('codex', [{ angle: 'standards', status: 'complete', findings: [f('st1', 'fit count uses the wrong grade', 'major'), f('st2', 'name', 'minor')] }]))
+  ok(r.answer('angle-standards', [{ angle: 'standards', status: 'complete', findings: [] }]))
   ok(cli(r.dir, 'finding', 'r1', 'parked', 'changes a signed decision'))
   ok(cli(r.dir, 'finding', 'r2', 'rejected', 'style'))
   assert.match(passProblem(r.dir, load(r.dir), 'second_review'), /r1 is parked: say what it means for users or the team \(impact\) and what a fix would cost \(fix_cost\)/)
@@ -286,6 +289,7 @@ test('a parked finding says what it means and what a fix costs, in plain words, 
 test('a major finding rejected without saying what it means is refused; a minor one is not', () => {
   const r = atReview()
   ok(r.answer('codex', [{ angle: 'standards', status: 'complete', findings: [f('st1', 'owner check missing', 'major')] }]))
+  ok(r.answer('angle-standards', [{ angle: 'standards', status: 'complete', findings: [] }]))
   ok(cli(r.dir, 'finding', 'r1', 'rejected', 'the before_action checks it'))
   assert.match(passProblem(r.dir, load(r.dir), 'second_review'), /r1 is a rejected major: say what it would mean for users or the team \(impact\)/)
   ok(cli(r.dir, 'finding', 'r1', 'rejected', 'the before_action checks it', '--impact', 'Any editor could change another editor\'s flow, if it were real.'))

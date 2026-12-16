@@ -57,9 +57,8 @@ never runs more test processes than the budget. A runner that starts its own
 workers takes more of the budget per slot: `--weight <n>` (or make it run
 single-worker: `jest --runInBand`, `node --test --test-concurrency=1`).
 `--budget <seconds>` stops starting mutants after that long; the rest are
-recorded as not run and need a decision like any other. Make one call
-per kind of test, run them in parallel (background both, wait for both), and
-pick `--jobs` by what the tests share outside the checkout:
+recorded as not run and need a decision like any other. Pick `--jobs` by what
+the tests share outside the checkout:
 
 - tests that touch no database, port or shared file (Jest, Vitest, `bun test`,
   plain unit tests): `--jobs 4`;
@@ -74,8 +73,13 @@ again with `--jobs 1`, never with fewer tests.
 
 **One call per source file, with its own covering spec.** A file's mutants
 need only the spec that covers it, not every spec the story touched: five
-spec files per mutant is five times the work. Run those calls side by side
-where the tests share nothing. For Rails, `--jobs 4` needs a test database per
+spec files per mutant is five times the work. The lane's cap is per call, so
+one call per file gives every file the lane's full sample; put several files
+in one call only when they share exactly the same covering tests, and then
+they share one cap (raise `--max` to keep each file's sample). Run calls side
+by side only where the tests share nothing; calls whose tests use one shared
+database run one after the other, each with `--jobs 1`, because two calls'
+slots on one database fail each other by accident. For Rails, `--jobs 4` needs a test database per
 slot: the repo's `config/database.yml` names the test database with
 `<%= ENV['TEST_ENV_NUMBER'] %>`, and each slot's database exists
 (`TEST_ENV_NUMBER=2 bin/rails db:create db:schema:load RAILS_ENV=test`, for 2
@@ -91,9 +95,11 @@ stage passes only when all of it is accounted for:
 - **killed** → the report attributes the failure to the mutant: an assertion
   failed, or a test body threw (a runtime error) and the unmutated code passed
   when run again right after; and a second run of the mutant fails the same test
-  again (once only is a flaky test: `inconclusive`). That second run first asks
+  (same name and, where the runner reports it, the same file) the same way
+  (once only, or another failure kind, is a flaky test: `inconclusive`). That second run first asks
   the runner for the failed test alone, which is quick; when that does not show
-  the same failure, the whole command runs again. The kind is kept (`assertion`, `runtime`,
+  the same failure, or cannot tell which file its test is in, the whole command
+  runs again; a timeout, a signal or a missing report confirms nothing. The kind is kept (`assertion`, `runtime`,
   `setup`, `exit-code`) and shown in the walkthrough. A failed hook counts only
   the same way: setup can fail because of the code under test.
 - **SURVIVED** → a missing test: have a worker write it and run the mutants
@@ -107,6 +113,9 @@ stage passes only when all of it is accounted for:
   you saw.
 - **timeout / not run (over `--max`)** → decide each: raise `--max` or
   `--timeout` and run again, or `LOOP mutant accept <id> "<reason>"`.
+  Not-run mutants are printed as a count per file with the reason
+  (`not run: <file> <n> (over --max 10)`); every row, with its id, is in the
+  log the output names (`every row: <path>`, also for `--explore`).
   `LOOP mutant accept <file> "<reason>"` covers the not-run mutants of one file.
   Several accepts go in one call: `LOOP batch '[["mutant","accept","<id>","<why>"],…]'`.
 - **invalid / build** → did not parse or compile; not counted, nothing to do.
@@ -128,9 +137,11 @@ stage passes only when all of it is accounted for:
 
 **The lane sets how much mutation the story gets** (`graph.json`, `lanes.*.mutants`),
 read from the run, so you pass no `--max` unless you mean to change it. The
-cap is spent on mutants that parse, and spread over the changed lines (every
-line gets one mutant before any line gets a second), so a capped file is
-sampled across the whole change:
+cap is spent on mutants that parse (one that does not is replaced by the next),
+and spread over the changed lines (every line gets one mutant before any line
+gets a second, and each round is spread over every file and hunk of the call,
+its beginning, middle and end first), so a capped call is sampled across the
+whole change, the same way on every run:
 
 | Lane | Mutants per call | Files |
 | --- | --- | --- |
@@ -139,7 +150,8 @@ sampled across the whole change:
 | `heavy` | 60 | all |
 
 Results under one lane do not count after the story is re-signed into
-another: run the mutants again. Name the lane's left-out files in the report.
+another, and none of them merge into the new lane's results: run the mutants
+again for every file. Name the lane's left-out files in the report.
 Name the adapter in the report too, and say so when it was `exit`.
 
 **Kills on other code are history.** After a round back to build (or new

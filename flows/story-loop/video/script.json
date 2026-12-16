@@ -1,14 +1,12 @@
 [
-  { "id": "hook", "text": "Agents can write a whole feature while you get coffee. The hard part is knowing whether to trust it. And still understanding your own code afterwards." },
-  { "id": "command", "text": "Story loop takes one Shortcut story, or a GitHub issue, and one command, and carries it all the way to a reviewed pull request, ready for a human to merge." },
-  { "id": "contract", "text": "It starts with a contract. The agent drafts the plan and the test steps, asks about the gaps, and proposes a lane, how careful this change has to be. It checks the plan against the mistakes earlier runs made. Nothing is built until you approve it, on one page of the board, with the goals, the planned map, and every hard decision next to what it was chosen over." },
-  { "id": "build", "text": "Then it builds. The plan is split into tasks, and worker agents of different strengths write the code, one test at a time." },
-  { "id": "prove", "text": "Now the work has to prove itself. A quality gate runs the linters, and looks for shortcuts. Then three checks run side by side. Every changed line is broken on purpose, to see if a test notices. An agent that never saw the code checks each test step in a real browser, and keeps a screenshot." },
-  { "id": "reviews", "text": "And a second model, ideally from another company, tries to tear it apart, against your repo's own standards. Only the checked commit is pushed. Then GitHub Copilot reviews it, and the required CI has to pass. Clear defects are fixed, and go back through the loop. Open questions are parked for you." },
-  { "id": "learn", "text": "Then it posts a report on the pull request, with what needs you first. A retro turns every correction into a lesson, and names the check that would catch it next time. A lesson that keeps coming back becomes a GitHub issue. And the next contract is checked against all of them." },
-  { "id": "human", "text": "Then the run ends, and the checkout is free for the next story. When reviewers comment, run story loop review, in any session. Their comments are settled like any other finding, until a human merges." },
-  { "id": "board", "text": "You follow all of it on a live board. The stages, and who is working on what. The review findings, and what was tested. And what the run has learned." },
-  { "id": "understand", "text": "And you stay in touch with the code. The walkthrough opens with a map of how the change was built, its parts, the patterns they follow, and anything that drifted from the plan you signed. Then one chapter per test step, and every note says whether a test proves it, or it is only the agent's reading. If you disagree, tell the agent, and it picks up your note." },
-  { "id": "limits", "text": "Some things it will never do. It pushes only to the story branch. It never merges. A human approves, and a human merges." },
-  { "id": "start", "text": "To begin, run story loop setup. It checks your machine, and walks you through anything that is missing. Then pick a small story, and watch." }
+  { "id": "hook", "text": "Agents write a whole feature while you get coffee. But can you trust it? And do you still understand it?" },
+  { "id": "command", "text": "Story loop takes one story and one command, and carries it to a reviewed pull request." },
+  { "id": "contract", "text": "It starts with a contract. The agent drafts the plan and the test steps, and checks them against mistakes from earlier runs. Nothing is built until you approve it, on one page, with every hard decision." },
+  { "id": "build", "text": "Then it builds. An agent that never saw the plan writes the acceptance tests. Workers of different strengths write the code, test first." },
+  { "id": "prove", "text": "Now the work has to prove itself. A quality gate looks for shortcuts. Every changed line is broken on purpose, to see if a test notices. An agent that never saw the code checks each test step in a real browser." },
+  { "id": "reviews", "text": "A second model, ideally from another company, tries to tear it apart. Then Copilot reviews it, and CI has to pass. Clear defects go back through the loop. Open questions are parked for you." },
+  { "id": "learn", "text": "Then it posts a report, with what needs you first. A retro turns every correction into a lesson, and the next contract is checked against all of them." },
+  { "id": "understand", "text": "And you stay in touch with the code. A map shows how the change was built. Every note says whether a test proves it, or it is only the agent's reading. If you disagree, tell the agent, and it picks up your note." },
+  { "id": "limits", "text": "It pushes only to the story branch. It never merges. A human approves, and a human merges." },
+  { "id": "start", "text": "To try it, run story loop setup. Then pick a small story, and watch." }
 ]

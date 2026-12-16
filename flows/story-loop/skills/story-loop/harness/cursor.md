@@ -20,6 +20,9 @@ the rules of `SKILL.md` hold with these swaps:
    | `angle-opus`, `angle-sonnet` | `story-loop-angle` |
    | `advisor-fable` | `story-loop-advisor` |
 
+   Both angle tiers run as one agent here, so the plan's smaller tier changes
+   no model and saves nothing; report no saving for it.
+
 3. **The second reviewer** is `claude -p` or `codex exec` when either is
    installed (brief and diff on stdin), the other vendor than this session's
    model where you can choose; else `story-loop-advisor`.

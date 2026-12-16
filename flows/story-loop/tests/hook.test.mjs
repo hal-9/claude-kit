@@ -135,7 +135,7 @@ test('a fourth unproductive Stop gives way and records the stage as blocked', ()
 
 test('ownership: a live owner cannot be displaced silently; an expired lease or an explicit takeover moves it', () => {
   const root = runDirWith(owned('old'))
-  for (const cmd of ['node loop.mjs start contract', 'node /p/publish.mjs', 'node /p/github.mjs report --body-file r.md', 'node /p/mutate.mjs --test x a.js']) {
+  for (const cmd of ['node loop.mjs start contract', 'node loop.mjs task t1 \'{"status":"accepted"}\'', 'node /p/publish.mjs', 'node /p/github.mjs report --body-file r.md', 'node /p/mutate.mjs --test x a.js']) {
     const write = fire(root, bash(cmd))
     assert.equal(write.status, 2, cmd)
     assert.match(write.stderr, /belongs to session old/)
@@ -478,7 +478,7 @@ test('GitHub tools that write around the publisher are refused, and a worker mak
   assert.ok(checkTool('mcp__github__create_pull_request_review', { event: 'APPROVE' }))
   assert.equal(checkTool('mcp__github__get_pull_request'), null)
   for (const command of ['node /x/scripts/publish.mjs', 'node /x/scripts/loop.mjs pass build "done"', 'node /x/scripts/github.mjs ready', 'git commit -am wip',
-    'node /x/scripts/loop.mjs skip verify "human: said so"', 'node /x/scripts/loop.mjs batch \'[["finding","r1","parked","x"]]\''])
+    'node /x/scripts/loop.mjs skip verify "human: said so"', 'node /x/scripts/loop.mjs batch \'[["finding","r1","parked","x"]]\'', 'node /x/scripts/loop.mjs task t1 \'{"status":"accepted"}\''])
     assert.ok(workerProblem('Bash', { command }), command)
   assert.ok(workerProblem('Agent', { subagent_type: 'story-loop:worker-haiku' }))
   for (const command of ['bin/rspec spec/models', 'node /x/scripts/mutate.mjs --explore a.js', 'node /x/scripts/loop.mjs status', 'git diff'])

@@ -36,8 +36,23 @@ export function angleTrigger(prompt) {
   // Brackets hold remarks ("(Ruby, HAML/ERB views)"); what stays outside them has to be paths only.
   let bare = m[1]
   while (/\([^()]*\)/.test(bare)) bare = bare.replace(/\([^()]*\)/g, ' ')
-  const parts = bare.split(/,|\bor\b/i).map(s => s.trim().replace(/^`|`$/g, '')).filter(Boolean)
-  return parts.length && parts.every(p => PATHISH.test(p) && /[/*.]/.test(p)) ? parts : null
+  const parts = splitOutsideBraces(bare)?.map(s => s.trim().replace(/^`|`$/g, '')).filter(Boolean)
+  return parts?.length && parts.every(p => PATHISH.test(p) && /[/*.]/.test(p)) ? parts : null
+}
+// Commas and "or" separate paths only outside a brace group ({app/**,lib/**} is one path). Braces
+// that do not balance, or nest (globRegex reads one level), make the condition unreadable: null.
+function splitOutsideBraces(text) {
+  const parts = []
+  let depth = 0, from = 0
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (c === '{' && ++depth > 1) return null
+    if (c === '}' && --depth < 0) return null
+    if (depth) continue
+    const or = /^or\b/i.test(text.slice(i)) && (i === 0 || /\W/.test(text[i - 1]))
+    if (c === ',' || or) { parts.push(text.slice(from, i)); i += or ? 1 : 0; from = i + 1 }
+  }
+  return depth ? null : [...parts, text.slice(from)]
 }
 
 const norm = s => String(s).toLowerCase().replace(/[-_\s]+/g, ' ').trim()

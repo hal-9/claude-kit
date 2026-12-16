@@ -21,6 +21,9 @@ When this session runs in pi (the story-loop pi package is installed:
    | `angle-opus`, `angle-sonnet` | `angle` |
    | `advisor-fable` | `advisor` |
 
+   Both angle tiers run as one agent here, so the plan's smaller tier changes
+   no model and saves nothing; report no saving for it.
+
 3. **An agent's report comes back as the tool's result**: the call waits for
    it. Start independent agents in one turn so pi runs them side by side.
 4. **No question dialog.** Ask the human in your reply, or point them at the

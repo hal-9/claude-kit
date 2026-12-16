@@ -58,15 +58,21 @@ and the ledger, and why:
 - `does not apply (recorded)`: the angle's own prompt limits it to paths this
   diff does not touch (its opening sentence "Only applies when the diff
   touches <paths>", when that sentence is paths alone). The loop recorded the
-  angle's answer itself; do not start an agent for it.
+  angle's answer itself; do not start an agent for it. When the line says
+  `does not apply, but its no-op is not on record: run it`, the recording
+  failed: run that angle like the others.
 - `run on story-loop:angle-opus`: the normal case.
 - `run on story-loop:angle-sonnet`: in this repository the angle's findings
   were rarely fixed (the line gives the count). It still runs, on the smaller
   model. Tell the retro: such an angle is rewritten or dropped by a human, and
   one that earns fixes again moves back by itself.
 
-Start exactly the agents the plan names, on the agent it names, and name the
-running ones with the `LOOP angles …` line it prints. The plan never touches
+Start exactly the agents the plan names, on the agent it names. The request
+already records every angle it needs (`this review needs …` lists them, the
+ones the loop answered included); there is nothing to register. `LOOP angles
+<name>` adds an angle to it and never removes one. When the plan could not be
+built (`the angle plan could not be built …`), every configured angle and
+standards run on `angle-opus`; say so in the report. The plan never touches
 the reviewer above: that review always runs, on the whole request.
 
 **The repo's own angles.** When the repo root has a `.devloops` file (the
@@ -90,7 +96,7 @@ dev-loops' built-in reviewers; `LOOP config` leaves them out. No `.devloops`, no
 **The standards angle, always.** The reviewer judges the change against the
 goals; nothing above judges it against how this repo says code is written.
 Run one more angle, `standards`, in parallel with the others and the same way
-(`story-loop:angle-opus`, the commit and request id, the two paths), given the list of
+(on the agent the plan names for it, the commit and request id, the two paths), given the list of
 files that document how code is written here: CLAUDE.md and AGENTS.md (root
 and the changed directories), CONTRIBUTING.md, CODING_STANDARDS.md,
 `.github/instructions/`, and the repo's review checklist when it has one (a
@@ -130,9 +136,14 @@ JSON object, and the angle agents and the advisor are told to give exactly that:
 ```
 
 `status` is `complete`, `no_op` (with the reason in `note`: the angle's own
-condition does not apply), `failed` or `incomplete`. Before the reviewers start,
-name the angles this review must answer: `LOOP angles standards <repo angles…>`.
+condition does not apply), `failed` or `incomplete`.
 Record each answer as it comes: `LOOP review <reviewer> <file> --request <the id>`.
+The name an answer is recorded under says who it is from: the independent
+reviewer under its own name (`codex`, `claude`, `gemini`, the one named at
+sign-off); every angle agent as `angle-<name>` (`angle-standards`,
+`angle-i18n`; `angle` and `angles` also count as angle agents); `loop` is the
+loop's own no-op for an angle the plan skipped, and nothing else. A
+transcription counts as whoever wrote the text it transcribes.
 The script keeps each answer as a file of its own under `reviews/`, never
 overwritten, and turns every finding into a finding to triage, with the
 reviewer's id kept in `sources` (`codex/security/s1`), and prints which loop
@@ -152,10 +163,17 @@ finding (`codex/security/s1@<request>`), never folded into the old one. It refus
 - a second answer for the same request that reuses a reviewer id: give its
   findings new ids.
 
-The stage passes only when every angle named with `LOOP angles` (or, with none
-named, every angle that answered) completed or said no_op in some answer, every
-source finding sits in a triaged finding's `sources`, and every recorded answer
-file is still what was recorded. A failed or incomplete angle is run again.
+The stage passes only when both are on record for the request: the
+independent reviewer's answer, with every angle in it `complete` or `no_op` and
+at least one `complete` (a failed, incomplete or no-op-only answer is run
+again; a later answer that completes counts); and an angle agent's
+`complete` or `no_op` for every angle the request names (the loop's no-op
+counts only for an angle the plan skipped). The reviewer's own answer never
+stands in for an angle, even one it calls `standards`, and the angles never
+stand in for the reviewer. Every source finding must sit in a triaged
+finding's `sources`, and every recorded answer file must still be what was
+recorded. A failed or incomplete angle is run again. A request made before the
+loop recorded its angles cannot be proven complete: start the stage again.
 
 **Free text.** A reviewer that cannot answer in JSON (Codex's adversarial review
 prints prose) is still recorded with `LOOP review`; the gate then waits for a

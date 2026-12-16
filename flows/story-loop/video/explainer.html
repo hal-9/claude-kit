@@ -225,10 +225,15 @@ body { font: 24px/1.35 var(--sans); color: var(--ink); -webkit-font-smoothing: a
   <!-- 4 build -->
   <section class="scene" id="s-build">
     <div class="abs card" id="plan" style="left:80px;top:250px;width:220px;height:92px;display:grid;place-items:center;font-size:30px;font-weight:650">Plan</div>
-    <div class="abs muted" id="tfirst" style="left:960px;top:100px;font-size:24px;font-weight:600">one test at a time</div>
+    <div class="abs muted" id="tfirst" style="left:380px;top:100px;font-size:24px;font-weight:600">Acceptance tests first, written without the plan</div>
     <div class="abs card task" id="task0"><span class="t">Overview query</span><span class="chip accent" id="tier0">opus</span><span class="tests"><span class="chip bad" id="red0">failing</span><span class="chip ok" id="green0">passing</span></span></div>
     <div class="abs card task" id="task1"><span class="t">Entry page view</span><span class="chip accent" id="tier1">sonnet</span><span class="tests"><span class="chip bad" id="red1">failing</span><span class="chip ok" id="green1">passing</span></span></div>
     <div class="abs card task" id="task2"><span class="t">Sidebar genres memo</span><span class="chip accent" id="tier2">haiku</span><span class="tests"><span class="chip bad" id="red2">failing</span><span class="chip ok" id="green2">passing</span></span></div>
+    <div class="abs card chrome frame" id="bf-build">
+      <div class="top"><i></i><i></i><i></i><span class="url">127.0.0.1:4317</span></div>
+      <div class="view"><img id="bi-build" src="shots/board-build.png" alt=""></div>
+    </div>
+    <div class="abs callout" id="bc-build" style="right:110px;top:530px">Who is working on what</div>
   </section>
 
   <!-- 5 prove -->
@@ -258,6 +263,11 @@ body { font: 24px/1.35 var(--sans); color: var(--ink); -webkit-font-smoothing: a
       <div class="abs card" id="shot"><div class="mini"></div></div>
       <div class="abs muted" id="shotlbl" style="left:900px;top:400px;font-size:22px">screenshot kept</div>
     </div>
+    <div class="abs card chrome frame" id="bf-prove">
+      <div class="top"><i></i><i></i><i></i><span class="url">127.0.0.1:4317</span></div>
+      <div class="view"><img id="bi-prove" src="shots/board-end.png" alt=""></div>
+    </div>
+    <div class="abs callout" id="bc-prove" style="right:110px;top:530px">Every check, with its screenshot</div>
   </section>
 
   <!-- 6 reviews -->
@@ -277,6 +287,11 @@ body { font: 24px/1.35 var(--sans); color: var(--ink); -webkit-font-smoothing: a
     <div class="abs fc" id="f3">Label typo</div>
     <div class="abs" id="pulse"></div>
     <div class="abs" id="ringb"></div>
+    <div class="abs card chrome frame" id="bf-reviews">
+      <div class="top"><i></i><i></i><i></i><span class="url">127.0.0.1:4317</span></div>
+      <div class="view"><img id="bi-reviews" src="shots/board-end.png" alt=""></div>
+    </div>
+    <div class="abs callout" id="bc-reviews" style="left:150px;top:530px">Waiting for your call</div>
   </section>
 
   <!-- 7 learn: report, retro, ledger -->
@@ -294,37 +309,12 @@ body { font: 24px/1.35 var(--sans); color: var(--ink); -webkit-font-smoothing: a
       <div class="les" id="l1"><span class="mono muted" style="flex:none">1&times;</span><span>Stale etag</span><span class="chip ok">a review rule</span></div>
       <div class="muted" id="ledgerline" style="font-size:22px;margin-top:20px">Kept in the ledger, counted across runs</div>
     </div>
-    <div class="abs" id="issue" style="left:650px;top:400px"><span class="chip warn">2&times; &rarr; GitHub issue: build the check</span></div>
-    <div class="abs" id="nextc" style="left:650px;top:470px"><span class="chip accent">&rarr; known pitfalls for the next contract</span></div>
-  </section>
-
-  <!-- 8 human review, a follow-up of the ended run -->
-  <section class="scene" id="s-human">
-    <div class="abs" id="ended" style="left:260px;top:96px"><span class="chip ok">run ended &middot; checkout free for the next story</span></div>
-    <div class="abs card term" id="term2" style="left:260px;top:160px">
-      <div class="top"><i></i><i></i><i></i></div>
-      <div class="line"><b>&gt; </b><span id="typed4"></span><span class="caret" id="caret4"></span></div>
-    </div>
-    <div class="abs card" id="prcard" style="left:260px;top:340px;width:760px;padding:24px 28px">
-      <div class="mono muted" style="font-size:22px">PR #482 &middot; human review</div>
-      <div class="cmt" id="cm0"><span class="you">reviewer</span><span>Rename this helper</span><span class="chip ok" id="cm0ok">fixed</span></div>
-      <div class="cmt" id="cm1"><span class="you">reviewer</span><span>Why not in the model?</span><span class="chip" id="cm1ok">answered</span></div>
-    </div>
-    <div class="abs" id="merged" style="left:800px;top:356px"><span class="chip accent">merged by a human</span></div>
-  </section>
-
-  <!-- 8 board -->
-  <section class="scene" id="s-board">
-    <div class="abs card chrome frame">
+    <div class="abs" id="nextc" style="left:650px;top:400px"><span class="chip accent">&rarr; known pitfalls for the next contract</span></div>
+    <div class="abs card chrome frame" id="bf-learn">
       <div class="top"><i></i><i></i><i></i><span class="url">127.0.0.1:4317</span></div>
-      <div class="view">
-        <img id="img-build" src="shots/board-build.png" alt="">
-        <img id="img-end" src="shots/board-end.png" alt="">
-      </div>
+      <div class="view"><img id="bi-learn" src="shots/board-end.png" alt=""></div>
     </div>
-    <div class="abs callout" id="co0" style="right:110px;top:530px">Stages and workers</div>
-    <div class="abs callout" id="co1" style="right:110px;top:530px">Findings and checks</div>
-    <div class="abs callout" id="co2" style="right:110px;top:530px">What the run learned</div>
+    <div class="abs callout" id="bc-learn" style="right:110px;top:530px">What the run learned</div>
   </section>
 
   <!-- 10 understand -->
@@ -383,7 +373,8 @@ const $ = id => document.getElementById(id)
 const SC = Object.fromEntries(window.SCENES.map(s => [s.id, s]))
 const RG = window.REGIONS
 const LAST = window.SCENES[window.SCENES.length - 1]
-window.TOTAL = LAST.start + LAST.duration
+const TAIL = 1.5 // the end card stays a moment after the last word
+window.TOTAL = LAST.start + LAST.duration + TAIL
 const FADE = 0.4
 
 // ---- time helpers: every style below is a pure function of t
@@ -426,17 +417,15 @@ function stageAt(t) {
   if (t < SC.build.start) return on('Contract')
   if (t < SC.prove.start) return on('Build')
   if (t < at('prove', 2)) return on('Quality gate')
-  if (t < at('prove', 4)) return side('Test review')
+  if (t < at('prove', 3)) return side('Test review')
   if (t < SC.reviews.start) return side('Browser verify')
   if (t < at('reviews', 1)) return side('Second review')
-  if (t < at('reviews', 2)) return on('Push')
-  if (t < at('reviews', 3)) return on('Copilot review')
+  if (t < at('reviews', 2)) return on('Copilot review')
   if (t < SC.learn.start) return on('Fix comments')
   if (t < at('learn', 1)) return on('Report')
-  if (t < SC.human.start) return on('Retro')
-  if (t < SC.board.start) return [S('Human review'), last]
-  if (t >= at('limits', 1) && t < at('limits', 2)) return [S('Push'), last]
-  if (t >= at('limits', 3) && t < SC.start.start) return [S('Human review'), last]
+  if (t < SC.understand.start) return on('Retro')
+  if (t >= SC.limits.start && t < at('limits', 1)) return [S('Push'), last]
+  if (t >= at('limits', 2) && t < SC.start.start) return [S('Human review'), last]
   return [-1, last]
 }
 function renderDots(t) {
@@ -482,18 +471,18 @@ R.hook = (lt) => {
 
 R.command = (lt, d) => {
   rise($('term1'), lt, 0, 0.5)
-  $('typed1').textContent = typed('/story-loop SC-12345', lt, 0.5, 2.1)
-  $('caret1').style.opacity = String(lt < 2.1 ? 1 : blink(lt))
-  rise($('story'), lt, 2.5)
-  const a = prog(lt, 3.3, 4.1, eio)
+  $('typed1').textContent = typed('/story-loop SC-12345', lt, 0.4, 1.6)
+  $('caret1').style.opacity = String(lt < 1.6 ? 1 : blink(lt))
+  rise($('story'), lt, 1.9)
+  const a = prog(lt, 2.5, 3.2, eio)
   $('arrow1').style.opacity = String(a > 0 ? 1 : 0)
   $('arrow1').style.transform = `scaleX(${a})`
-  rise($('draft'), lt, 4.0)
+  rise($('draft'), lt, 3.1)
 }
 
 // the last sentence shows the sign-off page; the stamp lands when it is said
 R.contract = (lt) => {
-  const c3 = cap('contract', 3), end = SC.contract.captions[3].end - SC.contract.start
+  const c3 = cap('contract', 2), end = SC.contract.captions[2].end - SC.contract.start
   const page = prog(lt, c3 - 0.1, c3 + 0.3, lin)
   $('s-contract').querySelectorAll('#doc, #gate, #gaps, #gapsok, #lane, #pitfalls').forEach(el => { el.style.visibility = page > 0.99 ? 'hidden' : 'visible' })
   put($('soframe'), page, 0, (1 - prog(lt, c3 - 0.1, c3 + 0.5)) * 14)
@@ -501,54 +490,66 @@ R.contract = (lt) => {
   const P = RG.plan, plan = [P[0], P[3] - wideH(P), P[2], P[3]]
   applyCam($('img-signoff'), camAt(lt, [[0, RG.goals], [mix(c3, end, 0.35), plan, 1.6]]))
   rise($('doc'), lt, 0, 0.5)
-  for (let i = 0; i < 4; i++) rise($(`sec${i}`), lt, cap('contract', 1) - 0.6 + i * 0.75, 0.5, 10)
+  for (let i = 0; i < 4; i++) rise($(`sec${i}`), lt, cap('contract', 1) - 0.6 + i * 0.5, 0.5, 10)
   rise($('gate'), lt, 0.6)
   const signed = end - 0.5
   const open = prog(lt, signed + 0.5, signed + 1.0)
   $('glock').style.setProperty('--open', String(open))
   $('glock').classList.toggle('accent', open > 0.5)
   $('gatetext').textContent = open > 0.5 ? 'Build may start' : 'Build waits'
-  put($('gaps'), win(lt, cap('contract', 1) + 1.6, cap('contract', 1) + 4.0), 0, 0)
-  put($('gapsok'), prog(lt, cap('contract', 1) + 4.0, cap('contract', 1) + 4.4, lin) * (1 - prog(lt, signed - 0.3, signed, lin)), 0, 0)
+  put($('gaps'), win(lt, cap('contract', 1) + 1.0, cap('contract', 1) + 2.6), 0, 0)
+  put($('gapsok'), prog(lt, cap('contract', 1) + 2.6, cap('contract', 1) + 3.0, lin) * (1 - prog(lt, signed - 0.3, signed, lin)), 0, 0)
   const k = prog(lt, signed, signed + 0.6)
   put($('stamp'), k, 0, 0, mix(1.12, 1, k))
-  // "proposes a lane" comes about two thirds into the second sentence
-  rise($('lane'), lt, mix(cap('contract', 1), cap('contract', 2), 0.62))
-  rise($('pitfalls'), lt, cap('contract', 2) + 0.3)
+  rise($('lane'), lt, mix(cap('contract', 1), cap('contract', 2), 0.4))
+  // "mistakes from earlier runs" closes the second sentence
+  rise($('pitfalls'), lt, mix(cap('contract', 1), cap('contract', 2), 0.62))
+}
+
+// a real board shot over the scene, from t0 on, with its callout
+const boardIn = (key, lt, t0) => {
+  const k = prog(lt, t0, t0 + 0.4, lin)
+  for (const id of [`bf-${key}`, `bc-${key}`]) $(id).style.visibility = k > 0 ? 'visible' : 'hidden'
+  put($(`bf-${key}`), k, 0, (1 - prog(lt, t0, t0 + 0.6)) * 14)
+  put($(`bc-${key}`), prog(lt, t0 + 0.5, t0 + 0.8, lin))
 }
 
 R.build = (lt) => {
-  const split = prog(lt, 0.9, 1.8, eio)
+  const c1 = cap('build', 1), c2 = cap('build', 2)
+  const split = prog(lt, 0.5, 1.3, eio)
   rise($('plan'), lt, 0, 0.5)
-  rise($('tfirst'), lt, 2.4)
+  rise($('tfirst'), lt, c1 + 0.2)
   for (let i = 0; i < 3; i++) {
     const task = $(`task${i}`)
     const y = mix(258, 170 + i * 120, split)
     task.style.top = `${y}px`
-    put(task, prog(lt, 0.9, 1.4, lin), mix(-200, 0, split), 0, mix(0.9, 1, split))
-    rise($(`tier${i}`), lt, 1.9 + i * 0.35, 0.4, 6)
-    const red = prog(lt, 2.6 + i * 0.4, 3.0 + i * 0.4, lin), green = prog(lt, 4.4 + i * 0.6, 4.8 + i * 0.6, lin)
-    put($(`red${i}`), red * (1 - green))
-    put($(`green${i}`), green)
+    put(task, prog(lt, 0.5, 1.0, lin), mix(-200, 0, split), 0, mix(0.9, 1, split))
+    rise($(`tier${i}`), lt, 1.2 + i * 0.2, 0.4, 6)
+    put($(`red${i}`), prog(lt, c1 + 1.2 + i * 0.4, c1 + 1.6 + i * 0.4, lin))
+    put($(`green${i}`), 0)
   }
+  // the stage graph and the workers, then closer on the workers
+  const S = RG.stages, W = RG.working
+  boardIn('build', lt, c2)
+  applyCam($('bi-build'), camAt(lt, [[0, [S[0], S[1], S[2], W[3]]], [c2 + 1.2, W, 1.6]]))
 }
 
 const show = (id, o) => { $(id).style.opacity = String(o); $(id).style.visibility = o > 0 ? 'visible' : 'hidden' }
 R.prove = (lt) => {
   // three parts: the quality gate, then mutants, then the browser
-  const toA = cap('prove', 2) - 0.1, swap = cap('prove', 4) - 0.1
+  const toA = cap('prove', 2) - 0.1, swap = cap('prove', 3) - 0.1
   const Q = 1 - prog(lt, toA - 0.4, toA, lin)
   const A = prog(lt, toA, toA + 0.45, lin) * (1 - prog(lt, swap - 0.4, swap, lin)), B = prog(lt, swap, swap + 0.45, lin)
   show('halfQ', Q); show('halfA', A); show('halfB', B)
   if (Q > 0) {
     rise($('qlabel'), lt, 0.2)
     for (let i = 0; i < 3; i++) rise($(`q${i}`), lt, cap('prove', 1) - 0.2 + i * 0.6)
-    const fixed = prog(lt, cap('prove', 1) + 2.3, cap('prove', 1) + 2.7, lin)
+    const fixed = prog(lt, cap('prove', 1) + 1.5, cap('prove', 1) + 1.9, lin)
     put($('q1bad'), 1 - fixed); put($('q1ok'), fixed)
   }
   if (A > 0) {
     rise($('mlabel'), lt, cap('prove', 2))
-    const m = cap('prove', 3)
+    const m = cap('prove', 2)
     rise($('mline'), lt, m + 0.1)
     const flip = prog(lt, m + 0.6, m + 1.1)
     put($('mline').querySelector('.old'), 1 - flip, 0, -flip * 14)
@@ -561,7 +562,7 @@ R.prove = (lt) => {
     rise($('browser'), lt, b0, 0.6)
     rise($('neversaw'), lt, b0 + 0.5)
     for (let i = 0; i < 3; i++) {
-      const on = lt >= b0 + 1.4 + i * 1.1
+      const on = lt >= b0 + 0.9 + i * 0.6
       const bx = $(`bx${i}`)
       bx.classList.toggle('on', on)
       bx.textContent = on ? '✓' : ''
@@ -570,6 +571,8 @@ R.prove = (lt) => {
     put($('shot'), k, mix(-160, 0, k), mix(-40, 0, k), mix(0.7, 1, k))
     rise($('shotlbl'), lt, b0 + 5.2)
   }
+  boardIn('prove', lt, swap + 2.9)
+  applyCam($('bi-prove'), cam(RG.cards, END_H))
 }
 
 // reviews: the back-edge runs under the persistent stage dots, from Codex review to Build
@@ -586,17 +589,17 @@ const BIN_X = [390, 650, 910]
 const FINDINGS = [
   { from: 'codex', bin: 0, slot: 0, at: () => 0.9 },
   { from: 'codex', bin: 1, slot: 0, at: () => 1.9 },
-  { from: 'copilot', bin: 2, slot: 0, at: () => cap('reviews', 2) + 0.7 },
-  { from: 'copilot', bin: 0, slot: 1, at: () => cap('reviews', 2) + 1.6 },
+  { from: 'copilot', bin: 2, slot: 0, at: () => cap('reviews', 1) + 0.5 },
+  { from: 'copilot', bin: 0, slot: 1, at: () => cap('reviews', 1) + 1.2 },
 ]
 R.reviews = (lt) => {
   rise($('codex'), lt, 0.2)
-  rise($('copilot'), lt, cap('reviews', 2))
-  put($('pushed'), win(lt, cap('reviews', 1), cap('reviews', 3) + 0.5))
-  rise($('cigreen'), lt, cap('reviews', 2) + 2.2)
+  rise($('copilot'), lt, cap('reviews', 1))
+  put($('pushed'), win(lt, cap('reviews', 1) - 0.4, cap('reviews', 2) + 0.5))
+  rise($('cigreen'), lt, cap('reviews', 1) + 1.8)
   for (let i = 0; i < 3; i++) rise($(`bin${i}`), lt, 0.4 + i * 0.15, 0.5, 10)
   // the "fixed" finding that goes back through the loop
-  const back0 = cap('reviews', 3) + 0.3
+  const back0 = cap('reviews', 2) + 0.2
   FINDINGS.forEach((f, i) => {
     const el = $(`f${i}`), t0 = f.at()
     const k = prog(lt, t0, t0 + 1.2, eio)
@@ -605,13 +608,13 @@ R.reviews = (lt) => {
     let x = mix(sx, ex, k), y = mix(sy, ey, k), o = prog(lt, t0, t0 + 0.3, lin), s = 1
     if (i === 0) {
       // lift off toward Codex review, shrink into the pulse
-      const lift = prog(lt, back0, back0 + 0.8, eio)
-      x = mix(x, ARC.x1 - 103, lift); y = mix(y, GY + 20, lift); s = mix(1, 0.2, lift); o *= 1 - prog(lt, back0 + 0.6, back0 + 0.8, lin)
+      const lift = prog(lt, back0, back0 + 0.5, eio)
+      x = mix(x, ARC.x1 - 103, lift); y = mix(y, GY + 20, lift); s = mix(1, 0.2, lift); o *= 1 - prog(lt, back0 + 0.35, back0 + 0.5, lin)
     }
     el.style.left = '0px'; el.style.top = '0px'
     put(el, o, x, y, s)
   })
-  const travel = prog(lt, back0 + 0.8, back0 + 2.2, eio)
+  const travel = prog(lt, back0 + 0.5, back0 + 1.5, eio)
   const draw = $('rback'), len = draw.getTotalLength()
   draw.style.strokeDasharray = `${len}`
   draw.style.strokeDashoffset = `${len * (1 - travel)}`
@@ -619,40 +622,31 @@ R.reviews = (lt) => {
   const [px, py] = arcPoint(travel)
   $('pulse').style.left = `${px}px`; $('pulse').style.top = `${py}px`
   $('pulse').style.opacity = String(travel > 0 && travel < 1 ? 1 : 0)
-  const ring = prog(lt, back0 + 2.2, back0 + 3.2)
+  const ring = prog(lt, back0 + 1.5, back0 + 2.2)
   $('ringb').style.left = `${GX(1)}px`; $('ringb').style.top = `${GY}px`
   put($('ringb'), ring > 0 ? 1 - ring * 0.6 : 0, 0, 0, mix(0.6, 1.3, ring))
-  $('buildlbl').style.opacity = String(win(lt, back0 + 1.6, back0 + 4.2))
+  $('buildlbl').style.opacity = String(win(lt, back0 + 1.0, back0 + 2.5))
   // parked bin turns to the developer
-  const parked = prog(lt, cap('reviews', 4), cap('reviews', 4) + 0.6)
+  const parked = prog(lt, cap('reviews', 3) - 0.3, cap('reviews', 3) + 0.2)
   $('bin2').style.borderColor = parked > 0.5 ? 'var(--warn)' : ''
   $('bin2').style.borderStyle = parked > 0.5 ? 'solid' : ''
   $('bin2').style.background = `oklch(80% 0.14 75 / ${0.1 * parked})`
+  boardIn('reviews', lt, cap('reviews', 3) + 0.5)
+  applyCam($('bi-reviews'), cam(RG.cards, END_H))
 }
 
 R.learn = (lt) => {
-  const c1 = cap('learn', 1), c2 = cap('learn', 2), c3 = cap('learn', 3)
+  const c1 = cap('learn', 1), end = SC.learn.captions[1].end - SC.learn.start
   rise($('report'), lt, 0.2, 0.5)
-  for (let i = 0; i < 4; i++) rise($(`r${i}`), lt, 0.8 + i * 0.5, 0.5, 10)
+  for (let i = 0; i < 4; i++) rise($(`r${i}`), lt, 0.6 + i * 0.4, 0.5, 10)
   rise($('retro'), lt, c1, 0.5)
-  for (let i = 0; i < 2; i++) rise($(`l${i}`), lt, c1 + 0.8 + i * 0.8, 0.5, 10)
-  rise($('ledgerline'), lt, c1 + 2.6)
-  rise($('issue'), lt, c2 + 0.3)
-  rise($('nextc'), lt, c3 + 0.2)
-}
-
-R.human = (lt) => {
-  const c1 = cap('human', 1), c2 = cap('human', 2)
-  rise($('ended'), lt, 0.3)
-  rise($('term2'), lt, c1 - 0.2, 0.5)
-  $('typed4').textContent = typed('/story-loop review SC-12345', lt, c1 + 0.3, c1 + 1.9)
-  $('caret4').style.opacity = String(lt < c1 + 1.9 ? 1 : blink(lt))
-  rise($('prcard'), lt, c2 - 0.3, 0.5)
-  rise($('cm0'), lt, c2, 0.5, 10)
-  rise($('cm1'), lt, c2 + 0.4, 0.5, 10)
-  rise($('cm0ok'), lt, c2 + 1.2, 0.4, 6)
-  rise($('cm1ok'), lt, c2 + 1.7, 0.4, 6)
-  rise($('merged'), lt, c2 + 2.8)
+  for (let i = 0; i < 2; i++) rise($(`l${i}`), lt, c1 + 0.6 + i * 0.6, 0.5, 10)
+  rise($('ledgerline'), lt, c1 + 1.9)
+  rise($('nextc'), lt, c1 + 2.5)
+  // "the next contract is checked against all of them": the board's own learning loop
+  const real = mix(c1, end, 0.55), L = RG.learned
+  boardIn('learn', lt, real)
+  applyCam($('bi-learn'), cam([RG.change[0], L[1], L[2], L[3]], END_H))
 }
 
 // camera over a 1120x700 screenshot inside a 1120x480 viewport
@@ -675,18 +669,7 @@ const applyCam = (img, c) => { img.style.transform = `translate(${c.tx}px, ${c.t
 
 // board-end.png is the whole page, taller than the viewport
 const END_H = IW * RG.endAspect
-$('img-end').style.height = `${END_H}px`
-R.board = (lt) => {
-  const c1 = cap('board', 1), c2 = cap('board', 2), c3 = cap('board', 3)
-  applyCam($('img-build'), camAt(lt, [[0, [0, 0, 1, 0.69]], [0.2, [0.01, 0.02, 0.99, 0.7], 2.0], [c1 - 0.2, RG.stages, 0.8], [c1 + 1.3, RG.working, 1.0]]))
-  applyCam($('img-end'), camAt(lt, [[0, RG.cards], [c3 - 0.3, RG.learned, 0.8]], END_H))
-  const sw = prog(lt, c2 - 0.2, c2 + 0.2, lin)
-  $('img-build').style.opacity = String(1 - sw)
-  $('img-end').style.opacity = String(sw)
-  put($('co0'), win(lt, c1 + 0.1, c2 - 0.05, 0.25))
-  put($('co1'), win(lt, c2 + 0.1, c3 - 0.05, 0.25))
-  put($('co2'), win(lt, c3 + 0.1, 99, 0.25))
-}
+for (const key of ['prove', 'reviews', 'learn']) $(`bi-${key}`).style.height = `${END_H}px`
 
 // board-walk.png: a change with its notes; the chips say what proves each note
 R.understand = (lt) => {
@@ -696,13 +679,13 @@ R.understand = (lt) => {
   const notes = [Math.max(w[0], RG.chips[0][0] - 0.33), RG.chips[0][1] - 0.06, w[2], RG.chips.at(-1)[3] + 0.12]
   const m = RG.map
   applyCam($('img-map'), camAt(lt, [[0, [0, 0, 1, wideH([0, 0, 1])]], [0.2, [m[0], m[1], m[2], m[1] + wideH(m)], c2 - 0.4]]))
-  const c = camAt(lt, [[0, [w[0] - 0.03, w[1] - 0.04, w[2] + 0.02, w[3] + 0.04]], [c2, w, 1.5], [c2 + 2.6, notes, 1.2]])
+  const c = camAt(lt, [[0, [w[0] - 0.03, w[1] - 0.04, w[2] + 0.02, w[3] + 0.04]], [c2, w, 1.0], [c2 + 1.4, notes, 1.0]])
   applyCam($('img-walk'), c)
   const box = (el, r, pad) => {
     el.style.left = `${c.tx + r[0] * IW * c.s - pad}px`; el.style.top = `${c.ty + r[1] * IH * c.s - pad}px`
     el.style.width = `${(r[2] - r[0]) * IW * c.s + pad * 2}px`; el.style.height = `${(r[3] - r[1]) * IH * c.s + pad * 2}px`
   }
-  RG.chips.forEach((r, i) => { box($(`hb${i}`), r, 4); put($(`hb${i}`), win(lt, c2 + 3.0 + i * 0.6, tell - 0.1, 0.2)) })
+  RG.chips.forEach((r, i) => { box($(`hb${i}`), r, 4); put($(`hb${i}`), win(lt, c2 + 2.2 + i * 0.4, tell - 0.1, 0.2)) })
   const mw = prog(lt, c2 - 0.2, c2 + 0.2, lin)
   $('img-map').style.opacity = String(1 - mw)
   $('img-walk').style.opacity = String(mw * mix(1, 0.3, prog(lt, tell, tell + 0.5, lin)))
@@ -718,18 +701,18 @@ R.understand = (lt) => {
 
 R.limits = (lt) => {
   rise($('limtitle'), lt, 0.2)
-  for (let i = 0; i < 3; i++) rise($(`lim${i}`), lt, cap('limits', 1 + i) - 0.05, 0.6, 16)
+  for (let i = 0; i < 3; i++) rise($(`lim${i}`), lt, cap('limits', i) - 0.05, 0.6, 16)
 }
 
 R.start = (lt, d) => {
-  const end = cap('start', 2) - 0.1
+  const end = cap('start', 1) - 0.1
   const S = 1 - prog(lt, end - 0.2, end + 0.3, lin)
   $('setup').style.opacity = String(S); $('setup').style.visibility = S > 0 ? 'visible' : 'hidden'
-  $('typed3').textContent = typed('/story-loop setup', lt, 0.4, 1.5)
-  $('caret3').style.opacity = String(lt < 1.5 ? 1 : blink(lt))
+  $('typed3').textContent = typed('/story-loop setup', lt, 0.3, 1.1)
+  $('caret3').style.opacity = String(lt < 1.1 ? 1 : blink(lt))
   for (let i = 0; i < 4; i++) {
-    rise($(`pre${i}`), lt, cap('start', 1) - 0.3 + i * 0.5, 0.5, 10)
-    const on = lt >= cap('start', 1) + 0.6 + i * 0.75
+    rise($(`pre${i}`), lt, 0.7 + i * 0.2, 0.5, 10)
+    const on = lt >= 1.3 + i * 0.3
     const bx = $(`pb-${i}`)
     bx.classList.toggle('on', on); bx.textContent = on ? '✓' : ''
   }

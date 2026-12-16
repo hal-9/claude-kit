@@ -271,7 +271,7 @@ test('stages pass on evidence, not on a success message', () => {
 
   run.findings = [{ id: 'c1', source: 'codex', severity: 'major', verdict: 'open' }]
   assert.match(passProblem(dir, run, 'second_review'), /second_review was not started on this attempt/)
-  run.stages.second_review.request = { id: 'q1', attempt: 1, tree, merge_base: mb }
+  run.stages.second_review.request = { id: 'q1', attempt: 1, tree, merge_base: mb, angles: ['standards'] }
   assert.match(passProblem(dir, run, 'second_review'), /record the review of this code/)
   const artifact = join(dir, '.start-story', 'q1.json')
   const answer = JSON.stringify({ schema: REVIEW_SCHEMA, request: 'q1', angles: [{ angle: 'standards', status: 'complete', findings: [] }] })
@@ -282,6 +282,8 @@ test('stages pass on evidence, not on a success message', () => {
   run.reviews = [{ ...recorded, request: 'q0' }] // the same code, answered for another request
   assert.match(passProblem(dir, run, 'second_review'), /record the review of this code/)
   run.reviews = [recorded]
+  assert.match(passProblem(dir, run, 'second_review'), /did not complete: standards \(no answer\)/, 'the reviewer\'s own standards angle is not the standards agent')
+  run.reviews = [recorded, { ...recorded, reviewer: 'angle-standards' }]
   assert.match(passProblem(dir, run, 'second_review'), /c1 is open/)
   writeFileSync(artifact, answer.replace('complete', 'failed'))
   assert.match(passProblem(dir, run, 'second_review'), /missing or changed since it was recorded/, 'an artifact edited after recording is not the review')
@@ -465,7 +467,10 @@ test('H02: a review is an artifact for one attempt and one code tree; the last a
     const file = answer(`t-${request}.json`, JSON.stringify({ schema: REVIEW_SCHEMA, request, transcribes: sha, angles: [{ angle: 'standards', status: 'complete', findings: [] }] }))
     return cli(dir, 'review', 'codex', file, '--request', request)
   }
+  const standards = request => cli(dir, 'review', 'angle-standards', answer(`s-${request}.json`, JSON.stringify({ schema: REVIEW_SCHEMA, request, angles: [{ angle: 'standards', status: 'complete', findings: [] }] })), '--request', request)
   assert.equal(transcribe(second, review.output).status, 0)
+  assert.match(cli(dir, 'pass', 'second_review').stderr, /did not complete: standards/)
+  assert.equal(standards(second).status, 0)
   assert.equal(cli(dir, 'pass', 'second_review').status, 0)
   // back to build, a new commit, forward again: reviewer name and settled findings are all still there
   update(dir, run => { run.stages.push.status = 'running'; return run })
@@ -486,8 +491,9 @@ test('H02: a review is an artifact for one attempt and one code tree; the last a
   assert.equal(requestId(cli(dir, 'start', 'second_review').stdout), third)
   assert.equal(cli(dir, 'review', 'codex', answer('c.txt', 'Reviewed the fix. Nothing new.'), '--request', third).status, 0)
   assert.equal(transcribe(third, load(dir).review.output).status, 0)
+  assert.equal(standards(third).status, 0)
   assert.equal(cli(dir, 'pass', 'second_review').status, 0)
-  assert.deepEqual([load(dir).review.attempt, load(dir).reviews.map(r => r.request)], [2, [second, second, third, third]])
+  assert.deepEqual([load(dir).review.attempt, load(dir).reviews.map(r => r.request)], [2, [second, second, second, third, third, third]])
   assert.ok(load(dir).reviews.every(r => existsSync(r.output)), 'the earlier answer is kept as history')
 })
 
@@ -1237,7 +1243,7 @@ test('batch records several findings and puts in one call, in order, and says wh
   assert.equal(load(dir).findings[2].verdict, 'parked')
   // Stage moves stay one per call, and nothing runs when one is in the list.
   const move = cli(dir, 'batch', JSON.stringify([['finding', 'r1', 'parked', 'x'], ['pass', 'build', 'done']]))
-  assert.match(move.stderr, /batch takes finding, put, note, review, angles, checks, quality, mutant; "pass" is its own call/)
+  assert.match(move.stderr, /batch takes finding, put, task, note, review, angles, checks, quality, mutant; "pass" is its own call/)
   assert.equal(load(dir).findings[0].verdict, 'fixed')
   assert.match(cli(dir, 'batch', 'not json').stderr, /usage: loop\.mjs batch/)
   // Accepts and the check list batch too: each is refused or taken by its own rules, not turned away by the batch.
@@ -1252,8 +1258,13 @@ test('a browser pass stands when only tests were committed since, a review does 
   writeFileSync(join(dir, 'b_spec.rb'), 'uncommitted test\n')
   assert.equal(cli(dir, 'pass', 'verify').status, 0, cli(dir, 'pass', 'verify').stderr)
   const reviewId = cli(dir, 'start', 'second_review').stdout.match(/review request: (\S+)/)[1]
-  writeFileSync(join(dir, '..', 'review.txt'), 'no findings')
-  assert.equal(cli(dir, 'review', 'codex', join(dir, '..', 'review.txt'), '--request', reviewId).status, 0)
+  const answerFor = (request, reviewer, angle) => {
+    const file = join(dir, '..', `${reviewer}-${request}.json`)
+    writeFileSync(file, JSON.stringify({ schema: REVIEW_SCHEMA, request, angles: [{ angle, status: 'complete', findings: [] }] }))
+    return cli(dir, 'review', reviewer, file, '--request', request)
+  }
+  assert.equal(answerFor(reviewId, 'codex', 'adversarial').status, 0)
+  assert.equal(answerFor(reviewId, 'angle-standards', 'standards').status, 0)
   // a resume on the same code keeps the request and the answer on record
   assert.equal(cli(dir, 'wait', 'second_review', 'background', 'advisor triage').status, 0)
   assert.equal(cli(dir, 'start', 'second_review').stdout.match(/review request: (\S+)/)[1], reviewId)
@@ -1266,6 +1277,7 @@ test('a browser pass stands when only tests were committed since, a review does 
   assert.match(again, /review scope: delta .*only tests changed/)
   writeFileSync(join(dir, '..', 'review.json'), JSON.stringify({ schema: REVIEW_SCHEMA, request: deltaId, angles: [{ angle: 'delta', status: 'complete', findings: [] }] }))
   assert.equal(cli(dir, 'review', 'codex', join(dir, '..', 'review.json'), '--request', deltaId).status, 0)
+  assert.equal(answerFor(deltaId, 'angle-standards', 'standards').status, 0)
   const passed = cli(dir, 'pass', 'second_review', 'nothing found')
   assert.equal(passed.status, 0, passed.stderr)
   // a code change is new code: a new request
@@ -1546,4 +1558,42 @@ test('the story is read at the contract and again before each push; a changed st
   assert.match(storyCli(other, [], { STORY_LOOP_SHORT: join(bin, 'missing') }).stderr, /could not be read.*story --unavailable/)
   assert.equal(storyCli(other, ['--unavailable', 'no Shortcut token on this machine'], env).status, 0)
   assert.doesNotMatch(passProblem(other, load(other), 'contract') ?? '', /read the story/)
+})
+
+test('task <id> patches one task: only its mutable fields, the rest of the list and its earlier rounds untouched', () => {
+  const { dir } = repo()
+  withRun(dir)
+  const list = Array.from({ length: 8 }, (_, i) => ({ id: `t${i + 1}`, title: `task ${i + 1}`, tier: 'sonnet', status: 'pending' }))
+  assert.equal(cli(dir, 'put', 'tasks', JSON.stringify(list)).status, 0)
+  update(dir, r => { r.tasks[1] = { ...r.tasks[1], attempt: 1, friction: 'flaky spec', returns: 1 }; return r })
+  const out = cli(dir, 'task', 't2', '{"status":"accepted","files":["a.rb"],"steps":[1]}')
+  assert.equal(out.status, 0, out.stderr)
+  assert.match(out.stdout, /task t2: status, files, steps\. 1 of 8 accepted/)
+  const t2 = load(dir).tasks[1]
+  assert.deepEqual([t2.status, t2.files, t2.steps, t2.friction, t2.returns, t2.attempt, t2.title], ['accepted', ['a.rb'], [1], 'flaky spec', 1, 1, 'task 2'])
+  assert.deepEqual(load(dir).tasks.map(t => t.id), list.map(t => t.id), 'every other task stays, in order')
+  // Refusals: an unknown id, the id or the round, a field the list does not have, not an object.
+  assert.match(cli(dir, 'task', 't9', '{"status":"accepted"}').stderr, /no task "t9".*t1, t2/)
+  assert.match(cli(dir, 'task', 't1', '{"id":"t7"}').stderr, /id and attempt do not change/)
+  assert.match(cli(dir, 'task', 't1', '{"attempt":3}').stderr, /id and attempt do not change/)
+  assert.match(cli(dir, 'task', 't1', '{"colour":"red"}').stderr, /task fields are status, title, tier, files, steps, friction, returns/)
+  assert.match(cli(dir, 'task', 't1', '[1]').stderr, /usage: loop\.mjs task <id>/)
+  // A batch of patches: in order, and the first refusal stops it with what landed.
+  const b = cli(dir, 'batch', JSON.stringify([['task', 't1', '{"status":"running"}'], ['task', 't3', '{"status":"accepted"}'], ['task', 't9', '{"status":"x"}'], ['task', 't4', '{"status":"running"}']]))
+  assert.equal(b.status, 1)
+  assert.match(b.stderr, /2 of 4 recorded[\s\S]*op 3 \(task t9\) refused[\s\S]*not run: op 4 \(task t4\)/)
+  assert.deepEqual(load(dir).tasks.slice(0, 4).map(t => t.status), ['running', 'accepted', 'accepted', 'pending'])
+})
+
+test('per-task patches cost a fraction of restating the list: eight tasks updated twice', () => {
+  const tasks = Array.from({ length: 8 }, (_, i) => ({ id: `t${i + 1}`, title: `Implement part ${i + 1} of the feature with its spec`, tier: 'sonnet', status: 'pending' }))
+  let full = 0, patch = 0
+  for (const [i, t] of tasks.entries()) for (const status of ['running', 'accepted']) {
+    t.status = status
+    if (status === 'accepted') Object.assign(t, { files: [`app/models/part_${i + 1}.rb`, `spec/models/part_${i + 1}_spec.rb`], steps: [1, 2] })
+    full += `node loop.mjs put tasks '${JSON.stringify(tasks)}'`.length
+    patch += `node loop.mjs task ${t.id} '${JSON.stringify(status === 'accepted' ? { status, files: t.files, steps: t.steps } : { status })}'`.length
+  }
+  assert.ok(patch * 4 < full, `patches ${patch} bytes, full lists ${full} bytes`)
+  console.log(`# task updates, 8 tasks x 2: full lists ${full} bytes, patches ${patch} bytes (${Math.round(100 - patch / full * 100)}% less)`)
 })

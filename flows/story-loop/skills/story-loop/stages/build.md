@@ -172,21 +172,27 @@ Treat a worker report as a claim to check.
 4. Re-run the verification yourself when it is cheap or the report is vague.
 5. **Accept**, or **return** to the same or a higher tier with a precise list
    of defects. A report whose friction line is not "none" has its line copied
-   onto the task (`"friction":"…"` in `LOOP put tasks`): the retro reads it. Count each return on the task (`"returns": 1` in
-   `LOOP put tasks`, kept when it is accepted later): the ledger judges the
+   onto the task (`LOOP task t3 '{"friction":"…"}'`): the retro reads it. Count each return on the task (`"returns": 1`
+   in the same patch, kept when it is accepted later): the ledger judges the
    tier table by it. Take over only for a one-line correction. Two return rounds per
    task, then once to `worker-opus-max` with the failing command; still
    failing → `LOOP block build "<task and what keeps failing>"`.
 
 ## 5. Close the stage
 
-Every task accepted (`LOOP put tasks` with `"status":"accepted"`, the
-`"files"` its diff changed and the `"steps"` it serves) → run the
-affected spec and Jest suites once; failures go back to the tier that owns the
-code. Commit (atomic, signed, lint clean). When the contract recorded a
-verification plan, run each required check through the trusted runner on the
-committed code (`LOOP verification run <id>`): a worker's "suite passed" is
-not a record. Then `LOOP pass build "<n tasks, suites run>"` — refused while a
+Every task accepted (`LOOP task <id> '{"status":"accepted","files":[…],"steps":[…]}'`:
+the `"files"` its diff changed and the `"steps"` it serves) → commit (atomic,
+signed, lint clean), then run the affected spec and Jest suites once, on the
+committed code; failures go back to the tier that owns the code. When the
+contract recorded a verification plan, run each required check through the
+trusted runner on the committed code (`LOOP verification run <id>`): a
+worker's "suite passed" is not a record. An affected suite whose command is
+exactly a required check's, on the same commit with nothing uncommitted, is
+run once, through the runner: its passing record is that suite's run too. Run
+only the affected suites no check covers yourself. A worker's earlier red and
+green runs never stand in for either; lint and the mutation baselines run as
+before. (This saves the duplicate run by instruction; the runner records only
+what it ran.) Then `LOOP pass build "<n tasks, suites run>"` — refused while a
 task is not accepted, anything is uncommitted, or a required check has no
 passing record for this code.
 
@@ -194,18 +200,23 @@ passing record for this code.
 
 Publish the task list for the board with
 `LOOP put tasks '[{"id":"t1","title":"…","tier":"sonnet","status":"pending"}]'` and
-update it as tasks are accepted (`running`, `accepted`, `returned`). On
-accepting a task, add the files its diff changed and the Test Steps it serves
-(`"files":["app/…"],"steps":[1,3]`), read from the diff you reviewed. The map
+change one task at a time by its id as it moves (`running`, `accepted`,
+`returned`): `LOOP task t1 '{"status":"running"}'`, several in one call with
+`LOOP batch '[["task","t1","{\"status\":\"running\"}"],["task","t2","{\"status\":\"running\"}"]]'`.
+A patch changes only `status`, `title`, `tier`, `files`, `steps`,
+`friction` and `returns`; the id and the build round stay, and every other
+task is left as it is. On accepting a task, add the files its diff changed
+and the Test Steps it serves (`LOOP task t1 '{"status":"accepted","files":["app/…"],"steps":[1,3]}'`),
+read from the diff you reviewed. The map
 says what a task meant to touch; it is not proof of what a change can break,
 so it scopes the brief and the report, never which browser checks are skipped.
-In a round back from a later stage, list the earlier tasks again with the new
-ones, so the map stays whole. Each task is stamped with the build round it was
+In a round back from a later stage, `put tasks` the earlier tasks again with
+the new ones, so the map stays whole. Each task is stamped with the build round it was
 recorded in.
-Change a task or finding without restating the list: `LOOP put tasks` and
-`LOOP put findings` refuse a list that leaves out a recorded id (unless
-`--replace`), and `LOOP finding <id> <verdict> "<note>" [--commit <sha>]`
-changes one finding.
+Change a task or finding without restating the list: `LOOP task <id> '{…}'`
+changes one task, `LOOP finding <id> <verdict> "<note>" [--commit <sha>]`
+changes one finding, and `LOOP put tasks` and `LOOP put findings` refuse a
+list that leaves out a recorded id (unless `--replace`).
 
 Pass when every task is accepted, the affected suites are green and the work
 is committed: the script refuses while a task is not `accepted` or the

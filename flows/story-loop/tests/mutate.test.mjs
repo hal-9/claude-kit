@@ -532,5 +532,151 @@ test('a cap smaller than the mutants is spread over the changed lines, not spent
   const out = mutate(dir, '--explore', '--test', 'node check.mjs', '--max', '2', 'calc.mjs').stdout
   const ran = [...out.matchAll(/^(?:killed|SURVIVED)\s+calc\.mjs:(\d+)/gm)].map(m => m[1])
   assert.deepEqual(ran, ['1', '2'], out)
-  assert.match(out, /not run\s+calc\.mjs:1 /)
+  assert.match(out, /not run: calc\.mjs 6 \(over --max 2\)/)
+})
+
+test('a cap over a long diff samples its beginning, middle and end, and stdout carries counts, not the rows it did not run', () => {
+  const lines = Array.from({ length: 100 }, (_, i) => `export const v${i} = (a, b) => a === b`).join('\n') + '\n'
+  const { dir } = fixture(lines, '')
+  const run = mutate(dir, '--explore', '--test', 'node -e 0', '--max', '10', 'calc.mjs')
+  assert.equal(run.status, 0, run.stderr)
+  const ran = [...run.stdout.matchAll(/^SURVIVED\s+calc\.mjs:(\d+)/gm)].map(m => Number(m[1]))
+  assert.equal(ran.length, 10, run.stdout)
+  assert.deepEqual(ran, [...ran].sort((a, b) => a - b), 'in source order')
+  assert.ok(ran.some(n => n <= 10) && ran.some(n => n >= 40 && n <= 60) && ran.some(n => n >= 90), `beginning, middle and end: ${ran}`)
+  // The 90 left out are a count with their reason; none of their source is printed.
+  assert.match(run.stdout, /not run: calc\.mjs 90 \(over --max 10\)/)
+  assert.equal((run.stdout.match(/a === b/g) ?? []).length, 10)
+  // Every row stays inspectable in the log the output names.
+  const log = run.stdout.match(/every row: (\S+)/)?.[1]
+  assert.ok(log && existsSync(log), run.stdout)
+  const rows = JSON.parse(readFileSync(log, 'utf8')).results
+  assert.deepEqual([rows.length, rows.filter(r => r.outcome === 'skipped').length], [100, 90])
+  assert.equal(result(run.stdout).skipped, 90, 'the RESULT line is unchanged')
+})
+
+test('a flaky assertion that fails another way once its setup is filtered out is inconclusive, never a kill', () => {
+  const flag = join(mkdtempSync(join(tmpdir(), 'sl-flake-')), 'failed-once')
+  // The test never looks at calc.mjs. It fails an assertion once (the mutant of line 2 happens to be in the
+  // copy then); run alone, its prerequisite is filtered out and it throws instead; the whole suite passes.
+  const suite = `import { test } from 'node:test'\nimport assert from 'node:assert/strict'\nimport { readFileSync, writeFileSync, existsSync } from 'node:fs'\nimport { big } from './calc.mjs'\n` +
+    `let state = null\n` +
+    `test('prepares the state', () => { state = { ready: true } })\n` +
+    `test('big is above ten (and not ten)', () => { assert.equal(big(11), true); assert.equal(big(10), false) })\n` +
+    `test('checks the state', () => {\n  if (readFileSync('calc.mjs', 'utf8').includes('!==') && !existsSync(${JSON.stringify(flag)})) { writeFileSync(${JSON.stringify(flag)}, ''); assert.fail('flaky once') }\n  assert.equal(state.ready, true)\n})\n`
+  const { dir } = fixture('export const big = n => n > 10\nexport const same = (a, b) => a === b\n', '')
+  writeFileSync(join(dir, 'calc.test.mjs'), suite)
+  spawnSync('git', ['add', '.'], { cwd: dir }); spawnSync('git', ['commit', '-qm', 'suite'], { cwd: dir })
+  const run = spawnSync('node', [SCRIPT, '--base', 'base', '--explore', '--test', 'node --test --test-reporter=$STORY_LOOP_NODE_REPORTER --test-reporter-destination=$STORY_LOOP_REPORT calc.test.mjs', 'calc.mjs'], { cwd: dir, encoding: 'utf8' })
+  const out = result(run.stdout)
+  assert.match(run.stdout, /unclear\s+calc\.mjs:2 /, run.stdout + run.stderr)
+  assert.deepEqual([out.killed, out.inconclusive], [2, 1], 'line 1\'s real kills stand; line 2\'s flake is not one')
+  assert.ok(existsSync(flag), 'the flake fired')
+})
+
+test('re-signing the lane carries no earlier mutation evidence: B must run again under the new lane; a same-lane rerun keeps it', async () => {
+  const { passProblem } = await import('../skills/story-loop/scripts/loop.mjs')
+  const { LANE } = await import('./helpers.mjs')
+  const r = fixture('export const big = n => n > 10\n', "import { big } from './calc.mjs'\nimport { small } from './other.mjs'\nif (!big(11) || big(10) || !small(2) || small(3)) process.exit(1)\n")
+  writeFileSync(join(r.dir, 'other.mjs'), 'export const small = n => n < 3\n'); r.git('add', '.'); r.git('commit', '-qm', 'other')
+  const { dir } = r
+  withRun(dir, { base: 'base', lane: { ...LANE, lane: 'light' } })
+  for (const file of ['calc.mjs', 'other.mjs']) assert.equal(mutate(dir, '--test', 'node check.mjs', file).status, 0)
+  assert.equal(passProblem(dir, load(dir), 'test_review'), null, 'both files count under light')
+  // Same lane, A again: B's outcomes stay.
+  assert.equal(mutate(dir, '--test', 'node check.mjs', 'calc.mjs').status, 0)
+  assert.deepEqual(load(dir).evidence.mutants.covered.sort(), ['calc.mjs', 'other.mjs'])
+  // Re-signed heavy; nobody clears the evidence. Only A runs again.
+  update(dir, run => ({ ...run, lane: { ...LANE, lane: 'heavy' } }))
+  assert.equal(mutate(dir, '--test', 'node check.mjs', 'calc.mjs').status, 0)
+  const m = load(dir).evidence.mutants
+  assert.deepEqual([m.lane, m.covered], ['heavy', ['calc.mjs']])
+  assert.ok(Object.keys(m.outcomes).every(id => id.startsWith('calc.mjs:')), 'no light outcome relabelled heavy')
+  assert.match(passProblem(dir, load(dir), 'test_review'), /not mutated: other\.mjs/)
+  assert.equal(mutate(dir, '--test', 'node check.mjs', 'other.mjs').status, 0)
+  assert.equal(passProblem(dir, load(dir), 'test_review'), null)
+})
+
+test('a lane re-signed while mutate runs makes its result stale: nothing is written under either lane', async () => {
+  const { LANE } = await import('./helpers.mjs')
+  const { dir } = fixture('export const big = n => n > 10\n', SLOW)
+  withRun(dir, { base: 'base', lane: { ...LANE, lane: 'light' } })
+  const { closed, started } = background(dir)
+  await started
+  update(dir, run => ({ ...run, lane: { ...LANE, lane: 'heavy' } }))
+  const done = await closed
+  assert.equal(done.code, 4, done.stderr)
+  assert.match(done.stderr, /re-signed .*heavy/)
+  assert.equal(load(dir).evidence?.mutants, undefined)
+})
+
+// ---- the claim comes before the slow preparation ----------------------------------
+// A `node` on PATH that, on its first `node --check` (mutate.mjs's syntax probe), says so in
+// <gate>/at-probe and waits (bounded) for <gate>/release; everything else is the real node.
+function probeGate() {
+  const gate = mkdtempSync(join(tmpdir(), 'sl-gate-'))
+  const bin = join(gate, 'bin'); mkdirSync(bin)
+  writeFileSync(join(bin, 'node'), `#!/bin/sh\nif [ "$1" = "--check" ] && [ ! -f "${gate}/at-probe" ]; then\n  touch "${gate}/at-probe"\n  i=0; while [ ! -f "${gate}/release" ] && [ $i -lt 300 ]; do sleep 0.05; i=$((i+1)); done\nfi\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 })
+  const until = async (file, ms = 15000) => { for (const end = Date.now() + ms; !existsSync(join(gate, file)); ) { if (Date.now() > end) throw new Error(`${file} never appeared`); await wait(25) } }
+  const start = (dir, files = ['calc.mjs']) => {
+    const child = spawn(process.execPath, [SCRIPT, '--adapter', 'exit', '--base', 'base', '--test', 'node check.mjs', ...files], { cwd: dir, env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } })
+    let stderr = ''
+    child.stderr.on('data', c => { stderr += c })
+    return { child, closed: new Promise(ok => child.on('close', (code, signal) => ok({ code, signal, stderr }))) }
+  }
+  return { start, atProbe: () => until('at-probe'), release: () => writeFileSync(join(gate, 'release'), '') }
+}
+const atTestReview = dir => update(dir, r => { for (const id of ['contract', 'build', 'quality']) r.stages[id].status = 'passed'; r.stages.test_review.status = 'running'; return r })
+const runningClaims = dir => Object.entries(load(dir).claims ?? {}).filter(([, c]) => c.state === 'running')
+
+test('a round back while mutate is still checking syntax: its result is stale, never the next attempt\'s, and no claim is stranded', async () => {
+  const { dir } = fixture('export const big = n => n > 10\n', WEAK)
+  withRun(dir, { base: 'base' }); atTestReview(dir)
+  const g = probeGate()
+  const { closed } = g.start(dir)
+  await g.atProbe()
+  assert.deepEqual(runningClaims(dir).map(([k]) => k), ['test_review:calc.mjs'], 'claimed before the probe')
+  const back = spawnSync('node', [LOOP, 'back', 'test_review', 'build', 'a test is missing'], { cwd: dir, encoding: 'utf8' })
+  assert.equal(back.status, 0, back.stderr)
+  g.release()
+  const done = await closed
+  assert.equal(done.code, 4, done.stderr)
+  assert.match(done.stderr, /test_review is on attempt 2; this mutate started in attempt 1/)
+  const now = load(dir)
+  assert.deepEqual([now.stages.test_review.attempt, now.evidence?.mutants, runningClaims(dir), now.ops ?? {}], [2, undefined, [], {}])
+})
+
+test('a newer helper for the same file wins even when the older one is still preparing; disjoint files merge', async () => {
+  const r = fixture('export const big = n => n > 10\n', "import { big } from './calc.mjs'\nimport { small } from './other.mjs'\nif (!big(11) || big(10) || !small(2) || small(3)) process.exit(1)\n")
+  writeFileSync(join(r.dir, 'other.mjs'), 'export const small = n => n < 3\n'); r.git('add', '.'); r.git('commit', '-qm', 'other')
+  const { dir } = r
+  withRun(dir, { base: 'base' }); atTestReview(dir)
+  const g = probeGate()
+  const older = g.start(dir, ['calc.mjs'])
+  await g.atProbe()
+  // A replacement for calc.mjs, and a call for other.mjs, both finish while the first is held.
+  assert.equal(mutate(dir, '--test', 'node check.mjs', 'calc.mjs').status, 0)
+  assert.equal(mutate(dir, '--test', 'node check.mjs', 'other.mjs').status, 0)
+  const logs = load(dir).evidence.mutants.logs.length
+  g.release()
+  const done = await older.closed
+  assert.equal(done.code, 4, done.stderr)
+  assert.match(done.stderr, /a newer mutate .* replaced calc\.mjs/)
+  const m = load(dir).evidence.mutants
+  assert.deepEqual([m.covered.sort(), m.logs.length, runningClaims(dir)], [['calc.mjs', 'other.mjs'], logs, []])
+})
+
+test('a mutate stopped while it prepares settles its claim: the gate says it did not finish', async () => {
+  const { dir } = fixture('export const big = n => n > 10\n', WEAK)
+  withRun(dir, { base: 'base' }); atTestReview(dir)
+  const g = probeGate()
+  const { child, closed } = g.start(dir)
+  await g.atProbe()
+  assert.deepEqual(runningClaims(dir).map(([k]) => k), ['test_review:calc.mjs'], 'held while it prepares')
+  child.kill('SIGTERM')
+  g.release()
+  await closed
+  const claim = load(dir).claims['test_review:calc.mjs']
+  assert.equal(claim.state, 'failed')
+  assert.deepEqual(load(dir).ops ?? {}, {})
 })

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { load, mutantsProblem } from '../skills/story-loop/scripts/loop.mjs'
-import { parseReport, judge, settle, detectAdapter } from '../skills/story-loop/scripts/adapters.mjs'
+import { parseReport, judge, settle, detectAdapter, confirmKill } from '../skills/story-loop/scripts/adapters.mjs'
 import { repo, withRun } from './helpers.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../skills/story-loop/scripts/mutate.mjs', import.meta.url))
@@ -253,4 +253,43 @@ test('a failing baseline names the untracked paths it could not provide', () => 
   const run = mutate(dir, '--adapter', 'exit', '--test', 'test -f db/geo.mmdb', 'calc.mjs')
   assert.equal(run.status, 1)
   assert.match(run.stderr, /not in this checkout, so not in the copy: db\/geo\.mmdb/)
+})
+
+test('a second run confirms a kill only when it is a kill itself, in the same test, failing the same way', () => {
+  const fail = (name, kind, file = 'a.test.js') => ({ name, kind, file, message: '' })
+  const first = { tests: 3, failures: [fail('checks', 'assertion')] }
+  const exec = { code: 1 }
+  const again = failures => ({ tests: 3, failures })
+  // A true repeat.
+  assert.equal(confirmKill('jest', first, exec, again([fail('checks', 'assertion')])).confirmed, true)
+  // The same test failing another way (its setup filtered out): no confirmation.
+  assert.equal(confirmKill('jest', first, exec, again([fail('checks', 'runtime')])).confirmed, false)
+  // The same title in another file is another test.
+  assert.equal(confirmKill('jest', first, exec, again([fail('checks', 'assertion', 'b.test.js')])).confirmed, false)
+  // An unrelated failure.
+  assert.equal(confirmKill('jest', first, exec, again([fail('other', 'assertion')])).confirmed, false)
+  // A timeout or a signal, even with a partial report naming the same failure, and a missing or contradictory report.
+  assert.equal(confirmKill('jest', first, { code: null, timedOut: true }, again([fail('checks', 'assertion')])).confirmed, false)
+  assert.equal(confirmKill('jest', first, { code: null, signal: 'SIGKILL' }, again([fail('checks', 'assertion')])).confirmed, false)
+  assert.equal(confirmKill('jest', first, exec, null).confirmed, false)
+  assert.equal(confirmKill('jest', first, { code: 0 }, again([fail('checks', 'assertion')])).confirmed, false)
+  // A narrowed run whose match carries no file cannot tell same-titled tests apart: run the whole command.
+  const nameOnly = { tests: 2, failures: [{ name: 'checks', kind: 'assertion', file: null }] }
+  const c = confirmKill('jest', nameOnly, exec, again([{ name: 'checks', kind: 'assertion', file: null }]), { narrowed: true })
+  assert.deepEqual([c.confirmed, c.ambiguous], [false, true])
+  assert.equal(confirmKill('jest', nameOnly, exec, again([{ name: 'checks', kind: 'assertion', file: null }])).confirmed, true, 'the whole command is the authority')
+})
+
+test('every report keeps the file a failed test is in, where the runner says', () => {
+  const jest = parseReport('jest', JSON.stringify({ testResults: [{ name: '/r/a.test.js', status: 'failed', assertionResults: [{ fullName: 'checks', status: 'failed', failureMessages: ['expect(x).toBe(y)'] }] }] }))
+  assert.equal(jest.failures[0].file, '/r/a.test.js')
+  const rspec = parseReport('rspec', JSON.stringify({ examples: [{ full_description: 'checks', status: 'failed', file_path: './spec/a_spec.rb', exception: { class: 'RSpec::Expectations::ExpectationNotMetError', message: 'x' } }], summary: {} }))
+  assert.equal(rspec.failures[0].file, './spec/a_spec.rb')
+  const bun = parseReport('bun', '<testsuites><testsuite name="a.test.ts"><testcase name="checks" line="3"><failure type="AssertionError" message="x"/></testcase></testsuite></testsuites>')
+  assert.equal(bun.failures[0].file, 'a.test.ts')
+  const { dir } = project({ 'calc.mjs': 'export const big = n => false\n' }, { 'calc.mjs': 'export const big = n => n > 10\n', 'calc.test.mjs': "import { test } from 'node:test'\nimport assert from 'node:assert'\ntest('checks', () => assert.equal(1, 2))\n" }, { run: false })
+  const report = join(dir, 'report.jsonl')
+  const { NODE_TEST_CONTEXT: _child, ...env } = process.env
+  spawnSync('sh', ['-c', `${NODE} calc.test.mjs`], { cwd: dir, env: { ...env, STORY_LOOP_REPORT: report, STORY_LOOP_NODE_REPORTER: fileURLToPath(new URL('../skills/story-loop/scripts/reporters/node-json.mjs', import.meta.url)) } })
+  assert.match(parseReport('node', readFileSync(report, 'utf8')).failures[0].file, /calc\.test\.mjs$/)
 })

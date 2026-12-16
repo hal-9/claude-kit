@@ -65,13 +65,17 @@ export function greenEvidence(run, dir) {
   run.evidence = { ...run.evidence,
     quality: { tree, commit, merge_base, base: 'main', lint: [{ command: 'true', exit: 0, output: '' }], no_lint: null, flags: {}, dispositions: {} },
     mutants: { tree, merge_base, base: merge_base, lane: run.lane?.lane ?? 'standard', scope: [], covered: [], outcomes: { 'x.js:1:aaaaaa': 'killed' }, dispositions: {} } }
-  const request = { id: `fixture-${String(tree).slice(0, 8)}`, attempt: run.stages.second_review.attempt ?? 1, tree, commit, merge_base }
-  const file = join(runDir(dir, run), 'reviews', `${request.id}.json`)
+  const request = { id: `fixture-${String(tree).slice(0, 8)}`, attempt: run.stages.second_review.attempt ?? 1, tree, commit, merge_base, angles: ['standards'] }
   mkdirSync(join(runDir(dir, run), 'reviews'), { recursive: true })
-  const text = JSON.stringify({ schema: REVIEW_SCHEMA, request: request.id, reviewer: 'fixture', angles: [{ angle: 'standards', status: 'complete', findings: [] }] })
-  writeFileSync(file, text)
-  const review = { reviewer: 'fixture', request: request.id, attempt: request.attempt, tree, commit, sha256: createHash('sha256').update(text).digest('hex'), output: file, structured: true, angles: { standards: 'complete' }, sources: [] }
-  run.reviews = [...(run.reviews ?? []), review]
+  // Two answers, as a real review has: the independent reviewer's and the standards angle agent's.
+  const answer = (reviewer, angle, n) => {
+    const file = join(runDir(dir, run), 'reviews', `${request.id}${n ? `-${n}` : ''}.json`)
+    const text = JSON.stringify({ schema: REVIEW_SCHEMA, request: request.id, reviewer, angles: [{ angle, status: 'complete', findings: [] }] })
+    writeFileSync(file, text)
+    return { reviewer, request: request.id, attempt: request.attempt, tree, commit, sha256: createHash('sha256').update(text).digest('hex'), output: file, structured: true, angles: { [angle]: 'complete' }, sources: [] }
+  }
+  const review = answer('fixture', 'adversarial', 0)
+  run.reviews = [...(run.reviews ?? []), review, answer('angle-standards', 'standards', 2)]
   run.review = review
   run.stages.second_review.request = request
   for (const id of FRESH) run.stages[id].tree = tree

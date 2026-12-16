@@ -108,8 +108,7 @@ const findingSource = f => {
   return /^angles?\b|^angle-/.test(String(f.source ?? reviewer)) && angle ? `angle ${angle}` : f.source ?? 'unknown'
 }
 // What one run adds to the ledger. Counts only; no code, and no text beyond the lessons, the friction items, the cleanup entries and the hard decisions.
-export function ledgerEntry(root, run, { ended = false, now = new Date().toISOString() } = {}) {
-  const events = jsonl(join(root, '.start-story', 'events.jsonl'))
+export function ledgerEntry(root, run, { ended = false, now = new Date().toISOString(), events = jsonl(join(root, '.start-story', 'events.jsonl')) } = {}) {
   const findings = run.findings ?? []
   const outcomes = Object.values(run.evidence?.mutants?.outcomes ?? {})
   const current = Object.keys(run.stages).find(id => !['passed', 'skipped'].includes(run.stages[id].status)) ?? null
@@ -124,7 +123,7 @@ export function ledgerEntry(root, run, { ended = false, now = new Date().toISOSt
     quality: run.evidence?.quality ? { flags: count(Object.values(run.evidence.quality.flags ?? {}), f => f.kind), size: run.evidence.quality.size } : null,
     checks: Array.isArray(run.checks) ? run.checks.length : null, reviewer: run.reviewer ?? null,
     lessons: run.lessons ?? [], catalog_gaps: run.catalog_gaps ?? [], usage: usage({ ...run, recorded_at: now }, events),
-    durations: stageDurations(events),
+    durations: stageDurations(events), time: activeTime(events),
     cleanup: Array.isArray(run.cleanup) ? run.cleanup : null,
     decisions: decisionsOf(root, run),
     friction: { ...frictionCounts(events), items: Array.isArray(run.friction) ? run.friction.map(x => ({ id: x.id, what: x.what })) : null },
@@ -209,6 +208,7 @@ export function summary(entries, handled = {}) {
   if (!entries.length) return 'the ledger is empty: no run has ended or reached the retro stage in this checkout yet'
   const lines = [`${entries.length} run${entries.length === 1 ? '' : 's'} · factory versions: ${[...new Set(entries.map(e => e.factory ?? 'unknown'))].join(', ')}`]
   lines.push('', 'By factory version (each with its run count: one or two runs are not a trend):', ...versions(entries))
+  lines.push('', 'By version, lane and outcome (like with like):', ...like(entries))
   lines.push('', 'Lessons by how many runs hit them (two or more: build the check now, it keeps recurring):', lessons(entries, handled))
   const gaps = Object.entries(count(entries.flatMap(e => [...new Set((e.catalog_gaps ?? []).map(g => g.toLowerCase()))]), g => g)).sort((a, b) => b[1] - a[1])
   if (gaps.length) lines.push('', 'Missing from the pattern catalog (two or more runs: write the entry in .devloops/patterns.json):', ...gaps.map(([g, n]) => `  ${String(n).padStart(2)}×  ${g}`))
@@ -250,8 +250,9 @@ export function summary(entries, handled = {}) {
   if (withUsage.length) {
     const all = withUsage.reduce((n, e) => n + Object.values(e.usage.by_stage).reduce((m, b) => m + total(b), 0), 0)
     const verification = withUsage.reduce((n, e) => n + VERIFICATION.reduce((m, id) => m + total(e.usage.by_stage[id]), 0), 0)
-    lines.push('', `Tokens (${withUsage.length} run${withUsage.length === 1 ? '' : 's'} with a transcript): ${Math.round(all / withUsage.length).toLocaleString('en')} per run, ` +
-      `${all ? Math.round(100 * verification / all) : 0}% in the stages that check the work`)
+    const without = entries.length - withUsage.length, kinds = kindsOf(withUsage)
+    lines.push('', `Tokens (${withUsage.length} run${withUsage.length === 1 ? '' : 's'} with a transcript${without ? `, ${without} without` : ''}): ${Math.round(all / withUsage.length).toLocaleString('en')} per run, ` +
+      `${all ? Math.round(100 * verification / all) : 0}% in the stages that check the work; per run: ${KINDS.map(([k, label]) => `${label} ${Math.round(kinds[k] / withUsage.length).toLocaleString('en')}`).join(' · ')}`)
     // Every call of the run pays for what the session started with: plugins, MCP tools, CLAUDE.md.
     const firsts = withUsage.map(e => e.usage.first_context).filter(Number.isFinite)
     if (firsts.length) {
@@ -263,6 +264,11 @@ export function summary(entries, handled = {}) {
 }
 
 // One line per story-loop version, oldest first: what a change to story-loop did to its numbers.
+const per = (n, d) => d ? (n / d).toFixed(1) : '–'
+// A sample count, and how many runs could not be counted: a run without data is unknown, never zero.
+const of = (n, all) => `(median of ${n}${n < all ? `, ${all - n} unknown` : ''})`
+const KINDS = [['input', 'fresh input'], ['cache_read', 'cache read'], ['cache_write', 'cache write'], ['output', 'output']]
+const kindsOf = used => Object.fromEntries(KINDS.map(([k]) => [k, used.reduce((n, e) => n + Object.values(e.usage.by_stage).reduce((m, b) => m + (b?.[k] ?? 0), 0), 0)]))
 const median = list => list.length ? [...list].sort((a, b) => a - b)[list.length >> 1] : null
 const spent = e => Object.values(e.usage.by_stage).reduce((m, b) => m + total(b), 0)
 export function versions(entries) {
@@ -275,12 +281,54 @@ export function versions(entries) {
     const used = runs.filter(e => e.usage), counted = runs.filter(e => e.friction)
     const all = used.reduce((n, e) => n + spent(e), 0)
     const checking = used.reduce((n, e) => n + VERIFICATION.reduce((m, id) => m + total(e.usage.by_stage[id]), 0), 0)
-    const per = (n, d) => d ? (n / d).toFixed(1) : '–'
     return `  ${v.padEnd(9)} ${String(runs.length).padStart(3)} run${runs.length === 1 ? ' ' : 's'} · ${per(runs.reduce((n, e) => n + (e.backs ?? []).length, 0), runs.length)} rounds back/run` +
-      ` · ${used.length ? `${Math.round(median(used.map(spent)) / 1000).toLocaleString('en')}k tokens/run (median of ${used.length})` : 'tokens –'}` +
+      ` · ${used.length ? `${Math.round(median(used.map(spent)) / 1000).toLocaleString('en')}k tokens/run ${of(used.length, runs.length)}` : 'tokens –'}` +
       ` · ${all ? `${Math.round(100 * checking / all)}% checking` : 'checking –'}` +
       ` · ${per(counted.reduce((n, e) => n + (e.friction.tool_failed ?? 0), 0), counted.length)} failed tool calls/run${counted.length && counted.length < runs.length ? ` (of ${counted.length} counted)` : ''}`
   })
+}
+
+// Like with like: one line per version, lane and outcome (done: every stage passed or skipped;
+// dropped: it ended before that), so a light run is never set against a heavy one, nor a dropped
+// run against a finished one. Tokens split by kind, and working time apart from the human's waits.
+export function like(entries) {
+  const by = new Map()
+  for (const e of [...entries].sort((a, b) => String(a.started_at ?? '').localeCompare(String(b.started_at ?? '')))) {
+    const key = `${e.factory ?? 'unknown'} · ${e.lane ?? 'no lane'} · ${e.stage == null ? 'done' : 'dropped'}`
+    by.set(key, [...(by.get(key) ?? []), e])
+  }
+  const width = Math.max(...[...by.keys()].map(k => k.length))
+  return [...by].map(([key, runs]) => {
+    const used = runs.filter(e => e.usage), timed = runs.filter(e => e.time)
+    const kinds = kindsOf(used), sum = Object.values(kinds).reduce((a, b) => a + b, 0)
+    const tokens = used.length ? `${Math.round(median(used.map(spent)) / 1000).toLocaleString('en')}k tokens/run ${of(used.length, runs.length)}: ` +
+      KINDS.map(([k, label]) => `${label} ${sum ? `${Math.round(100 * kinds[k] / sum)}%` : '–'}`).join(' · ') : 'tokens unknown'
+    const min = ms => Math.round(ms / 60_000)
+    const time = timed.length ? `active ${min(median(timed.map(e => e.time.active_ms)))} min, human waits ${min(median(timed.map(e => e.time.human_wait_ms)))} min ${of(timed.length, runs.length)}` : 'time unknown'
+    return `  ${key.padEnd(width)} ${String(runs.length).padStart(3)} run${runs.length === 1 ? ' ' : 's'} · ${per(runs.reduce((n, e) => n + (e.backs ?? []).length, 0), runs.length)} rounds back/run · ${tokens} · ${time}`
+  })
+}
+
+// Working time of one run: the union of the spans in which some stage was open (as stageDurations
+// counts them), so stages side by side count once. The human's waits are counted apart; a wait on
+// Copilot or reviewers is neither, and a wait still open at the end has no length yet.
+export function activeTime(events) {
+  const open = new Map(), waits = new Map(), spans = []
+  let human = 0
+  for (const e of events) {
+    if (e.kind !== 'stage' || !e.stage) continue
+    const at = Date.parse(e.ts)
+    if (!Number.isFinite(at)) continue
+    if (waits.has(e.stage)) { human += Math.max(0, at - waits.get(e.stage)); waits.delete(e.stage) }
+    const close = id => { if (open.has(id)) { spans.push([open.get(id), at]); open.delete(id) } }
+    if (e.verb === 'start') open.set(e.stage, at)
+    else if (e.verb === 'back') for (const id of [...open.keys()]) close(id)
+    else close(e.stage)
+    if (e.verb === 'wait' && e.to === 'human') waits.set(e.stage, at)
+  }
+  let active = 0, end = -Infinity
+  for (const [from, to] of spans.sort((a, b) => a[0] - b[0])) if (to > end) { active += to - Math.max(from, end); end = to }
+  return { active_ms: active, human_wait_ms: human }
 }
 
 // Working time per stage in one run's feed: each start until that stage passes, is skipped,

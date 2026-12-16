@@ -517,9 +517,13 @@ const alive = pid => { try { process.kill(pid, 0); return true } catch (error) {
 // changes nothing for that unit, and a newest claim that is still running, failed or
 // was interrupted leaves the gate unsatisfied (claimProblems) whatever passed before.
 export const claimKey = (stage, unit) => `${stage}:${unit}`
-export function opStart(root, kind, stage, extra = {}, units = []) {
-  let ctx
+// expect: { run, attempt } the caller captured before slow preparation. Checked under the lock before
+// anything is claimed: a helper never adopts a later attempt or run that appeared meanwhile (kind "stale").
+export function opStart(root, kind, stage, extra = {}, units = [], expect = null) {
+  let ctx, stale = null
   const run = update(root, r => {
+    if (expect) stale = staleReason(r, { kind, stage, run: expect.run, story: expect.story, attempt: expect.attempt })
+    if (stale) return undefined
     ctx = opContext(root, r, kind, stage, extra)
     // A helper that was killed hard never said it ended; its entry goes when the next one starts.
     const ops = Object.fromEntries(Object.entries(r.ops ?? {}).filter(([, o]) => alive(o.pid)))
@@ -529,6 +533,7 @@ export function opStart(root, kind, stage, extra = {}, units = []) {
     for (const u of units) claims[claimKey(stage, u)] = { op: ctx.op, kind, seq, state: 'running', pid: process.pid, attempt: ctx.attempt, tree: ctx.tree, at: ctx.started_at }
     return { ...r, op_seq: seq, claims, ops: { ...ops, [ctx.op]: { kind, stage, attempt: ctx.attempt, pid: process.pid, started_at: ctx.started_at } } }
   })
+  if (stale) { const error = new Error(`this ${kind} was started for ${expect.story} run ${expect.run}, attempt ${expect.attempt}, but ${stale}; nothing was claimed or recorded`); error.kind = 'stale'; throw error }
   bind(root, run, ctx)
   record(root, 'op.start', { kind, pid: process.pid, ...extra })
   return ctx
@@ -1265,11 +1270,31 @@ export function angleBrief(run, signoff, requestId) {
     ...(earlier.length ? ['', '## Earlier findings and their verdicts', 'Do not raise one again unless its reason no longer holds for this code; then name its id and say why.', ...earlier] : []),
   ].join('\n') + '\n'
 }
+// Who an answer is from, by the name it was recorded under: "loop" is the loop's own no-op for an
+// angle the plan skipped; "angle-<name>", "angle" and "angles" are the angle agents; any other name
+// (codex, claude, gemini, the reviewer named at sign-off) is the independent reviewer.
+export const reviewRole = reviewer => reviewer === 'loop' ? 'loop' : /^(angles?|angle-[A-Za-z0-9._-]+)$/.test(String(reviewer)) ? 'angle' : 'independent'
 // Why the reviews recorded for `request` do not yet account for it, or null. Independent of
-// the order answers arrived in: an angle counts once any answer for it completed (or said
-// no_op), and every source finding of every answer must be triaged.
+// the order answers arrived in. Two obligations, kept apart: the independent reviewer completed
+// (an answer of its own, every angle in it complete or no_op and at least one complete), and every
+// angle the request names completed or said no_op in an angle agent's answer (or, for an angle the
+// plan skipped, in the loop's no-op). Every source finding of every answer must be triaged.
 export function reviewProblem(root, run, request) {
+  const problem = reviewCoverageProblem(root, run, request)
+  if (problem) return problem
+  const structured = (run.reviews ?? []).filter(v => v.request === request.id && v.tree === request.tree && v.structured)
+  const mapped = new Set((run.findings ?? []).flatMap(f => Array.isArray(f.sources) ? f.sources : []))
+  const missing = [...new Set(structured.flatMap(v => v.sources ?? []))].filter(id => !mapped.has(id))
+  return missing.length ? `${missing.length} review findings have no triaged finding: ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ', …' : ''}. Each source finding stays in a finding's "sources" (mark repeats with loop.mjs finding <id> duplicate --of <canonical>)` : null
+}
+// Whether the answers on record cover `request`, whatever their findings' verdicts: every answer file
+// is still what was recorded, no free text waits for its transcription, the independent reviewer
+// completed and every required angle answered. A covered request is a baseline for a delta review.
+export function reviewCoverageProblem(root, run, request) {
   const usage = `loop.mjs review codex|claude|<name> <file> --request ${request.id}`
+  // The required angles are written when the request is made; a request without them cannot prove it is complete.
+  if (!Array.isArray(request.angles) || !request.angles.includes('standards'))
+    return `request ${request.id} was made before the loop recorded the angles it needs, so no set of answers can prove it complete; run loop.mjs start second_review again (a new request on this code), then record the reviewer's and every angle's answer for it`
   const mine = (run.reviews ?? []).filter(v => v.request === request.id && v.tree === request.tree)
   if (!mine.length) return `record the review of this code (${usage})`
   for (const v of mine) {
@@ -1280,15 +1305,28 @@ export function reviewProblem(root, run, request) {
   const structured = mine.filter(v => v.structured)
   const raw = mine.filter(v => !v.structured && !structured.some(s => s.transcribes === v.sha256))
   if (raw.length) return `the review by ${raw[0].reviewer} is free text (${raw[0].sha256.slice(0, 12)}); it is not read as "no findings". Record a structured transcription of every finding in it with "transcribes":"${raw[0].sha256}" (${usage})`
+  // A transcription speaks for the free text it transcribes, whatever name it was recorded under.
+  const roleOf = v => reviewRole(v.transcribes ? mine.find(x => !x.structured && x.sha256 === v.transcribes)?.reviewer ?? v.reviewer : v.reviewer)
+  const settled = s => s === 'complete' || s === 'no_op'
+  const problems = []
+  const independent = structured.filter(v => roleOf(v) === 'independent')
+  const completed = v => { const s = Object.values(v.angles ?? {}); return s.length > 0 && s.every(settled) && s.includes('complete') }
+  if (!independent.some(completed)) problems.push(independent.length
+    ? `the independent review did not complete (${independent.map(v => `${v.reviewer}: ${Object.entries(v.angles ?? {}).map(([a, s]) => `${a} ${s}`).join(', ')}`).join('; ')}); run the reviewer again and record its answer`
+    : `record the independent reviewer's answer (codex, claude or the reviewer named at sign-off: ${usage}); the loop's no-ops and the angle agents do not stand in for it`)
+  const skipped = new Set((request.plan ?? []).filter(a => !a.run).map(a => a.name))
   const best = {}
-  for (const v of structured) for (const [angle, status] of Object.entries(v.angles ?? {}))
-    if (!['complete', 'no_op'].includes(best[angle])) best[angle] = status
-  const wanted = request.angles?.length ? request.angles : Object.keys(best)
-  const open = wanted.filter(a => !['complete', 'no_op'].includes(best[a])).map(a => `${a} (${best[a] ?? 'no answer'})`)
-  if (open.length) return `requested review angles did not complete: ${open.join(', ')}; run them again and record their answers`
-  const mapped = new Set((run.findings ?? []).flatMap(f => Array.isArray(f.sources) ? f.sources : []))
-  const missing = [...new Set(structured.flatMap(v => v.sources ?? []))].filter(id => !mapped.has(id))
-  return missing.length ? `${missing.length} review findings have no triaged finding: ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ', …' : ''}. Each source finding stays in a finding's "sources" (mark repeats with loop.mjs finding <id> duplicate --of <canonical>)` : null
+  for (const v of structured) {
+    const role = roleOf(v)
+    if (role === 'independent') continue
+    for (const [angle, status] of Object.entries(v.angles ?? {})) {
+      if (role === 'loop' && !(status === 'no_op' && skipped.has(angle))) continue
+      if (!settled(best[angle])) best[angle] = status
+    }
+  }
+  const open = request.angles.filter(a => !settled(best[a])).map(a => `${a} (${best[a] ?? 'no answer'})`)
+  if (open.length) problems.push(`requested review angles did not complete: ${open.join(', ')}; run them again and record their answers (an angle agent records as angle-<name>)`)
+  return problems.length ? problems.join('; and ') : null
 }
 
 // ---- verification plan -------------------------------------------------------------
@@ -1787,7 +1825,7 @@ export function lessonsProblem(run) {
 
 // Levenshtein distance, for "did you mean" lists.
 // The verbs a conductor reaches for; an unknown one is answered with the nearest.
-const VERBS = ['start', 'pass', 'skip', 'block', 'wait', 'back', 'reopen', 'finding', 'review', 'angles', 'put', 'mutant', 'walkthrough', 'signoff',
+const VERBS = ['start', 'pass', 'skip', 'block', 'wait', 'back', 'reopen', 'finding', 'review', 'angles', 'put', 'task', 'mutant', 'walkthrough', 'signoff',
   'verification', 'checks', 'note', 'inbox', 'handled', 'ledger', 'patterns', 'friction', 'followup', 'continue', 'park', 'story', 'config', 'steer', 'quality', 'recover', 'end', 'worktree', 'diagnostics']
 const unknownVerb = verb => `unknown verb "${verb}"; did you mean "${[...VERBS].sort((a, b) => editDistance(verb, a) - editDistance(verb, b))[0]}"? (moves: start | pass | skip | block | wait | back | reopen)`
 export function editDistance(a, b) {
@@ -2009,7 +2047,10 @@ export function passStamp(root, stage, run) {
 
 // ---- CLI ---------------------------------------------------------------------
 
-export function status(run, root = null) {
+// moved: { verb, stage } for the answer to a successful move: the row of the stage it changed instead of the
+// whole table, and no pointer to the stage file a start names on its own line. Everything else stays: the
+// outstanding helpers, stale gates, steering, the board, what is next and where its instructions are.
+export function status(run, root = null, moved = null) {
   const cur = current(run)
   // The same decision publication and the board use, for every gate whose stage is done.
   let gates = {}
@@ -2029,9 +2070,13 @@ export function status(run, root = null) {
   const held = [...Object.entries(gates).map(([id, why]) => `NOT CURRENT: ${id}: ${why}`),
     ...steering(run).map(d => `STEERING: ${d.id} ${steerLabel(d)} · ${d.state.replace('_', ' ')} (from the ${d.by})`)]
   const board = root ? boardUrl(root) : null
-  return [`story-loop ${run.story}${run.branch ? ` · ${run.branch}` : ''}${run.pr ? ` · PR ${run.pr}` : ''} · ${owner}${run.diagnostics?.enabled ? ' · diagnostics on' : ''}`, ...rows, ...ops, ...held,
+  const head = `story-loop ${run.story}${run.branch ? ` · ${run.branch}` : ''}${run.pr ? ` · PR ${run.pr}` : ''} · ${owner}${run.diagnostics?.enabled ? ' · diagnostics on' : ''}`
+  const at = moved && GRAPH.stages.findIndex(s => s.id === moved.stage)
+  const table = moved ? [`story-loop ${run.story} · ${rows[at].slice(2).replace(/\s+/g, ' ').trim()}`] : [head, ...rows]
+  const pointers = now.filter(id => !(moved?.verb === 'start' && id === moved.stage)).map(id => `  read before working on ${id}: ${stageFile(id)}`)
+  return [...table, ...ops, ...held,
     ...(board ? [`board: ${board}`] : []),
-    ...(cur ? [`next: ${now.join(' + ')}${now.length > 1 ? ' (side by side)' : ''}`, ...now.map(id => `  read before working on ${id}: ${stageFile(id)}`)] : ['all stages done'])].join('\n')
+    ...(cur ? [`next: ${now.join(' + ')}${now.length > 1 ? ' (side by side)' : ''}`, ...pointers] : ['all stages done'])].join('\n')
 }
 
 export function repoRoot() {
@@ -2418,7 +2463,8 @@ const MOVES = new Set(['start', 'pass', 'skip', 'block', 'wait', 'back', 'reopen
 // Several records in one call: a triage of eight findings is one conductor turn, not eight,
 // and every turn re-reads the whole conversation. In order; the first refusal stops it and the
 // output says what landed and what did not run. Stage moves stay one per call.
-const BATCHABLE = ['finding', 'put', 'note', 'review', 'angles', 'checks', 'quality', 'mutant']
+const TASK_FIELDS = ['status', 'title', 'tier', 'files', 'steps', 'friction', 'returns']
+const BATCHABLE = ['finding', 'put', 'task', 'note', 'review', 'angles', 'checks', 'quality', 'mutant']
 function batch(root, args) {
   let ops = null
   try { ops = JSON.parse(args[0]) } catch {}
@@ -2570,7 +2616,9 @@ function command(root, run, verb, args) {
         return { id: `r${++k}`, source: reviewer, sources: [f.id], severity: f.severity, title: f.title, file: f.file, line: f.line, ...(f.body ? { body: f.body } : {}),
           ...(why && anchorDecides(f.severity) ? { verdict: 'rejected', note: `not sent to triage: ${why}`, auto: 'anchor' } : { verdict: 'open', ...(why ? { anchor: why } : {}) }) }
       })
-      return { ...r, reviewer, review, reviews: [...(r.reviews ?? []), review], findings: [...(r.findings ?? []), ...added] }
+      // The run's reviewer is the independent one: an angle agent's or the loop's answer does not rename it.
+      const independent = reviewRole(data?.transcribes ? (r.reviews ?? []).find(v => v.sha256 === data.transcribes)?.reviewer : reviewer) === 'independent'
+      return { ...r, ...(independent ? { reviewer } : {}), review, reviews: [...(r.reviews ?? []), review], findings: [...(r.findings ?? []), ...added] }
     })
     const v = next.review
     record(root, 'review.recorded', { reviewer, request: v.request, tree: v.tree, commit: v.commit, sha256, stage: 'second_review', attempt: v.attempt, structured: v.structured, angles: v.angles, sources: v.sources?.length ?? null })
@@ -2583,6 +2631,27 @@ function command(root, run, verb, args) {
     }
     if (!v.structured) console.log(`free text is not read as "no findings": record a structured transcription with "transcribes":"${sha256}" for the same request`)
     return
+  }
+  // One task changed by id, without restating the list: loop.mjs task t1 '{"status":"accepted","files":["a.rb"],"steps":[1]}'.
+  // Only the fields a task changes over its life; its id and the build round it belongs to stay. `put tasks` lays out the list.
+  if (verb === 'task') {
+    const [id, json] = args
+    let patch = null
+    try { patch = JSON.parse(json) } catch {}
+    id && patch && typeof patch === 'object' && !Array.isArray(patch) && Object.keys(patch).length ||
+      fail('usage: loop.mjs task <id> \'{"status":"accepted","files":["app/…"],"steps":[1]}\' (several: loop.mjs batch \'[["task","t1","{…}"],…]\')')
+    'id' in patch || 'attempt' in patch ? fail('a task\'s id and attempt do not change; put tasks lays out the list') : null
+    const unknown = Object.keys(patch).filter(k => !TASK_FIELDS.includes(k))
+    unknown.length && fail(`task fields are ${TASK_FIELDS.join(', ')}; not ${unknown.join(', ')}`)
+    const next = update(root, r => {
+      const at = (r.tasks ?? []).findIndex(t => String(t.id) === id)
+      at < 0 && fail(`no task "${id}"; the tasks are ${(r.tasks ?? []).map(t => t.id).join(', ') || 'not recorded yet (loop.mjs put tasks …)'}`)
+      const tasks = [...r.tasks]
+      tasks[at] = { ...tasks[at], ...patch }
+      return { ...r, tasks }
+    })
+    emit(root, { kind: 'note', text: `task ${id} updated` })
+    return console.log(`task ${id}: ${Object.keys(patch).join(', ')}. ${next.tasks.filter(t => t.status === 'accepted').length} of ${next.tasks.length} accepted`)
   }
   // The angles a second review must answer; set while it runs. Each must complete or say no_op.
   if (verb === 'angles') {
@@ -2974,25 +3043,43 @@ function command(root, run, verb, args) {
       const open = r.stages.second_review.request
       // Starting again on the same code keeps the request, and with it an answer already on record
       // (a resume after a wait reviews nothing new). Changed code gets a new one; added tests do not.
-      const keep = open && open.attempt === attempt && open.tree === tree && open.merge_base === subjectOf(root, r, tree).merge_base
+      // A request from before the required angles were recorded is not kept: it could never be proven complete.
+      const subject = subjectOf(root, r, tree)
+      const keep = open && open.attempt === attempt && open.tree === tree && open.merge_base === subject.merge_base &&
+        Array.isArray(open.angles) && open.angles.includes('standards')
       if (keep) moved.stages.second_review.request = open
       else {
-        // The last recorded review, also of this attempt (tests committed after it get a delta review).
-        const prior = (r.reviews ?? []).filter(v => v.attempt <= attempt).at(-1) ?? null
+        // The baseline a delta is taken from: the newest earlier request whose answers still cover it (A1's
+        // check, whatever the verdicts: a review that sent a fix back is a review), on the same merge base,
+        // whose commit has that tree and is in HEAD's history. A loop no-op, a partial or untranscribed
+        // answer, a newer incomplete request, a retarget or a rewritten history leaves the full branch.
         const git = gitIn(root)
-        let branchLines = 0
-        try { branchLines = changedSince(root, git('merge-base', diffBase(git, r.base), 'HEAD'))?.lines ?? 0 } catch {}
-        const scope = reviewScope({ prior, delta: prior ? changedSince(root, prior.commit) : null, branchLines, findings: r.findings ?? [] })
+        const inHistory = c => { try { git('merge-base', '--is-ancestor', c, 'HEAD'); return true } catch { return false } }
+        const treeOf = c => { try { return git('rev-parse', `${c}^{tree}`) } catch { return null } }
+        const prior = subject.merge_base ? [...(r.review_requests ?? [])].reverse().find(q =>
+          q.merge_base === subject.merge_base && q.commit && treeOf(q.commit) === q.tree && inHistory(q.commit) && !reviewCoverageProblem(root, r, q)) ?? null : null
+        // The branch and delta stats, once for this request.
+        const branch = subject.merge_base ? changedSince(root, subject.merge_base) : null
+        const delta = prior ? changedSince(root, prior.commit) : null
+        const scope = reviewScope({ prior, delta, branchLines: branch?.lines ?? 0, findings: r.findings ?? [] })
         // Which angles this diff can concern, and the model each has earned here: decided now, from the
         // changed files and the ledger, before an agent is spent on an answer the loop can already give.
-        let plan = null
+        // The angles it must answer are written with it, in this locked update: standards and every enabled
+        // repo angle with a prompt, those the loop answers itself included. Without a plan every one runs.
+        let named = [{ name: 'standards', prompt: null }]
+        let plan = null, planError = null
         try {
-          const files = changedSince(root, scope.scope === 'delta' ? scope.since : git('merge-base', diffBase(git, r.base), 'HEAD'))?.files ?? null
           const repo = readDevloops(root).angles.filter(a => a.prompt && a.enabled)
-          const named = [{ name: 'standards', prompt: null }, ...repo.filter((a, i) => repo.findIndex(x => x.name === a.name) === i && a.name !== 'standards')]
+          named = [...named, ...repo.filter((a, i) => repo.findIndex(x => x.name === a.name) === i && a.name !== 'standards')]
+          const files = (scope.scope === 'delta' ? delta : branch)?.files ?? null
           if (files) plan = anglePlan({ angles: named, files, entries: readLedger(root), rule: GRAPH.angles?.probation })
-        } catch { /* no plan: every angle runs, as before */ }
-        moved.stages.second_review.request = { id: `${runKey(r)}-r${attempt}-${randomUUID().slice(0, 8)}`, attempt, tree, commit: headCommit(root), merge_base: subjectOf(root, r, tree).merge_base, at: new Date().toISOString(), scope, ...(plan ? { plan } : {}) }
+          else planError = subject.merge_base ? 'the changed files could not be listed' : `the run's base "${subject.base}" does not resolve here`
+        } catch (error) { planError = String(error.message ?? error).split('\n')[0] }
+        const request = { id: `${runKey(r)}-r${attempt}-${randomUUID().slice(0, 8)}`, attempt, tree, commit: subject.commit, merge_base: subject.merge_base, at: new Date().toISOString(), scope,
+          angles: named.map(a => a.name), ...(plan ? { plan } : { plan_error: planError }) }
+        moved.stages.second_review.request = request
+        // Every request is kept, so a later one can find the newest covered one across back, reopen and replacement.
+        moved.review_requests = [...(r.review_requests ?? []), request]
       }
     }
     if (verb === 'pass') Object.assign(moved.stages[stage], passStamp(root, stage, r))
@@ -3017,7 +3104,7 @@ function command(root, run, verb, args) {
   emit(root, { kind: 'stage', stage, verb, to: arg, text: reason })
   // The retro is the run's last word on itself: its ledger line carries the lessons.
   if (verb === 'pass' && stage === 'retro') { try { appendLedger(root, next) } catch (error) { console.error(`loop: the ledger line could not be written (${error.message}); the run is unaffected`) } }
-  console.log(status(next, root))
+  console.log(status(next, root, { verb, stage }))
   // The stage's own text, wherever this runs and after any compaction: the script knows where it lives.
   if (verb === 'start') console.log(`Read ${stageFile(stage)} before working on ${stage}: it holds this stage's instructions.`)
   // A run whose retro passed is over: archived now, so its guards never hold up the next piece of work.
@@ -3044,20 +3131,25 @@ function command(root, run, verb, args) {
     try {
       const d = writeDiff(root, next, { since: scope?.scope === 'delta' ? scope.since : null, name: `diff-${id}` })
       console.log(`review diff: ${d.file}  (${d.stat}; give reviewers and angles this path, not the diff's text)`)
-    } catch {}
-    const plan = next.stages.second_review.request.plan ?? []
+    } catch (error) { console.log(`the review diff could not be written (${String(error.message ?? error).split('\n')[0]}); start no reviewer yet. loop.mjs start second_review again keeps this request and writes it again`) }
+    const { plan = [], plan_error: planError, angles = [] } = next.stages.second_review.request
     const skipped = plan.filter(a => !a.run)
+    const loopAnswered = () => (load(root).reviews ?? []).some(v => v.request === id && v.reviewer === 'loop')
     // An angle the diff cannot concern is answered by the loop, on the record like any other answer, once per request.
-    if (skipped.length && !(next.reviews ?? []).some(v => v.request === id && v.reviewer === 'loop')) {
+    if (skipped.length && !loopAnswered()) {
       const file = join(runDir(root, next), `angles-not-applicable-${id}.json`)
-      writeFileSync(file, JSON.stringify({ schema: REVIEW_SCHEMA, request: id, reviewer: 'loop', angles: skipped.map(a => ({ angle: a.name, status: 'no_op', note: a.why, findings: [] })) }, null, 2) + '\n')
-      try { command(root, load(root), 'review', ['loop', file, '--request', id]) } catch (error) { console.log(`the angles that do not apply could not be recorded (${error.message}); run them as usual`) }
+      try {
+        writeFileSync(file, JSON.stringify({ schema: REVIEW_SCHEMA, request: id, reviewer: 'loop', angles: skipped.map(a => ({ angle: a.name, status: 'no_op', note: a.why, findings: [] })) }, null, 2) + '\n')
+        command(root, load(root), 'review', ['loop', file, '--request', id])
+      } catch (error) { console.log(`the angles that do not apply could not be recorded (${error.message}); run them as usual`) }
     }
+    const recorded = skipped.length && loopAnswered()
     if (plan.length) {
       console.log('angles for this review, decided from the changed files and the ledger:')
-      for (const a of plan) console.log(`  ${a.name.padEnd(20)} ${a.run ? `run on story-loop:angle-${a.tier}` : 'does not apply (recorded)'}  — ${a.why}`)
-      console.log(`name the ones that run: loop.mjs angles ${plan.filter(a => a.run).map(a => a.name).join(' ')}`)
+      for (const a of plan) console.log(`  ${a.name.padEnd(20)} ${a.run ? `run on story-loop:angle-${a.tier}` : recorded ? 'does not apply (recorded)' : 'does not apply, but its no-op is not on record: run it'}  — ${a.why}`)
     }
+    if (planError) console.log(`the angle plan could not be built (${planError}); every configured angle runs on story-loop:angle-opus: ${angles.join(', ')}`)
+    console.log(`this review needs the independent reviewer's answer (recorded under its own name) and these angles' (each as angle-<name>): ${angles.join(', ')}`)
     const brief = angleBrief(next, readSignoff(root, next), id)
     if (brief) {
       const file = join(runDir(root, next), `angle-brief-${id}.md`)

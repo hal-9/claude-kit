@@ -9,7 +9,7 @@ export default async function* (source) {
     const error = d.details?.error
     const cause = error?.cause
     yield JSON.stringify({
-      type: event.type, name: d.name, nesting: d.nesting, kind: d.details?.type ?? 'test', skipped: Boolean(d.skip || d.todo),
+      type: event.type, name: d.name, file: d.file ?? null, nesting: d.nesting, kind: d.details?.type ?? 'test', skipped: Boolean(d.skip || d.todo),
       failureType: error?.failureType ?? null,
       assertion: cause?.code === 'ERR_ASSERTION' || cause?.name === 'AssertionError',
       // node reports a file that failed to load, or that ran no test at all, as one top-level

@@ -23,8 +23,8 @@ that fought a stale instruction, guessed a port, or retried a failing command
 until it passed. The run keeps a small count of that whether or not
 diagnostics are on (failed tool calls, guard denials, refused `LOOP`
 commands), and every worker and the verifier end their report with a friction
-line, which you copy onto the task when you accept it (`"friction":"…"` in
-`LOOP put tasks`; the verifier writes its own into `results.json`). Read it all:
+line, which you copy onto the task when you accept it (`LOOP task <id>
+'{"friction":"…"}'`; the verifier writes its own into `results.json`). Read it all:
 
 ```bash
 LOOP friction          # counts by stage and program, the failures that repeated, what workers and the verifier reported
@@ -95,3 +95,21 @@ checkout. The retro comes once, after the review: every reviewer's comment is
 learned from. Tell the human the run is done. Run `LOOP end` for
 a run dropped before its retro; it writes the ledger line too, so that run
 still counts.
+
+## The ledger after the run
+
+A review angle whose findings are fixed less
+than one time in five over three or more runs is noise: at the retro, propose
+tightening its prompt in `.devloops` (or dropping it), with its numbers.
+
+When the check for a lesson lands, mark its pattern handled:
+
+```bash
+LOOP handled <pattern> "<where it landed: PR, commit or issue>"
+```
+
+`GH promote` does this on its own when the pattern's issue was closed as
+completed. A handled pattern shows `✓ check landed <date>` under it in the
+ledger; a run started after that date which still hit it adds
+`⚠ came back after its check landed: <stories>`. The check did not hold: tell
+the human at the retro, and fix that check rather than file a new one.
