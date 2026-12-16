@@ -77,7 +77,7 @@ export function angleRecord(entries, name, window = 5) {
 // that decided it. angles: [{ name, prompt }] (standards has no prompt limit and always runs).
 // files: the paths the review diff changes. rule: graph.json `angles.probation`.
 export function anglePlan({ angles, files, entries = [], rule = {} }) {
-  const { runs = 3, findings = 8, fix_rate = 0.15, window = 5 } = rule
+  const { runs = 3, findings = 8, fix_rate = 0.15, fixed_per_run = 1, window = 5 } = rule
   return angles.map(({ name, prompt }) => {
     const globs = angleTrigger(prompt)
     if (globs) {
@@ -86,9 +86,14 @@ export function anglePlan({ angles, files, entries = [], rule = {} }) {
         return { name, run: false, why: `no changed file matches ${globs.join(', ')} (the angle's own condition)` }
     }
     const rec = angleRecord(entries, name, window)
-    const weak = rec.runs >= runs && rec.findings >= findings && rec.fixed / rec.findings < fix_rate
+    const noisy = rec.runs >= runs && rec.findings >= findings && rec.fixed / rec.findings < fix_rate
+    // The floor: a low fix rate alone never demotes an angle that still earns real fixes. Saving
+    // Opus is the goal; the defects it catches are what the saving may not cost.
+    const earns = rec.fixed >= fixed_per_run * rec.runs
+    const weak = noisy && !earns
     return { name, run: true, tier: weak ? 'sonnet' : 'opus',
       why: weak ? `${rec.fixed} of its last ${rec.findings} findings were fixed, over ${rec.runs} runs: it runs on the smaller model until its fix rate is back at ${Math.round(fix_rate * 100)}%, and the retro decides whether to rewrite or drop it`
+        : noisy ? `${rec.fixed} of its last ${rec.findings} findings were fixed, but that is ${rec.fixed} fixes over ${rec.runs} runs: it stays on the larger model, and the retro decides whether to tighten it`
         : globs ? `the diff touches ${globs.join(', ')}` : 'no path condition in its prompt' }
   })
 }

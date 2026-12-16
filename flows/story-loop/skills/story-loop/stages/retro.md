@@ -17,6 +17,10 @@ ran an angle on `angle-sonnet` (its findings were rarely fixed here), write
 one lesson for it, `check: review`: rewrite its prompt so it stops raising
 what gets rejected (name the two most common rejection reasons), or propose
 dropping it. The human decides; the loop only stopped paying Opus for it.
+A rewrite has a floor: it keeps in scope every kind of finding the angle had
+fixed (name them from the ledger). A rewrite that only makes it quieter raises
+its fix rate and loses what it caught; the ledger shows that later as fewer
+fixes a run, and then the rewrite is undone, not tightened again.
 
 **Friction counts too.** A run can go wrong without being corrected: a worker
 that fought a stale instruction, guessed a port, or retried a failing command
@@ -100,7 +104,9 @@ still counts.
 
 A review angle whose findings are fixed less
 than one time in five over three or more runs is noise: at the retro, propose
-tightening its prompt in `.devloops` (or dropping it), with its numbers.
+tightening its prompt in `.devloops` (or dropping it), with its numbers and
+the floor above. Dropping one that still earns a fix a run needs the human to
+say where those defects get caught instead.
 
 When the check for a lesson lands, mark its pattern handled:
 

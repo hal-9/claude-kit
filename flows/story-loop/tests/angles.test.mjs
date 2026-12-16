@@ -71,6 +71,17 @@ test('an angle whose findings are rarely fixed runs on the smaller model; one th
   assert.equal(anglePlan({ angles: [{ name: 'standards' }], files: [], entries: [...entries, entry('d', { 'angle standards:fixed': 2 })] })[0].tier, 'opus')
 })
 
+test('a noisy angle that still earns a fix per run keeps the larger model: the rate is not the only thing measured', () => {
+  // 3 of 30 findings fixed (10%) over 3 runs: noisy, but it caught a real defect every run.
+  const noisy = ['a', 'b', 'c'].map(run => entry(run, { 'angle standards:fixed': 1, 'angle standards:rejected': 9 }))
+  const plan = anglePlan({ angles: [{ name: 'standards' }], files: [], entries: noisy })[0]
+  assert.equal(plan.tier, 'opus')
+  assert.match(plan.why, /3 fixes over 3 runs/)
+  // Below the floor the rate decides again; the floor is graph.json's to tune.
+  const fewer = [...noisy.slice(0, 2), entry('c', { 'angle standards:rejected': 10 })]
+  assert.equal(anglePlan({ angles: [{ name: 'standards' }], files: [], entries: fewer })[0].tier, 'sonnet')
+  assert.equal(anglePlan({ angles: [{ name: 'standards' }], files: [], entries: noisy, rule: { fixed_per_run: 2 } })[0].tier, 'sonnet')
+})
 
 // A run at the second review, in a repo with two repo angles and a standards file.
 function atReview({ ledger = [] } = {}) {

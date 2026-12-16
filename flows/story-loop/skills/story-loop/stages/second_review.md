@@ -63,8 +63,9 @@ and the ledger, and why:
   failed: run that angle like the others.
 - `run on story-loop:angle-opus`: the normal case.
 - `run on story-loop:angle-sonnet`: in this repository the angle's findings
-  were rarely fixed (the line gives the count). It still runs, on the smaller
-  model. Tell the retro: such an angle is rewritten or dropped by a human, and
+  were rarely fixed (the line gives the count), and fewer than one a run. It
+  still runs, on the smaller model. A noisy angle that still earns a fix a run
+  stays on `angle-opus`. Tell the retro: such an angle is rewritten or dropped by a human, and
   one that earns fixes again moves back by itself.
 
 Start exactly the agents the plan names, on the agent it names. The request

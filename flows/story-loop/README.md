@@ -96,7 +96,7 @@ node <plugin>/skills/story-loop/scripts/loop.mjs ledger
 | **Did the check hold** | `loop.mjs handled <pattern> "<PR>"` records where a check landed; `promote` does it on its own when the issue was closed as completed. A later run that hits the pattern again is flagged: the check did not hold. |
 | **Did a change to the loop help** | The ledger opens with one block per story-loop version: runs, rounds back per run, tokens per run (median), the share spent checking and failed tool calls per run, each with its run count. A second block compares like with like (version, lane, done or dropped): tokens split into fresh input, cache reads, cache writes and output, working time with parallel stages counted once, and the human's waits apart. A run without data is counted as unknown, not as zero. |
 
-It also prints where runs go back, how often each worker tier is returned, how often each review source's findings were fixed, and which programs fail most. A review angle whose findings are fixed less than one time in five over three runs is noise, and the retro proposes tightening or dropping it.
+It also prints where runs go back, how often each worker tier is returned, how often each review source's findings were fixed, and which programs fail most. A review angle whose findings are fixed less than one time in five over three runs is noise, and the retro proposes tightening or dropping it. Only a noisy angle that also earns fewer than one fix a run moves to the smaller model, and a tightened prompt must keep catching what the angle had fixed.
 
 What it does not do: nothing scores finished runs on its own, nothing replays old tasks against other models, and no agent opens a PR against the loop's own instructions.
 
