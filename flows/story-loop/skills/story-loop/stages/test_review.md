@@ -165,10 +165,16 @@ another, and none of them merge into the new lane's results: run the mutants
 again for every file. Name the lane's left-out files in the report.
 Name the adapter in the report too, and say so when it was `exit`.
 
-**Kills on other code are history.** After a round back to build (or new
-commits in this stage) every mutant runs again: a changed caller, fixture or
-dependency can turn an earlier kill into a survivor even when the mutated line
-and the test file are unchanged. Calls on the same tree, base and attempt still
+**Kills on other code are history — except across strictly disjoint runtimes.**
+After a round back to build (or new commits in this stage) every mutant in the
+changed runtime runs again: a changed caller, fixture or dependency can turn an
+earlier kill into a survivor even when the mutated line and the test file are
+unchanged. `mutate.mjs` carries earlier kills across trees **only** when every
+file changed since the prior tree belongs strictly to a disjoint runtime (e.g.
+a JS/CSS-only edit carrying non-Capybara Ruby RSpec kills, or a Ruby-only edit
+carrying Jest/Vitest/Bun/Node JS kills) under the exact same merge base, lane,
+command, adapter and runtime. Capybara/system specs and the `exit` adapter are
+never carried across trees. Calls on the same tree, base and attempt still
 merge (one call per file group, or a retry). Mutation slots lease their
 `TEST_ENV_NUMBER` across every checkout of the repository, so two stories'
 mutants never share a test database number.

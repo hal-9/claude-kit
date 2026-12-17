@@ -96,8 +96,9 @@ Record the one that works: `LOOP put browser chrome|browseros|playwright`.
 in that browser and confirm it is signed in (it did not land on a login page),
 and run the data set-up commands from the contract. When any check plays media
 or loads signed external assets (e.g. CloudFront streams), confirm one signed
-asset URL succeeds in preflight too so the verifier is not wasted on missing
-secrets or unsigned media. A login wall or broken media preflight found here is
+asset URL succeeds in preflight too — and pick the shortest eligible media
+asset (e.g. ≤ 30 s) that satisfies the Test Step so playback checks do not burn
+5+ minutes per round waiting on a long video. A login wall or broken media preflight found here is
 fixed here, never handed to the verifier.
 
 ## The checks
@@ -218,12 +219,16 @@ set-up.
 - A `fail` → `LOOP back verify build "<goal and note>"`; after the fix a fresh
   verifier re-runs the affected checks.
 
-**A later attempt keeps passes only when nothing but tests changed.** `LOOP
-start verify` on attempt 2 or later compares HEAD with the commit the last
-passes covered. When the check list and environment are the same and only test
-files changed, each earlier pass is written into `results.json` already, marked
-`carried`, its screenshot copied into the evidence folder. Any change to
-application code reruns the whole approved list. Changing the check list or
+**A later attempt keeps passes when only tests changed, or for checks whose
+approved `watch` globs did not change.** `LOOP start verify` on attempt 2 or
+later compares HEAD with the commit the last passes covered. When the check
+list and environment are the same and only test files changed, every earlier
+pass is carried automatically. When application code changed, checks without
+`watch` rerun in full; a check with a human-approved `"watch"` list of path
+globs (recorded in `LOOP checks set` at sign-off) is carried automatically when
+zero changed application files match its globs. Carried passes are written into
+`results.json` already, marked `carried`, their screenshots copied into the
+evidence folder. Changing the check list or
 the environment reopens a verify that already ran; publication stays blocked
 until results cover the new list. The output names the checks the browser still runs
 and why. Brief the verifier with only those, then add its rows to the file and

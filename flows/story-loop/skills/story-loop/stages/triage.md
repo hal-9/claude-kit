@@ -15,10 +15,13 @@ then count defects, not echoes. A Copilot or human comment that repeats a
 finding still gets its own finding with its `comment` id (the stages account
 for comments one by one); its verdict and note point at the first one.
 
-**Who judges.** You triage minor findings, nits and questions yourself. When
-any finding claims to be a `blocker` or `major`, or you are about to reject
-or park one of those, start `story-loop:advisor-fable` with job `triage`, the
-findings and the diff's path (the review diff of this request, or `LOOP diff`
+**Who judges.** You triage minor findings, nits, questions and clear mechanical
+fixes (missing test assertion, typo, obvious duplicate) yourself. When any
+finding claims to be a `blocker` or `major`, or you are about to reject or park
+one of those (or face a genuinely disputed design call), start
+`story-loop:advisor-fable` with job `triage`, sending **only** those findings
+(never dump a large batch of obvious minor/mechanical Copilot comments onto
+Fable) and the diff's path (the review diff of this request, or `LOOP diff`
 for the branch), and follow its verdicts: whether a claimed defect is
 real is where one wrong call costs a build round or ships a bug. The human is
 not asked which findings to fix. The bar for another round: a `blocker` or

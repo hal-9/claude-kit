@@ -74,8 +74,10 @@ LOOP put lessons '[{"id":"l1","pattern":"missing-empty-state","from":["r2","back
 - Nothing was corrected and nothing slowed the run → `LOOP put lessons '[]'`.
 
 Do not build the checks in this story's branch: they are their own change.
-Update `.start-story/feature-map.md` now for every `feature-map` lesson (it is
-local, not part of the PR). `LOOP pass retro "<n lessons>"` — refused without
+Update `.start-story/feature-map.md` now for every `feature-map` lesson, and
+update `.start-story/test-map.md` for test-harness facts workers had to
+rediscover (RVM/env wrappers, spec auth/flag helpers, Capybara setup, fixture
+gotchas — both files are local, not part of the PR). `LOOP pass retro "<n lessons>"` — refused without
 the friction list, or while a correction or a friction item has no lesson —
 writes the run's line to the ledger, friction counts included. Then run
 `LOOP ledger` and tell the human, shortest first: any pattern that now shows

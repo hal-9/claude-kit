@@ -37,6 +37,10 @@ from a later stage, the task is only the defects named in the `back` reason.
    - the **test seam** where behaviour changes (request spec, component,
      model, Jest module), so the worker builds test-first there; mechanical
      tasks name none;
+   - **the test map** (when `.start-story/test-map.md` exists): pass its path
+     in every build and blind-acceptance brief so workers do not spend dozens
+     of turns rediscovering how this repo runs specs (RVM/env wrappers, auth,
+     profile switching, feature flags, fixtures and Capybara setup);
    - **the pattern to copy**: the existing file that does this the way this
      codebase wants it done, and, where the neighbourhood has an old or
      deprecated way, the one not to copy. A worker repeats whatever it reads
@@ -56,9 +60,9 @@ one task writes the acceptance tests from the outside:
 
 - a fresh `story-loop:worker-sonnet` (`worker-opus` for a heavy story) gets only
   the Test Steps verbatim, the seam each one is tested at (a request spec, a
-  component test), the existing test file to copy the style of, and how test
-  data is made. No *How (Proposed)*, no task list, no file names of the
-  implementation;
+  component test), the existing test file to copy the style of, `.start-story/test-map.md`
+  (when present), and how test data is made. No *How (Proposed)*, no task list,
+  no file names of the implementation;
 - one test per Test Step, through the public interface, failing now for the
   right reason (the run shown in its report);
 - you review them against the Test Steps only, commit them on their own, and

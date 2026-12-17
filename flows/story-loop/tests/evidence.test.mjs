@@ -7,10 +7,10 @@ import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  remoteRepo, issueRepo, storyId, load, update, staleStages, evidenceStale, passProblem, verifyCarry, reviewScope, parallelWorktree, verifyRequest, headTree, headCommit,
+  remoteRepo, issueRepo, storyId, load, update, staleStages, evidenceStale, passProblem, verifyCarry, checksProblem, reviewScope, parallelWorktree, verifyRequest, headTree, headCommit,
 } from '../skills/story-loop/scripts/loop.mjs'
 import { destinationProblem } from '../skills/story-loop/scripts/publish.mjs'
-import { carriedKills } from '../skills/story-loop/scripts/mutate.mjs'
+import { carriedKills, runtimeFor, otherRuntimeOnly } from '../skills/story-loop/scripts/mutate.mjs'
 import { acquire, release } from '../skills/story-loop/scripts/lease.mjs'
 import { repo, withRun, ENV } from './helpers.mjs'
 
@@ -219,4 +219,72 @@ test('a lease has one live owner; a dead owner\'s lease is reclaimed', () => {
   const dead = spawnSync('node', ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' }).stdout
   const held = acquire(dir, 'other', { pid: Number(dead) })
   assert.equal(acquire(dir, 'other', { pid: process.pid }), held)
+})
+
+test('cross-runtime mutation carryover carries kills only across strictly disjoint runtimes', () => {
+  assert.equal(runtimeFor('rspec', 'bundle exec rspec spec/models/user_spec.rb'), 'ruby')
+  assert.equal(runtimeFor('rspec', 'bundle exec rspec integration/video_spec.rb'), null, 'Capybara mixes runtimes')
+  assert.equal(runtimeFor('rspec', 'bundle exec rspec spec/system/login_spec.rb'), null, 'system specs mix runtimes')
+  assert.equal(runtimeFor('jest', 'npx jest a.test.js'), 'js')
+  assert.equal(runtimeFor('exit', 'npm test'), null)
+  assert.equal(otherRuntimeOnly('ruby', ['app/javascript/a.js', 'app/javascript/a.css', 'README.md']), true)
+  assert.equal(otherRuntimeOnly('ruby', ['app/javascript/a.js', 'config/routes.rb']), false)
+  assert.equal(otherRuntimeOnly('ruby', ['config/settings.yml']), false, 'shared YAML invalidates both')
+  assert.equal(otherRuntimeOnly('js', ['app/controllers/a.rb', 'spec/requests/a_spec.rb']), true)
+  assert.equal(otherRuntimeOnly('js', ['app/controllers/a.rb', 'package.json']), false)
+
+  // End-to-end: node-adapter JS kills carry across a pure Ruby edit (0 slots, 0 baselines, 0 runs),
+  // and rerun in full as soon as a shared config YAML changes.
+  const { dir, git } = repo()
+  const NODE = 'node --test --test-reporter=$STORY_LOOP_NODE_REPORTER --test-reporter-destination=$STORY_LOOP_REPORT'
+  writeFileSync(join(dir, 'calc.mjs'), 'export const big = n => false\n')
+  writeFileSync(join(dir, 'calc.test.mjs'), "import { test } from 'node:test'\nimport assert from 'node:assert'\nimport { big } from './calc.mjs'\ntest('big', () => { assert.equal(big(11), true); assert.equal(big(10), false) })\n")
+  git('add', '.'); git('commit', '-qm', 'base'); git('branch', 'base')
+  writeFileSync(join(dir, 'calc.mjs'), 'export const big = n => n > 10\n')
+  git('add', '.'); git('commit', '-qm', 'story')
+  withRun(dir, { base: 'base' })
+  const runMut = () => spawnSync('node', [script('mutate.mjs'), '--base', 'base', '--test', `${NODE} calc.test.mjs`, 'calc.mjs'], { cwd: dir, encoding: 'utf8' })
+  const r1 = runMut()
+  assert.equal(r1.status, 0, r1.stderr)
+  const s1 = JSON.parse(r1.stdout.match(/RESULT (.*)/)[1])
+  assert.equal(s1.killed, 2)
+  assert.equal(s1.carried, 0)
+  // Archive attempt 1 into history and commit a Ruby-only change.
+  update(dir, r => ({ ...r, history: [...(r.history ?? []), { evidence: r.evidence }], evidence: {} }))
+  writeFileSync(join(dir, 'model.rb'), 'class Model; end\n')
+  git('add', 'model.rb'); git('commit', '-qm', 'ruby only')
+  const r2 = runMut()
+  assert.equal(r2.status, 0, r2.stdout + r2.stderr)
+  const s2 = JSON.parse(r2.stdout.match(/RESULT (.*)/)[1])
+  assert.equal(s2.killed, 2)
+  assert.equal(s2.carried, 2)
+  assert.equal(s2.stats.mutant_runs, 0)
+  assert.equal(s2.stats.baseline_runs, 0)
+  assert.equal(s2.stats.slots, 0)
+  assert.equal(load(dir).evidence.mutants.carried.length, 2)
+  // Now touch a shared YAML file: nothing may carry; mutants run again.
+  update(dir, r => ({ ...r, history: [...(r.history ?? []), { evidence: r.evidence }], evidence: {} }))
+  writeFileSync(join(dir, 'settings.yml'), 'a: 1\n')
+  git('add', 'settings.yml'); git('commit', '-qm', 'shared yml')
+  const r3 = runMut()
+  assert.equal(r3.status, 0, r3.stdout + r3.stderr)
+  const s3 = JSON.parse(r3.stdout.match(/RESULT (.*)/)[1])
+  assert.equal(s3.carried, 0)
+  assert.ok(s3.stats.mutant_runs > 0)
+})
+
+test('verifyCarry carries checks whose approved watch globs do not match changed app files, while rerunning watched and unwatched checks', () => {
+  const checks = [
+    { id: 'layout', step: 1, watch: ['app/views/**', 'app/assets/**'] },
+    { id: 'play', step: 2, watch: ['app/javascript/**', 'app/controllers/**'] },
+    { id: 'always', step: 3 },
+  ]
+  const prior = { checks_revision: 1, environment: ENV.url, results: checks.map(({ id }) => ({ id })) }
+  const plan = verifyCarry({ checks, checksRevision: 1, environment: ENV.url, prior, delta: ['app/javascript/coin.js'] })
+  assert.deepEqual(plan.carry, ['layout'])
+  assert.deepEqual(plan.rerun, ['play', 'always'])
+  assert.match(plan.why, /1 check with non-matching watch globs carried, 2 to rerun/)
+  assert.equal(checksProblem(checks), null)
+  assert.match(checksProblem([{ id: 'bad', step: 1, watch: [] }]), /watch must be a non-empty list/)
+  assert.match(checksProblem([{ id: 'bad', step: 1, watch: 'app/**' }]), /watch must be a non-empty list/)
 })

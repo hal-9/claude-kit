@@ -23,13 +23,19 @@ Then the required CI of the published head:
 GH ci --wait              # in the background: polls until pass | fail | none, at most --minutes 20
 ```
 
-Start it in the background right after `GH copilot-request` and do not wait
-for it: write and record the walkthrough (and in the `standard` and `heavy`
-lanes start the map advisor — see *The walkthrough* below) while it runs;
-neither needs the CI result, and both belong in the run before `LOOP report-draft`
-and `GH report` (so any `breaks` finding from the map is settled first and an
-exported `review.html` includes them). `GH ci` without `--wait` records the
-state once.
+Start `GH ci --wait` in the background right after `GH copilot-request`. On the
+first report of a run (when `.start-story/<story>/map.json` does not exist yet
+and Copilot was requested), also start `GH copilot-wait --minutes 3` in the
+background before spawning the Fable map advisor and walkthrough worker: if
+Copilot returns comments within 3 minutes that warrant a fix round, you avoid
+spending Fable tokens on a throwaway map and walkthrough (wait only up to 3
+minutes; if Copilot is clean or still running, proceed immediately with the
+walkthrough and map while CI finishes). On later rounds (where `map.json` and
+`walkthrough.json` already exist and only get a cheap delta update), start both
+immediately while CI runs; neither needs the CI result, and both belong in the
+run before `LOOP report-draft` and `GH report` (so any `breaks` finding from the
+map is settled first and an exported `review.html` includes them). `GH ci`
+without `--wait` records the state once.
 
 It compares with the checks the base branch requires (branch protection and
 rulesets), so a required check GitHub has not started yet counts as pending,

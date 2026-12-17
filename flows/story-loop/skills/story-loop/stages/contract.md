@@ -104,7 +104,12 @@ all goes on the sign-off page (below), not into the chat:
   acceptable;
 - the verification matrix for verify (see `stages/verify.md`), with your proposal — every
   check gets a stable id (`1-uk-mobile`); an empty matrix means "no user
-  journey" and needs the human's word;
+  journey" and needs the human's word. For large matrices (6+ checks), you may
+  propose an explicit `"watch": ["<path glob>", …]` list per check (approved by
+  the human at sign-off) so a narrow fix only reruns checks whose watched paths
+  changed. When a check plays media end-to-end, pick the shortest eligible
+  fixture/asset (e.g. ≤ 30 s) that satisfies the Test Step rather than a
+  multi-minute video;
 - the second reviewer for the second review, only when Codex is not set up
   (see `stages/second_review.md`);
 - the lane, the feature flag and how the evidence is shared (below).

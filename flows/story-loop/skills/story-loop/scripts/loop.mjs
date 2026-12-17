@@ -16,7 +16,7 @@ import { appendLedger, readLedger, summary as ledgerSummary, lessons as ledgerLe
 import { acquire } from './lease.mjs'
 import { readDevloops, configReport } from './devloops.mjs'
 import { reportDraft, SLOT } from './report-draft.mjs'
-import { anglePlan, angleTrigger, anchorProblem, anchorDecides } from './angles.mjs'
+import { anglePlan, angleTrigger, anchorProblem, anchorDecides, globRegex } from './angles.mjs'
 
 export const GRAPH = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'graph.json'), 'utf8'))
 // Each stage's instructions are a file of their own, read when the stage starts (SKILL.md keeps what holds across stages).
@@ -1072,12 +1072,24 @@ export function verifyCarry({ checks = [], checksRevision = 0, environment = nul
   if (prior.checks_revision !== checksRevision) return none('the check list changed')
   if (!sameEnvironment(prior.environment, environment)) return none('the browser tests another environment')
   // Task-to-step mappings say what a change was meant to touch, not what it can break: a
-  // shared file reaches every journey that renders it. Any change to application code
+  // shared file reaches every journey that renders it. By default any change to application code
   // reruns the whole approved list; only a delta of test files keeps earlier passes.
-  // ponytail: no dependency analysis; add a validated per-repo rule before carrying across code changes.
+  // Opt-in exception: a check with a human-approved `watch` list of path globs (recorded on the
+  // check list at sign-off) carries across an app-code delta when zero changed app files match it.
   const code = delta.filter(f => !isTestFile(f))
-  if (code.length) return none(`application code changed (${code.slice(0, 3).join(', ')}${code.length > 3 ? ', …' : ''}); every approved check runs again`)
   const passed = new Set(prior.results.map(r => r.id))
+  if (code.length) {
+    const carry = []
+    for (const c of checks) {
+      if (!passed.has(c.id) || !Array.isArray(c.watch) || !c.watch.length) continue
+      const matchers = c.watch.map(globRegex)
+      if (!code.some(f => matchers.some(re => re.test(f)))) carry.push(c.id)
+    }
+    const rerun = all.filter(id => !carry.includes(id))
+    const changed = `${code.slice(0, 3).join(', ')}${code.length > 3 ? ', …' : ''}`
+    if (!carry.length) return none(`application code changed (${changed}); every approved check runs again`)
+    return { carry, rerun, why: `application code changed (${changed}); ${carry.length} check${carry.length === 1 ? '' : 's'} with non-matching watch globs carried, ${rerun.length} to rerun` }
+  }
   const carry = checks.filter(c => passed.has(c.id)).map(c => c.id)
   return { carry, rerun: all.filter(id => !carry.includes(id)), why: 'only tests changed' }
 }
@@ -1150,6 +1162,10 @@ export function checksProblem(checks) {
       if (d?.kind === 'figma') { if (!figmaRef(d.url)) return `check "${c.id}": a figma design is the link to one frame (figma.com/design/<file>/…?node-id=<frame>)` }
       else if (d?.kind === 'prototype') { if (!urlOf(d.url)) return `check "${c.id}": a prototype design needs the URL the browser opens` }
       else return `check "${c.id}": design is {"kind":"figma"|"prototype","url":…}`
+    }
+    if (c.watch !== undefined) {
+      if (!Array.isArray(c.watch) || !c.watch.length || !c.watch.every(g => typeof g === 'string' && g.trim()))
+        return `check "${c.id}": watch must be a non-empty list of path globs`
     }
     seen.add(c.id)
   }

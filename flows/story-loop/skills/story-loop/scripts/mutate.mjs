@@ -135,16 +135,86 @@ export function laneBudget(name) {
   return { name: GRAPH.lanes[name] ? name : 'standard', max: m.max ?? Infinity, exts: m.exts ?? null }
 }
 const laneAllows = (lane, file) => !lane.exts || lane.exts.includes(extname(file))
-// Kills from earlier code are history, never evidence for this tree. Whether a test still
-// kills a mutant depends on more than the mutated line and the test file: a caller that no
-// longer reaches the function, a fixture, a dependency or the test command can turn a kill
-// into a survivor (seen: unchanged function and test, changed caller, two kills became two
-// survivors). Results of the same tree, base, run and attempt still merge (see the end of main).
-// ponytail: no cross-tree reuse at all; add it back only keyed on a full execution identity
-// (sources and their dependencies, tests and support files, command, config, lockfile, runtime, operator version).
-export function carriedKills(run, { tree } = {}) {
-  const earlier = [run?.evidence?.mutants, ...(run?.history ?? []).map(h => h.evidence?.mutants)].some(m => m?.tree && m.tree !== tree && m.outcomes)
-  return { from: null, ids: new Set(), holds: () => false, why: earlier ? 'kills on earlier code are history, not evidence for this code; every mutant runs' : null }
+// Disjoint execution runtimes for safe cross-tree mutation carryover:
+// A change strictly inside one runtime (e.g. a pure JS/CSS edit) cannot affect kills in the other
+// (e.g. non-Capybara Ruby RSpec unit/request specs), and vice versa. Any file outside both (shared
+// config, YAML, .env, Docker, CI, unknown extension) invalidates BOTH runtimes so nothing is ever
+// carried on doubt. Capybara/system specs and the exit adapter are never carried across trees.
+const RUBY_ONLY = /\.(?:rb|rake|ru|erb|haml|slim|gemspec)$|(?:^|\/)(?:Gemfile(?:\.lock)?|\.rspec|\.ruby-version)$|^(?:db|spec)\//
+const JS_ONLY = /\.(?:js|jsx|ts|tsx|mjs|cjs|css|scss|sass|less|svg|png|jpe?g|webp|gif)$|(?:^|\/)(?:package\.json|yarn\.lock|package-lock\.json|pnpm-lock\.yaml|bun\.lockb?|tsconfig(?:\.[^/]+)?\.json|(?:jest|vitest|eslint|stylelint|babel|webpack|vite)\.config\.[^/]+)$/
+const DOC_ONLY = /\.(?:md|markdown|txt)$/i
+const CAPYBARA = /(?:^|[\s/'"])(?:integration|spec\/(?:system|features))\b/
+export function runtimeFor(adapter, command) {
+  if (adapter === 'rspec') return CAPYBARA.test(String(command ?? '')) ? null : 'ruby'
+  if (['jest', 'vitest', 'bun', 'node'].includes(adapter)) return 'js'
+  return null
+}
+export function otherRuntimeOnly(runtime, changedFiles) {
+  if (!runtime || !Array.isArray(changedFiles) || !changedFiles.length) return false
+  if (runtime === 'ruby') return changedFiles.every(f => (JS_ONLY.test(f) || DOC_ONLY.test(f)) && !RUBY_ONLY.test(f))
+  if (runtime === 'js') return changedFiles.every(f => (RUBY_ONLY.test(f) || DOC_ONLY.test(f)) && !JS_ONLY.test(f))
+  return false
+}
+function identityMatches(priorIdentity, entry, file, runtimeInfo) {
+  if (!priorIdentity || typeof priorIdentity !== 'object') return false
+  for (const id of Object.values(priorIdentity)) {
+    if (!id || typeof id !== 'object') continue
+    if (id.runtime?.node !== runtimeInfo.node || id.runtime?.platform !== runtimeInfo.platform) continue
+    if (Array.isArray(id.plan)) {
+      if (id.plan.some(p => p.command === entry.test && p.adapter === entry.adapter && Array.isArray(p.files) && p.files.includes(file))) return true
+    } else if (id.command === entry.test && id.adapter === entry.adapter && (!Array.isArray(id.files) || id.files.includes(file))) {
+      return true
+    }
+  }
+  return false
+}
+// Kills from earlier code are history when the same runtime changed (a changed caller, fixture or
+// dependency can turn an earlier kill into a survivor). Kills carry across trees ONLY when every
+// file changed between the prior tree and HEAD belongs strictly to a disjoint runtime (e.g. a JS
+// edit carrying non-Capybara Ruby RSpec kills, or a Ruby edit carrying Jest/Vitest/Node JS kills)
+// under the exact same merge base, lane, command, adapter and runtime.
+export function carriedKills(run, { tree, base = null, lane = null, entries = null, diffFiles = null, runtime = { node: process.version, platform: `${process.platform}-${process.arch}` } } = {}) {
+  const candidates = [run?.evidence?.mutants, ...(run?.history ?? []).map(h => h.evidence?.mutants).reverse()]
+    .filter(m => m?.tree && m.tree !== tree && m.outcomes)
+  if (!candidates.length) return { from: null, ids: new Set(), details: new Map(), holds: () => false, why: null }
+  const ids = new Set()
+  const details = new Map()
+  let from = null
+  if (Array.isArray(entries) && entries.length && typeof diffFiles === 'function') {
+    const diffCache = new Map()
+    const filesBetween = priorTree => {
+      if (!diffCache.has(priorTree)) diffCache.set(priorTree, diffFiles(priorTree))
+      return diffCache.get(priorTree)
+    }
+    const eligible = candidates.filter(m => (!base || (m.merge_base ?? m.base) === base) && (!lane || !m.lane || m.lane === lane))
+    const fileOf = id => id.split(':').slice(0, -2).join(':')
+    for (const entry of entries) {
+      const rt = runtimeFor(entry.adapter, entry.test)
+      if (!rt) continue
+      for (const file of entry.files) {
+        for (const prior of eligible) {
+          if (!identityMatches(prior.identity, entry, file, runtime)) continue
+          const changed = filesBetween(prior.tree)
+          if (!otherRuntimeOnly(rt, changed)) continue
+          let matched = false
+          for (const [id, outcome] of Object.entries(prior.outcomes)) {
+            if (outcome === 'killed' && fileOf(id) === file && !ids.has(id)) {
+              ids.add(id)
+              details.set(id, { from: prior.tree, kill_kind: prior.kill_kinds?.[id] ?? null, changed })
+              from ??= prior.tree
+              matched = true
+            }
+          }
+          if (matched) break
+        }
+      }
+    }
+  }
+  return {
+    from, ids, details,
+    holds: id => ids.has(id),
+    why: ids.size ? null : 'kills on earlier code are history, not evidence for this code; every mutant runs',
+  }
 }
 // What a mutant is in the results: where, what was changed, and nothing of the work copy.
 const row = ({ id, file, line, from, to }) => ({ id, file, line, from, to })
@@ -398,11 +468,15 @@ async function main(argv) {
   // count; every mutant it leaves out still needs a recorded reason before the gate passes.
   const laneName = runNow?.lane?.lane ?? null
   const lane = laneBudget(laneName)
-  // Earlier attempts' kills are history: every mutant of this tree runs (carriedKills says why).
-  const carry = carriedKills(runNow, { tree })
+  // Cross-runtime carryover: carries earlier kills ONLY when every file changed between the prior
+  // tree and HEAD is strictly inside a disjoint runtime (e.g. JS-only edit carrying non-Capybara Ruby kills).
+  const diffFiles = priorTree => {
+    try { return git('-c', 'core.quotePath=false', 'diff', '--name-only', priorTree, tree).split('\n').filter(Boolean) } catch { return null }
+  }
+  const carry = carriedKills(runNow, { tree, base, lane: lane.name, entries, diffFiles })
   for (const e of entries) e.max = e.max !== undefined ? Number(e.max) : lane.max
   const identity = entries.length === 1
-    ? { command: entries[0].test, adapter: entries[0].adapter, tree, merge_base: base, base_name: runNow?.base ? baseName(runNow.base) : opt.base ?? 'origin/main',
+    ? { command: entries[0].test, adapter: entries[0].adapter, files: entries[0].files, tree, merge_base: base, base_name: runNow?.base ? baseName(runNow.base) : opt.base ?? 'origin/main',
         runtime: { node: process.version, platform: `${process.platform}-${process.arch}` }, links: provision.map(e => `${e.path} (${e.mode})`), timeout_s: entries[0].timeout }
     : { plan: entries.map(e => ({ command: e.test, adapter: e.adapter, files: e.files, max: e.max, timeout_s: e.timeout })), adapter: primaryAdapter, tree, merge_base: base, base_name: runNow?.base ? baseName(runNow.base) : opt.base ?? 'origin/main',
         runtime: { node: process.version, platform: `${process.platform}-${process.arch}` }, links: provision.map(e => `${e.path} (${e.mode})`) }
@@ -490,15 +564,24 @@ async function main(argv) {
     }
   } finally { rmSync(scratch, { recursive: true, force: true }) }
   runnable.sort((a, b) => a - b)
-  if (carry.why) console.log(`nothing taken over from the earlier results: ${carry.why}`)
+  const carriedIds = []
+  for (const i of runnable) {
+    const m = queue[i]
+    if (!carry.holds(m.id)) continue
+    const d = carry.details.get(m.id)
+    outcomes[i] = { ...row(m), outcome: 'killed', carried: true, ...(d?.kill_kind ? { kill_kind: d.kill_kind } : {}) }
+    carriedIds.push(m.id)
+  }
+  if (carriedIds.length) console.log(`carried ${carriedIds.length} killed mutant${carriedIds.length === 1 ? '' : 's'} from ${carry.from?.slice(0, 8)} (only other-runtime files changed)`)
+  else if (carry.why) console.log(`nothing taken over from the earlier results: ${carry.why}`)
 
   const note = (kind, fields) => { if (live) record(live.runRoot, kind, fields) }
   const stats = { baselines: 0, rechecks: 0, mutants: 0, narrowed: 0, narrow_misses: 0, running: 0, peak: 0, slots: 0, waited_ms: 0, began }
 
   const abandoned = pruneAbandoned(root)
   if (abandoned.length) note('mutate.abandoned', { removed: abandoned })
-  // Slots: no more than there are mutants to run, drawn from the shared budget.
-  const want = Math.min(Number(opt.jobs), runnable.length)
+  // Slots: no more than there are uncarried mutants to run, drawn from the shared budget.
+  const want = Math.min(Number(opt.jobs), runnable.filter(i => !outcomes[i]).length)
   const stamp = `${process.pid}-${Date.now()}`
   active = { root, slots: [] }
   try {
@@ -672,7 +755,7 @@ async function main(argv) {
   }
 
   const byId = Object.fromEntries(results.map(r => [r.id, r.outcome]))
-  const summary = { ...tally(byId), carried: 0, unsupported, tree,
+  const summary = { ...tally(byId), carried: carriedIds.length, unsupported, tree,
     stats: { adapter: primaryAdapter, slots: stats.slots, mutant_runs: stats.mutants, narrowed_runs: stats.narrowed, baseline_runs: stats.baselines, rechecks: stats.rechecks, peak_test_processes: stats.peak, waited_ms: stats.waited_ms, elapsed_ms: Date.now() - stats.began, max_rss_mb: Math.round(process.resourceUsage().maxRSS / 1024) } }
   const label = { killed: 'killed  ', survived: 'SURVIVED', invalid: 'invalid ', timeout: 'timeout ', infra: 'infra   ', inconclusive: 'unclear ', unverified: 'UNVERIFIED', skipped: 'not run ', collection: 'collect ', build: 'build   ', no_tests: 'NO TESTS' }
   // Rows not run are counted per file with their reason, never printed one by one: the full rows are in the log.
@@ -740,7 +823,8 @@ async function main(argv) {
       const mutants = {
         ...tally(merged), tree, base, merge_base: base, run: ctx.run, attempt: ctx.attempt, scope, outside, outcomes: merged, kill_kinds: kinds,
         lane: lane.name, lane_skipped: laneSkipped, identity: { ...prev.identity, [ctx.op]: identity },
-        carried: [], carried_from: null,
+        carried: [...new Set([...(prev.carried ?? []).filter(id => !mine.has(fileOf(id))), ...carriedIds.filter(id => mine.has(fileOf(id)))])],
+        carried_from: carriedIds.length ? carry.from : (prev.carried_from ?? null),
         covered: coveredAll,
         unsupported: [...new Set([...(prev.unsupported ?? []), ...unsupported])],
         // Reasons are keyed by stable mutant id on this tree: they stand for the same mutant whichever call ran it.

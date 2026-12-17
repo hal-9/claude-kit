@@ -253,7 +253,7 @@ export function startTokens(transcriptPath, last = false) {
 const heavyStart = tokens => `story-loop: this session starts at ${Math.round(tokens / 1000)}k tokens before any work, and the conductor pays that again on every turn. ` +
   'For the next run, start the session with the chat connectors it does not use turned off (Slack, Gmail, Drive, Calendar, meeting notes…).'
 // ponytail: a fixed line, said to the human at a stage boundary (only they can compact). Measure per model's window if it misfires.
-const HEAVY_NOW = 250000
+const HEAVY_NOW = 200000
 const heavyNow = tokens => `story-loop: the conductor's context is at ${Math.round(tokens / 1000)}k tokens, and every turn from here pays that again. ` +
   'A stage just ended, so this is a safe point to run /compact: the run\'s state is on disk and the loop reloads its rules after a compaction.'
 
@@ -410,10 +410,10 @@ function main() {
   const refusedIn = parts.filter(([part]) => checkCommand(part)).map(([, dir]) => guardRoot(dir ?? cwd))
   const root = refusedIn.find(Boolean) ?? guardRoot(cwd)
   if (root) DENIED = { root, tool: input.tool_name ?? null, tool_use_id: input.tool_use_id ?? null }
-  if (event === 'PreToolUse' && input.tool_name === 'Bash' && !input.agent_id && (/loop\.mjs["']?\s+(init|followup|continue|start)\b/.test(command) || /loop\.mjs["']?\s+pass\b[^\n;&|]*--start\b/.test(command))) {
+  if (event === 'PreToolUse' && input.tool_name === 'Bash' && !input.agent_id && (/loop\.mjs["']?\s+(init|followup|continue|start|back)\b/.test(command) || /loop\.mjs["']?\s+pass\b[^\n;&|]*--start\b/.test(command))) {
     const model = knownModel(input.session_id)
     const tokens = /loop\.mjs["']?\s+(init|followup|continue)\b/.test(command) && input.transcript_path ? startTokens(input.transcript_path) : null
-    const now = (/loop\.mjs["']?\s+start\b/.test(command) || /loop\.mjs["']?\s+pass\b[^\n;&|]*--start\b/.test(command)) && input.transcript_path ? startTokens(input.transcript_path, true) : null
+    const now = (/loop\.mjs["']?\s+(start|back)\b/.test(command) || /loop\.mjs["']?\s+pass\b[^\n;&|]*--start\b/.test(command)) && input.transcript_path ? startTokens(input.transcript_path, true) : null
     const notes = [model && !isConductorModel(model) ? untested(model) : null, tokens > HEAVY_START ? heavyStart(tokens) : null, now > HEAVY_NOW ? heavyNow(now) : null].filter(Boolean)
     if (notes.length) warn(notes.join('\n'))
   }
