@@ -328,10 +328,12 @@ body[data-mood="warn"] .edge-label { background: var(--bg-warn); }
 .stage-sub:empty, .stage-round:empty { display: none; }
 .stage-sub { font-size: 13px; color: var(--ink-3); margin-top: 3px; font-variation-settings: 'wdth' 75; font-variant-numeric: tabular-nums; }
 .stage-round {
-  position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); white-space: nowrap;
+  /* the crew stands right of the dot (left of the last one), so the badge grows away from it */
+  position: absolute; right: 0; bottom: calc(100% + 8px); white-space: nowrap;
   font-size: 11.5px; font-weight: 600; line-height: 1.5; padding: 0 6px; border-radius: 999px;
   background: var(--bg); border: 1px solid var(--line-2); color: var(--ink-2);
 }
+.stage:last-child .stage-round { right: auto; left: 0; }
 
 .stage[data-status="passed"] .dot { background: var(--ink-2); border-color: var(--ink-2); }
 .stage[data-status="passed"] .stage-label { color: var(--ink-2); }
@@ -2387,6 +2389,7 @@ function drawEdges(animate) {
   const wrap = $('graph').getBoundingClientRect()
   const pos = id => { const r = stageEls[id]?.dot.getBoundingClientRect(); return r && { x: r.left + r.width / 2 - wrap.left, y: r.top - wrap.top - 3 } }
   const index = id => S.graph.stages.findIndex(s => s.id === id)
+  const placed = []
   for (const b of backs) {
     const a = pos(b.from), z = pos(b.to)
     if (!a || !z) continue
@@ -2399,9 +2402,15 @@ function drawEdges(animate) {
     p.setAttribute('marker-end', 'url(#arrow-fired)')
     g.append(p)
     const tag = el('span', { class: `edge-label${fresh ? ' fresh' : ' settled'}`, title: b.reason || null, text: `Sent back: ${b.reason || 'see activity'}` })
-    tag.style.left = `${(a.x + z.x) / 2}px`
-    tag.style.top = `${a.y - h * 0.975 - 6}px`
+    const x = (a.x + z.x) / 2
+    let y = a.y - h * 0.975 - 6
+    tag.style.left = `${x}px`
     $('graph').append(tag)
+    // Arcs that share a target peak at nearly the same height, so their labels would stack on each other: lift each one above any label it hits.
+    const w = tag.offsetWidth, ht = tag.offsetHeight
+    while (placed.some(o => Math.abs(o.x - x) < (o.w + w) / 2 && Math.abs(o.y - y) < ht)) y -= ht + 4
+    placed.push({ x, y, w })
+    tag.style.top = `${y}px`
     if (!fresh) continue
     travel(d)
     setTimeout(() => { tag.classList.add('settled'); p.classList.add('settled') }, 7000)
