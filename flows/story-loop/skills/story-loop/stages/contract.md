@@ -19,9 +19,42 @@ decisions earlier runs were signed off with, newest first: chose, over, why).
 The advisor says where the new plan contradicts an earlier decision; such a
 contradiction is itself a hard decision, named on the sign-off page with the
 earlier one it goes against. Work its
-gaps, hard decisions and lane into the description and the sign-off; where you
-disagree with it, say so to the human with both reasons. This is the plan
-everything after it builds on, so it is the one place Fable always runs.
+gaps, hard decisions and lane into the description and the sign-off. This is
+the plan everything after it builds on, so it is the one place Fable always
+runs.
+
+**Where you disagree with the advisor, answer it once.** Send it your evidence
+(file and line, a command's output) for each point you would not take, in the
+same agent when your harness can continue one, else a fresh advisor given its
+own answer and your evidence. It withdraws, keeps the point with evidence, or
+names what neither of you checked. One round only; a point still disputed goes
+to the human with both reasons.
+
+**In the `standard` and `heavy` lanes, another vendor checks the premises.**
+When Codex is set up (`stages/second_review.md`), start it at the same moment
+as the advisor, in the background, read-only, so it adds no wait. Its prompt,
+in a file next to `signoff.json`, holds the story text, the drafted
+description and this:
+
+> Check every claim this plan makes about the code (what exists, what a
+> function returns, what a setting does) against the code, and quote file and
+> line for each. Name each premise that is wrong and what it changes: often
+> the work gets smaller. Then, without asking anything, write what you would
+> build from this text alone: the files you would change, the test names, and
+> the expected values they assert. Do not judge the plan; predict it.
+
+```bash
+node ~/.claude/plugins/marketplaces/openai-codex/plugins/codex/scripts/codex-companion.mjs \
+  task --fresh --prompt-file .start-story/<story>/premises.md
+```
+
+A different model's blind spots differ from Fable's and yours, and a
+prediction cannot hide a guess the way an opinion can. Compare its
+prediction with the plan: where it would build something else, the text is
+ambiguous there, and the fix is a sharper line in the description, a term, or
+an assumption on the page. A wrong premise is a gap like the advisor's, and
+where it shrinks the work, propose the smaller scope. Skip it in the `light`
+lane, where building is the cheaper experiment, and when Codex is not set up.
 
 **A PR already exists** (contract is never skipped; adopting is reconciling):
 check it belongs to this repo and to this story or issue, is a draft and open,
