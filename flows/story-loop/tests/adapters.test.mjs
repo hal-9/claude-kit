@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { load, mutantsProblem } from '../skills/story-loop/scripts/loop.mjs'
-import { parseReport, judge, settle, detectAdapter, confirmKill } from '../skills/story-loop/scripts/adapters.mjs'
+import { parseReport, judge, settle, detectAdapter, confirmKill, failFast } from '../skills/story-loop/scripts/adapters.mjs'
 import { repo, withRun } from './helpers.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../skills/story-loop/scripts/mutate.mjs', import.meta.url))
@@ -292,4 +292,16 @@ test('every report keeps the file a failed test is in, where the runner says', (
   const { NODE_TEST_CONTEXT: _child, ...env } = process.env
   spawnSync('sh', ['-c', `${NODE} calc.test.mjs`], { cwd: dir, env: { ...env, STORY_LOOP_REPORT: report, STORY_LOOP_NODE_REPORTER: fileURLToPath(new URL('../skills/story-loop/scripts/reporters/node-json.mjs', import.meta.url)) } })
   assert.match(parseReport('node', readFileSync(report, 'utf8')).failures[0].file, /calc\.test\.mjs$/)
+})
+
+test('failFast appends fail-fast flags for structured adapters without touching piped, exit or already-flagged commands', () => {
+  assert.equal(failFast('rspec', 'bundle exec rspec spec/a_spec.rb'), 'bundle exec rspec spec/a_spec.rb --fail-fast')
+  assert.equal(failFast('rspec', 'bundle exec rspec --fail-fast spec/a_spec.rb'), 'bundle exec rspec --fail-fast spec/a_spec.rb')
+  assert.equal(failFast('jest', 'npx jest a.test.js'), 'npx jest a.test.js --bail')
+  assert.equal(failFast('jest', 'npx jest --bail a.test.js'), 'npx jest --bail a.test.js')
+  assert.equal(failFast('vitest', 'npx vitest run a.test.ts'), 'npx vitest run a.test.ts --bail 1')
+  assert.equal(failFast('bun', 'bun test a.test.ts'), 'bun test a.test.ts --bail')
+  assert.equal(failFast('node', 'node --test a.test.mjs'), 'node --test a.test.mjs')
+  assert.equal(failFast('exit', 'npm test'), 'npm test')
+  assert.equal(failFast('rspec', 'bundle exec rspec spec/a_spec.rb | tee out'), 'bundle exec rspec spec/a_spec.rb | tee out')
 })

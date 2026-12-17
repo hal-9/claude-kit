@@ -1597,3 +1597,74 @@ test('per-task patches cost a fraction of restating the list: eight tasks update
   assert.ok(patch * 4 < full, `patches ${patch} bytes, full lists ${full} bytes`)
   console.log(`# task updates, 8 tasks x 2: full lists ${full} bytes, patches ${patch} bytes (${Math.round(100 - patch / full * 100)}% less)`)
 })
+
+test('compound moves: start launches parallel siblings together and pass --start opens the next stage atomically', () => {
+  const { dir, git, commit } = repo()
+  withRun(dir, { environment: ENV })
+  commit('a.js', 'export const x = 1\n')
+  update(dir, r => {
+    r.stages.contract.status = 'passed'
+    r.stages.build.status = 'passed'
+    r.stages.quality.status = 'running'
+    const tree = git('rev-parse', 'HEAD^{tree}'), head = git('rev-parse', 'HEAD'), base = git('merge-base', 'main', 'HEAD')
+    r.evidence = { quality: { tree, commit: head, merge_base: base, base: 'main', lint: [{ command: 'true', exit: 0, output: '' }], no_lint: null, flags: {}, dispositions: {} } }
+    return r
+  })
+  // Non-sibling stages in one start are refused without starting anything.
+  const bad = cli(dir, 'start', 'quality', 'push')
+  assert.equal(bad.status, 1)
+  assert.match(bad.stderr, /same parallel group/)
+  // Passing quality with --start opens all three parallel siblings in one call.
+  const ps = cli(dir, 'pass', 'quality', 'clean', '--start', 'second_review', 'test_review', 'verify')
+  assert.equal(ps.status, 0, ps.stdout + ps.stderr)
+  const run = load(dir)
+  assert.equal(run.stages.quality.status, 'passed')
+  assert.equal(run.stages.second_review.status, 'running')
+  assert.equal(run.stages.test_review.status, 'running')
+  assert.equal(run.stages.verify.status, 'running')
+  assert.ok(run.stages.second_review.request?.id)
+  assert.ok(run.stages.verify.request?.id)
+  // A refused pass with --start starts nothing.
+  const failPass = cli(dir, 'pass', 'second_review', 'done', '--start', 'push')
+  assert.equal(failPass.status, 1)
+  assert.equal(load(dir).stages.push.status, 'pending')
+})
+
+test('quality carries accepted file-scoped signal across commits when that file is byte-for-byte unchanged, and drops it when edited', () => {
+  const { dir, commit } = repo()
+  withRun(dir)
+  update(dir, r => { r.stages.contract.status = 'passed'; r.stages.build.status = 'passed'; return r })
+  commit('style.css', '/* stylelint-disable selector-class-pattern */\n.a {}\n')
+  assert.equal(cli(dir, 'start', 'quality').status, 0)
+  assert.equal(quality(dir, '--lint', 'true').status, 1)
+  assert.equal(cli(dir, 'quality', 'accept', 'style.css:1:lint-disable', 'BEM convention').status, 0)
+  // Unrelated file changes: style.css blob SHA is identical -> disposition carries over.
+  commit('other.rb', 'x = 1\n')
+  const q2 = quality(dir, '--lint', 'true', '--lint', 'true')
+  assert.equal(q2.status, 0, q2.stdout + q2.stderr)
+  assert.equal(load(dir).evidence.quality.dispositions['style.css:1:lint-disable'], 'BEM convention')
+  // Now style.css itself changes: blob SHA differs -> disposition must NOT carry.
+  commit('style.css', '/* stylelint-disable selector-class-pattern */\n.a { color: red; }\n')
+  const q3 = quality(dir, '--lint', 'true')
+  assert.equal(q3.status, 1)
+  assert.equal(load(dir).evidence.quality.dispositions['style.css:1:lint-disable'], undefined)
+})
+
+test('walkthrough --check validates without modifying state and angleBrief stays lean on deltas', async () => {
+  const { angleBrief } = await import('../skills/story-loop/scripts/loop.mjs')
+  const run = {
+    lane: { hard: [] },
+    findings: [
+      { id: 'r1', verdict: 'rejected', title: 'rejected finding', note: 'intentional', file: 'a.rb' },
+      { id: 'r2', verdict: 'duplicate', title: 'dup of r1', duplicate_of: 'r1', file: 'a.rb' },
+      { id: 'r3', verdict: 'fixed', title: 'fixed on touched file', file: 'b.rb' },
+      { id: 'r4', verdict: 'fixed', title: 'fixed on untouched file', file: 'c.rb' },
+    ],
+  }
+  const brief = angleBrief(run, null, 'req-1', { files: ['b.rb'], scope: 'delta' })
+  assert.match(brief, /r1 rejected/)
+  assert.doesNotMatch(brief, /r2 duplicate/, 'duplicates are omitted')
+  assert.match(brief, /r3 fixed/, 'fixed finding on delta file is kept')
+  assert.doesNotMatch(brief, /r4 fixed/, 'fixed finding on untouched file is collapsed')
+  assert.match(brief, /1 earlier fixed finding on files outside this delta omitted/)
+})

@@ -76,8 +76,12 @@ export function angleRecord(entries, name, window = 5) {
 // The plan for one review request: every angle with whether it runs, on which tier, and the fact
 // that decided it. angles: [{ name, prompt }] (standards has no prompt limit and always runs).
 // files: the paths the review diff changes. rule: graph.json `angles.probation`.
-export function anglePlan({ angles, files, entries = [], rule = {} }) {
+// scope: 'full' | 'delta'. isTest: path => boolean (used on test-only deltas).
+const TEST_GLOB = /(?:^|\/)(?:spec|specs|test|tests|__tests__)(?:\/|$)|[._](?:spec|test)\./i
+export function anglePlan({ angles, files, entries = [], rule = {}, scope = 'full', isTest = () => false }) {
   const { runs = 3, findings = 8, fix_rate = 0.15, fixed_per_run = 1, window = 5 } = rule
+  const testOnlyDelta = scope === 'delta' && files.length > 0 && files.every(isTest)
+  const recentEntries = entries.slice(-window)
   return angles.map(({ name, prompt }) => {
     const globs = angleTrigger(prompt)
     if (globs) {
@@ -85,14 +89,24 @@ export function anglePlan({ angles, files, entries = [], rule = {} }) {
       if (!files.some(f => tests.some(t => t.test(f))))
         return { name, run: false, why: `no changed file matches ${globs.join(', ')} (the angle's own condition)` }
     }
+    // On a test-only delta (e.g. specs added to kill a mutant), the independent reviewer and standards
+    // still review the new tests; app-focused repo angles (query perf, blast radius, input validation)
+    // do not apply unless their own path condition explicitly targets tests.
+    if (testOnlyDelta && name !== 'standards' && !(globs && globs.some(g => TEST_GLOB.test(g)))) {
+      return { name, run: false, why: 'delta changes test files only; the independent reviewer and standards review the new tests' }
+    }
     const rec = angleRecord(entries, name, window)
     const noisy = rec.runs >= runs && rec.findings >= findings && rec.fixed / rec.findings < fix_rate
     // The floor: a low fix rate alone never demotes an angle that still earns real fixes. Saving
     // Opus is the goal; the defects it catches are what the saving may not cost.
     const earns = rec.fixed >= fixed_per_run * rec.runs
     const weak = noisy && !earns
-    return { name, run: true, tier: weak ? 'sonnet' : 'opus',
+    // On a delta round, a repo angle (not standards) that produced zero fixed findings across the
+    // last `runs`..`window` ledger runs runs on the smaller model, while keeping Opus on full reviews.
+    const coldOnDelta = !weak && scope === 'delta' && name !== 'standards' && recentEntries.length >= runs && rec.fixed === 0
+    return { name, run: true, tier: weak || coldOnDelta ? 'sonnet' : 'opus',
       why: weak ? `${rec.fixed} of its last ${rec.findings} findings were fixed, over ${rec.runs} runs: it runs on the smaller model until its fix rate is back at ${Math.round(fix_rate * 100)}%, and the retro decides whether to rewrite or drop it`
+        : coldOnDelta ? `0 fixes in the last ${recentEntries.length} runs: runs on the smaller model for delta rounds (keeps the larger model on full reviews)`
         : noisy ? `${rec.fixed} of its last ${rec.findings} findings were fixed, but that is ${rec.fixed} fixes over ${rec.runs} runs: it stays on the larger model, and the retro decides whether to tighten it`
         : globs ? `the diff touches ${globs.join(', ')}` : 'no path condition in its prompt' }
   })

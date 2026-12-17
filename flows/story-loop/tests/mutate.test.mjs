@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { mutantsFor, changedLines, classify } from '../skills/story-loop/scripts/mutate.mjs'
-import { load, update, mutantsProblem } from '../skills/story-loop/scripts/loop.mjs'
+import { load, update, mutantsProblem, passProblem } from '../skills/story-loop/scripts/loop.mjs'
 import { readEvents, diagDir } from '../skills/story-loop/scripts/diag.mjs'
 import { repo, withRun } from './helpers.mjs'
 
@@ -679,4 +679,71 @@ test('a mutate stopped while it prepares settles its claim: the gate says it did
   const claim = load(dir).claims['test_review:calc.mjs']
   assert.equal(claim.state, 'failed')
   assert.deepEqual(load(dir).ops ?? {}, {})
+})
+
+test('--plan mutates multiple files with separate test commands in one worktree pool and deduplicates baselines', () => {
+  const { dir, git } = repo()
+  writeFileSync(join(dir, 'a.mjs'), 'export const a = n => false\n')
+  writeFileSync(join(dir, 'b.mjs'), 'export const b = n => false\n')
+  writeFileSync(join(dir, 'c.mjs'), 'export const c = n => false\n')
+  writeFileSync(join(dir, 'check-a.mjs'), "import { a } from './a.mjs'; if (!a(11) || a(10)) process.exit(1)\n")
+  writeFileSync(join(dir, 'check-bc.mjs'), "import { b } from './b.mjs'; import { c } from './c.mjs'; if (!b(11) || b(10) || !c(11) || c(10)) process.exit(1)\n")
+  git('add', '.'); git('commit', '-qm', 'base'); git('branch', 'base')
+  writeFileSync(join(dir, 'a.mjs'), 'export const a = n => n > 10\n')
+  writeFileSync(join(dir, 'b.mjs'), 'export const b = n => n > 10\n')
+  writeFileSync(join(dir, 'c.mjs'), 'export const c = n => n > 10\n')
+  git('add', '.'); git('commit', '-qm', 'story')
+  withRun(dir, { base: 'base' }); atTestReview(dir)
+  const planFile = join(dir, '.start-story', 'plan.json')
+  writeFileSync(planFile, JSON.stringify([
+    { test: 'node check-a.mjs', adapter: 'exit', files: ['a.mjs'] },
+    { test: 'node check-bc.mjs', adapter: 'exit', files: ['b.mjs'] },
+    { test: 'node check-bc.mjs', adapter: 'exit', files: ['c.mjs'] },
+  ]))
+  const out = spawnSync('node', [SCRIPT, '--base', 'base', '--plan', planFile, '--jobs', '2'], { cwd: dir, encoding: 'utf8' })
+  assert.equal(out.status, 0, out.stdout + out.stderr)
+  const m = load(dir).evidence.mutants
+  assert.deepEqual(m.covered.sort(), ['a.mjs', 'b.mjs', 'c.mjs'])
+  assert.equal(mutantsProblem(m), null)
+  const res = JSON.parse(out.stdout.match(/RESULT (.*)/)[1])
+  assert.equal(res.killed, 6)
+  // Two distinct test commands on 2 slots = 4 initial baselines (not 6 for 3 entries), plus exit-adapter clean rechecks.
+  assert.equal(res.stats.baseline_runs - res.stats.rechecks, 4, 'identical test commands share one baseline per slot')
+})
+
+test('unchanged unmutatable file waiver carries forward across attempts by blob SHA, and drops if the file changes', () => {
+  const { dir, git } = repo()
+  const loopScript = fileURLToPath(new URL('../skills/story-loop/scripts/loop.mjs', import.meta.url))
+  const loopCli = (...args) => spawnSync('node', [loopScript, ...args], { cwd: dir, encoding: 'utf8' })
+  writeFileSync(join(dir, 'calc.mjs'), 'export const big = n => false\n')
+  writeFileSync(join(dir, 'pack.mjs'), '// entry\n')
+  writeFileSync(join(dir, 'check.test.mjs'), "import { big } from './calc.mjs'; if (!big(11) || big(10)) process.exit(1)\n")
+  git('add', '.'); git('commit', '-qm', 'base'); git('branch', 'base')
+  writeFileSync(join(dir, 'calc.mjs'), 'export const big = n => n > 10\n')
+  writeFileSync(join(dir, 'pack.mjs'), "import './calc.mjs'\n")
+  git('add', '.'); git('commit', '-qm', 'story')
+  withRun(dir, { base: 'base' }); atTestReview(dir)
+  assert.equal(mutate(dir, '--test', 'node check.test.mjs', 'calc.mjs').status, 0)
+  assert.match(mutantsProblem(load(dir).evidence.mutants), /not mutated: pack\.mjs/)
+  assert.equal(loopCli('mutant', 'accept', 'pack.mjs', 'bare import entry').status, 0)
+  assert.equal(mutantsProblem(load(dir).evidence.mutants), null)
+  // Simulate a later attempt where calc.mjs changed, but pack.mjs is byte-for-byte identical.
+  assert.equal(loopCli('back', 'test_review', 'build', 'tweak calc').status, 0)
+  writeFileSync(join(dir, 'calc.mjs'), 'export const big = n => n > 9\n')
+  writeFileSync(join(dir, 'check.test.mjs'), "import { big } from './calc.mjs'; if (!big(10) || big(9)) process.exit(1)\n")
+  git('add', 'calc.mjs', 'check.test.mjs'); git('commit', '-qm', 'tweak calc')
+  update(dir, r => { r.stages.build.status = 'passed'; r.stages.quality.status = 'passed'; r.stages.test_review.status = 'running'; return r })
+  const r2 = mutate(dir, '--test', 'node check.test.mjs', 'calc.mjs')
+  assert.equal(r2.status, 0, r2.stdout + r2.stderr)
+  assert.match(r2.stdout, /carried unchanged file waiver.*pack\.mjs/)
+  assert.equal(load(dir).evidence.mutants.dispositions['pack.mjs'], 'bare import entry')
+  assert.equal(mutantsProblem(load(dir).evidence.mutants), null)
+  // Now modify pack.mjs: its blob SHA changes, so the old waiver must NOT carry.
+  assert.equal(loopCli('back', 'test_review', 'build', 'edit pack').status, 0)
+  writeFileSync(join(dir, 'pack.mjs'), "import './calc.mjs'\nexport const x = 1\n")
+  git('add', 'pack.mjs'); git('commit', '-qm', 'edit pack')
+  update(dir, r => { r.stages.build.status = 'passed'; r.stages.quality.status = 'passed'; r.stages.test_review.status = 'running'; return r })
+  assert.equal(mutate(dir, '--test', 'node check.test.mjs', 'calc.mjs').status, 0)
+  assert.equal(load(dir).evidence.mutants.dispositions['pack.mjs'], undefined)
+  assert.match(mutantsProblem(load(dir).evidence.mutants), /not mutated: pack\.mjs/)
 })

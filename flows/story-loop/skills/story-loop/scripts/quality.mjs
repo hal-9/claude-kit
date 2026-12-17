@@ -23,7 +23,7 @@
 // The result is this attempt's evidence for the code tree it ran on.
 // ponytail: textual signals, one regex per kind. Structural measures (complexity,
 // duplication) are the repo's linter's job: pass it with --lint.
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GRAPH, findRoot, load, update, emit, gitIn, dirty, headTree, headCommit, baseName, diffBase, opStart, opUpdate, opEnd, qualityProblem, subjectOf, isTestFile } from './loop.mjs'
@@ -71,7 +71,19 @@ export function signalsFor(file, lines) {
   return flags
 }
 
-function main(argv) {
+function runLint(command, cwd) {
+  return new Promise(done => {
+    let out = ''
+    const child = spawn('sh', ['-c', command], { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
+    const keep = chunk => { out = (out + chunk).slice(-(1 << 20)) }
+    child.stdout.on('data', keep); child.stderr.on('data', keep)
+    const timer = setTimeout(() => { try { child.kill('SIGKILL') } catch {} }, 10 * 60_000)
+    child.on('error', () => { clearTimeout(timer); done({ command, exit: 'did not run', output: sanitizeOutput(out, 2000) }) })
+    child.on('close', (code, signal) => { clearTimeout(timer); done({ command, exit: code ?? (signal ? `signal ${signal}` : 'did not run'), output: sanitizeOutput(out, 2000) }) })
+  })
+}
+
+async function main(argv) {
   const opt = { lint: [] }
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--lint') opt.lint.push(argv[++i])
@@ -145,11 +157,8 @@ function main(argv) {
     const hard = lane && lane !== 'heavy' ? git('-c', 'core.quotePath=false', 'diff', '--name-only', range).split('\n').filter(f => f && !isTestFile(f) && !GENERATED.test(f) && HARD_PATH.test(f)) : []
     if (hard.length)
       flags.lane = { kind: 'lane', text: `the ${lane} lane, but this changes what the lane table calls hard to undo: ${hard.slice(0, 5).join(', ')}${hard.length > 5 ? `, and ${hard.length - 5} more` : ''}. Re-sign into heavy with the human, or accept with why it is not` }
-    const lint = opt.lint.map(command => {
-      // ponytail: the command is the conductor's, run as written in the repo root.
-      const r = spawnSync('sh', ['-c', command], { cwd: root, encoding: 'utf8', timeout: 10 * 60_000, maxBuffer: 32 << 20 })
-      return { command, exit: r.status ?? (r.signal ? `signal ${r.signal}` : 'did not run'), output: sanitizeOutput(`${r.stdout ?? ''}${r.stderr ?? ''}`, 2000) }
-    })
+    // Run multiple linters (e.g. RuboCop, ESLint, Stylelint) in parallel instead of serially.
+    const lint = await Promise.all(opt.lint.map(command => runLint(command, root)))
     const moved = () => headTree(root) !== tree || dirty(root)
       ? `the code moved while lint ran (${commit.slice(0, 7)} was checked, the checkout is now ${headCommit(root)?.slice(0, 7)}${dirty(root) ? ' with uncommitted changes' : ''}); run quality.mjs again on it` : null
     if (opt.explore) {
@@ -157,10 +166,20 @@ function main(argv) {
       for (const [id, f] of Object.entries(flags)) console.log(`SIGNAL    ${id}  ${f.text}`)
       return console.log('explore: nothing recorded; the quality gate is unchanged')
     }
+    const blobOf = (rev, file) => { try { return git('rev-parse', `${rev}:${file}`).trim() } catch { return null } }
     const next = opUpdate(root, ctx, r => {
       const earlier = r.evidence?.quality
-      // A reason was given for one line of one tree; on other code it has to be given again.
+      // On the same tree every disposition stays. Across commits, a file-scoped signal's accepted
+      // reason carries forward ONLY when that exact file's git blob SHA and signal text are unchanged.
       const kept = earlier?.tree === tree ? Object.fromEntries(Object.entries(earlier.dispositions ?? {}).filter(([id]) => id in flags)) : {}
+      const priorQualities = [earlier, ...(r.history ?? []).map(h => h.evidence?.quality).reverse()].filter(Boolean)
+      for (const [id, f] of Object.entries(flags)) {
+        if (id in kept || !f.file) continue
+        const prevQ = priorQualities.find(q => q.commit && q.dispositions?.[id] && q.flags?.[id]?.text === f.text)
+        if (!prevQ) continue
+        const nowBlob = blobOf(commit, f.file)
+        if (nowBlob && nowBlob === blobOf(prevQ.commit, f.file)) kept[id] = prevQ.dispositions[id]
+      }
       // The human's yes to the story's size outlives code added after it, up to a quarter more.
       const accepted = earlier?.dispositions?.size
       const was = code(earlier?.size)
@@ -191,5 +210,5 @@ function main(argv) {
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { main(process.argv.slice(2)) } catch (error) { console.error(`quality: ${error.message}`); process.exit(error.kind === 'stale' ? 4 : 1) }
+  main(process.argv.slice(2)).catch(error => { console.error(`quality: ${error.message}`); process.exit(error.kind === 'stale' ? 4 : 1) })
 }

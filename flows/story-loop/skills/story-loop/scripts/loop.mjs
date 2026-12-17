@@ -1255,14 +1255,22 @@ export const sourceFindings = (reviewer, data) => data.angles.flatMap(a => a.fin
 // What every angle is told besides its prompt and the diff (sc-159631: 18 of 22 angle findings were
 // rejected, most for re-raising a finding an earlier round had rejected or for arguing with a decision
 // the human signed). The signed decisions, what was left out on purpose, and the earlier verdicts with
-// their reasons. null when there is nothing to tell.
-export function angleBrief(run, signoff, requestId) {
+// their reasons. Duplicates are omitted (their canonical finding is listed); on a delta review, earlier
+// fixed findings on untouched files are collapsed into one summary line so the brief stays lean.
+export function angleBrief(run, signoff, requestId, { files = null, scope = 'full' } = {}) {
   const plain = src => String(src).replace(/@.*$/, '')
-  const cut = (text, n = 240) => { const t = String(text ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t }
+  const cut = (text, n = 180) => { const t = String(text ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t }
   const decided = [...(signoff?.decisions ?? []).map(d => `- ${d.title}: chose ${d.chose} over ${d.over}. ${cut(d.why)}`), ...(run.lane?.hard ?? []).map(h => `- ${h}`)]
   const out = (signoff?.out ?? []).map(o => `- ${o}`)
-  const earlier = (run.findings ?? []).filter(f => f.verdict && f.verdict !== 'open' && f.verdict !== 'fix_requested')
-    .map(f => `- ${f.id} ${f.verdict}${f.sources?.length ? ` (${f.sources.map(plain).join(', ')})` : ''}: ${cut(f.title, 160)}${f.note ? ` — ${cut(f.note)}` : ''}`)
+  const touched = Array.isArray(files) && files.length ? new Set(files) : null
+  const earlier = []
+  let omittedFixed = 0
+  for (const f of run.findings ?? []) {
+    if (!f.verdict || f.verdict === 'open' || f.verdict === 'fix_requested' || f.verdict === 'duplicate') continue
+    if (scope === 'delta' && f.verdict === 'fixed' && touched && f.file && !touched.has(f.file)) { omittedFixed++; continue }
+    earlier.push(`- ${f.id} ${f.verdict}${f.sources?.length ? ` (${f.sources.map(plain).join(', ')})` : ''}: ${cut(f.title, 140)}${f.note ? ` — ${cut(f.note, 180)}` : ''}`)
+  }
+  if (omittedFixed) earlier.push(`- (${omittedFixed} earlier fixed finding${omittedFixed === 1 ? '' : 's'} on files outside this delta omitted)`)
   if (!decided.length && !out.length && !earlier.length) return null
   return [`# What review request ${requestId} already knows`, '', 'Context for judging the diff, not findings.',
     ...(decided.length ? ['', '## Signed at sign-off', 'The human approved these. Disagreeing with one is at most a `question` that names it, never a defect.', ...decided] : []),
@@ -2463,7 +2471,7 @@ const MOVES = new Set(['start', 'pass', 'skip', 'block', 'wait', 'back', 'reopen
 // Several records in one call: a triage of eight findings is one conductor turn, not eight,
 // and every turn re-reads the whole conversation. In order; the first refusal stops it and the
 // output says what landed and what did not run. Stage moves stay one per call.
-const TASK_FIELDS = ['status', 'title', 'tier', 'files', 'steps', 'friction', 'returns']
+const TASK_FIELDS = ['status', 'title', 'tier', 'files', 'steps', 'friction', 'returns', 'commit']
 const BATCHABLE = ['finding', 'put', 'task', 'note', 'review', 'angles', 'checks', 'quality', 'mutant']
 function batch(root, args) {
   let ops = null
@@ -2704,28 +2712,42 @@ function command(root, run, verb, args) {
   if (verb === 'mutant') {
     const [sub, key, ...why] = args
     sub === 'accept' && key && why.length || fail('usage: loop.mjs mutant accept <mutant id | file> "<why it stands>"')
+    const reason = why.join(' ')
     update(root, r => {
       const m = r.evidence?.mutants ?? fail('no mutation results yet (run mutate.mjs)')
-      key in (m.outcomes ?? {}) || (m.scope ?? []).includes(key) || fail(`"${key}" is neither a mutant id nor a changed source file of these results`)
-      return { ...r, evidence: { ...r.evidence, mutants: { ...m, dispositions: { ...m.dispositions, [key]: why.join(' ') } } } }
+      const isFile = !(key in (m.outcomes ?? {})) && (m.scope ?? []).includes(key)
+      key in (m.outcomes ?? {}) || isFile || fail(`"${key}" is neither a mutant id nor a changed source file of these results`)
+      // Remember file-level waivers keyed by exact git blob SHA so later rounds do not re-ask for unchanged files.
+      let waivers = r.mutant_file_waivers
+      if (isFile) {
+        try {
+          const sha = gitIn(root)('rev-parse', `HEAD:${key}`).trim()
+          if (sha) waivers = { ...(waivers ?? {}), [key]: { sha, reason, at: new Date().toISOString() } }
+        } catch {}
+      }
+      return { ...r, ...(waivers ? { mutant_file_waivers: waivers } : {}), evidence: { ...r.evidence, mutants: { ...m, dispositions: { ...m.dispositions, [key]: reason } } } }
     })
-    emit(root, { kind: 'note', text: `mutant ${key} accepted: ${why.join(' ')}` })
+    emit(root, { kind: 'note', text: `mutant ${key} accepted: ${reason}` })
     return console.log(`${key} accepted`)
   }
   // The walkthrough for the code that is HEAD now; the board shows it, the report gate asks for it.
+  // --check validates the files without recording anything (read-only: workers may run it to self-check).
   if (verb === 'walkthrough') {
-    const mi = args.indexOf('--map')
-    const [file] = args.filter((_, i) => mi < 0 || (i !== mi && i !== mi + 1))
-    file || fail('usage: loop.mjs walkthrough <walkthrough.json> [--map <map.json>]')
+    const checkOnly = args.includes('--check')
+    const restArgs = args.filter(a => a !== '--check')
+    const mi = restArgs.indexOf('--map')
+    const [file] = restArgs.filter((_, i) => mi < 0 || (i !== mi && i !== mi + 1))
+    file || fail('usage: loop.mjs walkthrough [--check] <walkthrough.json> [--map <map.json>]')
     const read = (path, what) => { try { return JSON.parse(readFileSync(resolve(path), 'utf8')) } catch (error) { fail(`cannot read the ${what} at ${path} (${error.message})`) } }
     const w = read(file, 'walkthrough')
-    if (mi >= 0) w.map = read(args[mi + 1] ?? fail('--map needs a file'), 'map')
-    dirtyCode(root) && fail('commit first; a walkthrough explains committed code')
+    if (mi >= 0) w.map = read(restArgs[mi + 1] ?? fail('--map needs a file'), 'map')
+    if (!checkOnly) dirtyCode(root) && fail('commit first; a walkthrough explains committed code')
     // Reviewing the structure is the point of the standard and heavy lanes; a light change may go without.
     w.map === undefined && ['standard', 'heavy'].includes(run.lane?.lane) &&
       fail(`the ${run.lane.lane} lane needs the map of how this was built (stages/map.md): loop.mjs walkthrough ${file} --map <map.json>`)
     const problem = walkthroughProblem(w, changedRanges(root, run.base), { exists: inCheckout(root), planned: readSignoff(root, run)?.map ?? null, catalog: catalog(root) })
     problem && fail(problem)
+    if (checkOnly) return console.log('walkthrough valid')
     const stamp = { tree: headTree(root), commit: headCommit(root), merge_base: subjectOf(root, run).merge_base, at: new Date().toISOString() }
     const kept = join(runDir(root, run), 'walkthrough.json')
     mkdirSync(dirname(kept), { recursive: true })
@@ -2987,6 +3009,43 @@ function command(root, run, verb, args) {
     if (key === 'base') for (const [id, why] of Object.entries(gateProblems(root, load(root)))) console.log(`NOT CURRENT: ${id}: ${why}`)
     return console.log(`${key} set`)
   }
+  // Compound moves that stay one CLI call (and one conductor turn):
+  //   loop.mjs start second_review test_review verify     — start siblings of one parallel group together
+  //   loop.mjs pass quality "lint clean" --start second_review test_review verify  — pass, then start next
+  if (verb === 'start' && args.length > 1) {
+    const stages = args
+    const grp = groupOf(stages[0])
+    stages.every(s => grp.includes(s)) && new Set(stages).size === stages.length ||
+      fail(`start takes one stage, or distinct stages of the same parallel group (${grp.join(', ')})`)
+    // Check steering holds across all listed stages first so a held sibling leaves nothing half-started.
+    let heldAll = []
+    update(root, r => {
+      const h = stages.flatMap(s => holds(r, s))
+      if (!h.length) return undefined
+      heldAll = [...new Map(h.map(d => [d.id, d])).values()]
+      return takeEffect(r, heldAll)
+    })
+    if (heldAll.length) {
+      for (const d of heldAll.filter(d => d.state === 'queued')) emit(root, { kind: 'steer', id: d.id, state: 'in_effect', text: `Steering ${d.id}, ${steerLabel(d)}: in effect` })
+      const tag = heldAll.map(d => `${d.id} ${steerLabel(d)}`).join(', ')
+      fail(`${stages.join(', ')} do not start: the human steered the run (${tag}). Stop here: loop.mjs wait ${stages[0]} human "paused from the board (${heldAll.map(d => d.id).join(', ')})", ` +
+        'then loop.mjs await-human in the background and end your turn. Resume on the board releases it and wakes you')
+    }
+    for (const s of stages) command(root, load(root), 'start', [s])
+    return
+  }
+  if (verb === 'pass') {
+    const si = args.indexOf('--start')
+    if (si >= 0) {
+      const passArgs = args.slice(0, si)
+      const nextStages = args.slice(si + 1)
+      nextStages.length || fail('usage: loop.mjs pass <stage> "<reason>" --start <next stage> [<sibling>…]')
+      command(root, run, 'pass', passArgs)
+      // If passing ended the run (retro), there is nothing left to start.
+      if (!existsSync(paths(root).active)) return
+      return command(root, load(root), 'start', nextStages)
+    }
+  }
   // wait and back take a second positional (who / target) before the reason.
   const [stage, ...rest] = args
   const arg = verb === 'wait' || verb === 'back' ? rest.shift() : undefined
@@ -3072,10 +3131,11 @@ function command(root, run, verb, args) {
           const repo = readDevloops(root).angles.filter(a => a.prompt && a.enabled)
           named = [...named, ...repo.filter((a, i) => repo.findIndex(x => x.name === a.name) === i && a.name !== 'standards')]
           const files = (scope.scope === 'delta' ? delta : branch)?.files ?? null
-          if (files) plan = anglePlan({ angles: named, files, entries: readLedger(root), rule: GRAPH.angles?.probation })
+          if (files) plan = anglePlan({ angles: named, files, entries: readLedger(root), rule: GRAPH.angles?.probation, scope: scope.scope, isTest: isTestFile })
           else planError = subject.merge_base ? 'the changed files could not be listed' : `the run's base "${subject.base}" does not resolve here`
         } catch (error) { planError = String(error.message ?? error).split('\n')[0] }
         const request = { id: `${runKey(r)}-r${attempt}-${randomUUID().slice(0, 8)}`, attempt, tree, commit: subject.commit, merge_base: subject.merge_base, at: new Date().toISOString(), scope,
+          ...(delta?.files ? { delta_files: delta.files } : {}),
           angles: named.map(a => a.name), ...(plan ? { plan } : { plan_error: planError }) }
         moved.stages.second_review.request = request
         // Every request is kept, so a later one can find the newest covered one across back, reopen and replacement.
@@ -3150,7 +3210,7 @@ function command(root, run, verb, args) {
     }
     if (planError) console.log(`the angle plan could not be built (${planError}); every configured angle runs on story-loop:angle-opus: ${angles.join(', ')}`)
     console.log(`this review needs the independent reviewer's answer (recorded under its own name) and these angles' (each as angle-<name>): ${angles.join(', ')}`)
-    const brief = angleBrief(next, readSignoff(root, next), id)
+    const brief = angleBrief(next, readSignoff(root, next), id, { files: next.stages.second_review.request.delta_files ?? null, scope: scope?.scope ?? 'full' })
     if (brief) {
       const file = join(runDir(root, next), `angle-brief-${id}.md`)
       writeFileSync(file, brief)

@@ -351,3 +351,43 @@ test('globRegex expands wildcards inside brace alternatives without throwing', (
   assert.ok(re.test('app/models/user.rb'))
   assert.ok(!re.test('app/models/user.py'))
 })
+
+test('test-only delta skips non-standards repo angles unless their path trigger targets tests', () => {
+  const isTest = f => /(?:^|\/)spec\//.test(f) || /\.test\./.test(f)
+  const angles = [
+    { name: 'standards', prompt: null },
+    { name: 'input-validation', prompt: 'Review trust boundaries.' },
+    { name: 'query-performance', prompt: 'Only applies when the diff touches app/**.' },
+    { name: 'spec-style', prompt: 'Only applies when the diff touches spec/**.' },
+  ]
+  const delta = anglePlan({ angles, files: ['spec/models/user_spec.rb'], scope: 'delta', isTest })
+  assert.deepEqual(delta.map(a => [a.name, a.run]), [
+    ['standards', true],
+    ['input-validation', false],
+    ['query-performance', false],
+    ['spec-style', true],
+  ])
+  assert.match(delta[1].why, /test files only/)
+  // Full review still runs all applicable angles.
+  const full = anglePlan({ angles, files: ['spec/models/user_spec.rb'], scope: 'full', isTest })
+  assert.equal(full.find(a => a.name === 'input-validation').run, true)
+})
+
+test('cold repo angle with zero fixes across recent runs drops to sonnet on delta rounds while keeping opus on full', () => {
+  const angles = [
+    { name: 'standards', prompt: null },
+    { name: 'blast-radius', prompt: 'Check blast radius.' },
+    { name: 'input-validation', prompt: 'Check auth.' },
+  ]
+  const entries = [
+    entry('r1', { 'angle standards:rejected': 2, 'angle input-validation:fixed': 1 }),
+    entry('r2', { 'angle standards:rejected': 2 }),
+    entry('r3', { 'angle blast-radius:rejected': 1 }),
+  ]
+  const delta = anglePlan({ angles, files: ['app/a.rb'], entries, scope: 'delta' })
+  assert.equal(delta.find(a => a.name === 'standards').tier, 'opus', 'standards stays opus')
+  assert.equal(delta.find(a => a.name === 'blast-radius').tier, 'sonnet', '0 fixes over 3 runs -> sonnet on delta')
+  assert.equal(delta.find(a => a.name === 'input-validation').tier, 'opus', 'had a fix -> stays opus')
+  const full = anglePlan({ angles, files: ['app/a.rb'], entries, scope: 'full' })
+  assert.equal(full.find(a => a.name === 'blast-radius').tier, 'opus', 'full review keeps opus')
+})

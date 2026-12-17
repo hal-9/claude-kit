@@ -114,7 +114,9 @@ export function workerProblem(tool, ti = {}) {
   if (tool === 'Agent' || tool === 'Task') return 'story-loop: a worker does not start agents; report back and the conductor delegates.'
   if (tool !== 'Bash') return null
   const command = String(ti.command ?? '')
-  if (WORKER_LOOP.test(command)) return 'story-loop: recording the run, committing and publishing are the conductor\'s; report what you did and the conductor records it.'
+  // Read-only walkthrough validation (`loop.mjs walkthrough --check`) writes nothing; workers may self-check before returning.
+  if (splitCommand(command).some(part => WORKER_LOOP.test(part) && !/\bloop\.mjs["']?\s+walkthrough\b[^\n;&|]*--check\b/.test(part)))
+    return 'story-loop: recording the run, committing and publishing are the conductor\'s; report what you did and the conductor records it.'
   if (splitCommand(command).some(part => new RegExp(CMD + String.raw`git\b` + GIT_OPTS + String.raw`\s+commit\b`).test(part))) return 'story-loop: workers do not commit; the conductor commits accepted work.'
   return null
 }
@@ -408,10 +410,10 @@ function main() {
   const refusedIn = parts.filter(([part]) => checkCommand(part)).map(([, dir]) => guardRoot(dir ?? cwd))
   const root = refusedIn.find(Boolean) ?? guardRoot(cwd)
   if (root) DENIED = { root, tool: input.tool_name ?? null, tool_use_id: input.tool_use_id ?? null }
-  if (event === 'PreToolUse' && input.tool_name === 'Bash' && !input.agent_id && /loop\.mjs["']?\s+(init|followup|continue|start)\b/.test(command)) {
+  if (event === 'PreToolUse' && input.tool_name === 'Bash' && !input.agent_id && (/loop\.mjs["']?\s+(init|followup|continue|start)\b/.test(command) || /loop\.mjs["']?\s+pass\b[^\n;&|]*--start\b/.test(command))) {
     const model = knownModel(input.session_id)
     const tokens = /loop\.mjs["']?\s+(init|followup|continue)\b/.test(command) && input.transcript_path ? startTokens(input.transcript_path) : null
-    const now = /loop\.mjs["']?\s+start\b/.test(command) && input.transcript_path ? startTokens(input.transcript_path, true) : null
+    const now = (/loop\.mjs["']?\s+start\b/.test(command) || /loop\.mjs["']?\s+pass\b[^\n;&|]*--start\b/.test(command)) && input.transcript_path ? startTokens(input.transcript_path, true) : null
     const notes = [model && !isConductorModel(model) ? untested(model) : null, tokens > HEAVY_START ? heavyStart(tokens) : null, now > HEAVY_NOW ? heavyNow(now) : null].filter(Boolean)
     if (notes.length) warn(notes.join('\n'))
   }

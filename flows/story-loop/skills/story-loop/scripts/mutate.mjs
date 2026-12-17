@@ -47,7 +47,7 @@ import { fileURLToPath } from 'node:url'
 import { GRAPH, findRoot, load, emit, update, headTree, runKey, opStart, opUpdate, opEnd, diffBase, baseName, isTestFile, worktreeEntries } from './loop.mjs'
 import { record, sanitizeOutput } from './diag.mjs'
 import { acquire, tryAcquire, release } from './lease.mjs'
-import { ADAPTERS, NODE_REPORTER, detectAdapter, parseReport, judge, settle, only, confirmKill } from './adapters.mjs'
+import { ADAPTERS, NODE_REPORTER, detectAdapter, parseReport, judge, settle, only, failFast, confirmKill } from './adapters.mjs'
 
 const COMMON = [
   [/===/, '!=='], [/!==/, '==='], [/(?<![=!])==(?!=)/, '!='], [/!=(?!=)/, '=='],
@@ -98,6 +98,17 @@ function parses(root, file, path) {
   if (!typescript) return null
   const out = typescript.transpileModule(readFileSync(path, 'utf8'), { fileName: file, reportDiagnostics: true, compilerOptions: { jsx: 'preserve', allowJs: true } })
   return !out.diagnostics.some(d => d.category === typescript.DiagnosticCategory.Error)
+}
+// Check a batch of Ruby probe files in one interpreter startup instead of spawning `ruby -c` per mutant.
+// Returns a Map<path, boolean|null>; falls back to single-file parses() if batch invocation fails.
+const RUBY_BATCH_CHECK = 'ARGV.each { |p| begin; RubyVM::InstructionSequence.compile_file(p); puts "1"; rescue SyntaxError; puts "0"; end }'
+function checkRubyBatch(paths) {
+  if (paths.length < 2) return null
+  const r = spawnSync('ruby', ['-e', RUBY_BATCH_CHECK, ...paths], { encoding: 'utf8', maxBuffer: 4 << 20 })
+  if (r.error || r.status !== 0) return null
+  const lines = String(r.stdout ?? '').trim().split('\n')
+  if (lines.length !== paths.length || !lines.every(l => l === '0' || l === '1')) return null
+  return new Map(paths.map((p, i) => [p, lines[i] === '1']))
 }
 // 0..n-1 in an order whose every prefix is spread over the range: both ends, the middle, then the
 // middles of the halves, and so on, down to every index.
@@ -330,19 +341,41 @@ async function main(argv) {
   }
   // Wall time and the budget include preparation (syntax checks), not only the test runs.
   const began = Date.now()
-  if (!opt.test || !opt.files.length) throw new Error("usage: mutate.mjs --test '<command>' [--adapter node|jest|vitest|rspec|exit] [--base ref] [--max n] [--timeout s] [--jobs n] [--weight n] [--budget s] [--link path] [--explore] <file>...")
+  if (!opt.plan && (!opt.test || !opt.files.length)) throw new Error("usage: mutate.mjs --test '<command>' [--adapter node|jest|vitest|rspec|exit] [--base ref] [--max n] [--timeout s] [--jobs n] [--weight n] [--budget s] [--link path] [--explore] <file>... | --plan <plan.json> [--jobs n] [--weight n] [--budget s] [--base ref] [--link path] [--explore]")
   for (const name of ['max', 'timeout', 'jobs', 'weight', 'budget'])
     if (opt[name] !== undefined && !(Number.isFinite(Number(opt[name])) && Number(opt[name]) > 0)) throw new Error(`--${name} needs a positive number, got "${opt[name]}"`)
   if (!Number.isInteger(Number(opt.jobs)) || Number(opt.jobs) > MAX_JOBS) throw new Error(`--jobs takes a whole number from 1 to ${MAX_JOBS}, got "${opt.jobs}"`)
   const weight = Number(opt.weight)
   if (!Number.isInteger(weight) || weight > capacity()) throw new Error(`--weight takes a whole number from 1 to the shared capacity ${capacity()}, got "${opt.weight}"`)
-  // What reads the runner's verdict: named, or recognised from the command; never assumed.
-  const adapter = opt.adapter ?? detectAdapter(opt.test) ??
-    fail(`say how to read this test command's results: --adapter ${ADAPTERS.join('|')}. A structured adapter needs the command to write its report to $STORY_LOOP_REPORT (see adapters.mjs); --adapter exit uses the exit code alone and rechecks every failure against clean code`)
-  ADAPTERS.includes(adapter) || fail(`--adapter is one of ${ADAPTERS.join(', ')}`)
+  // Build normalized plan entries: one entry for plain CLI mode, or N entries from --plan <json>.
+  // Every entry keeps its own test command, adapter, per-entry cap and files, while sharing one pool
+  // of disposable worktrees and deduplicating per-slot baselines across entries with the same command.
+  let rawEntries
+  if (opt.plan) {
+    let parsed
+    try { parsed = JSON.parse(readFileSync(resolve(opt.plan), 'utf8')) } catch (e) { fail(`cannot read --plan at ${opt.plan} (${e.message})`) }
+    if (!Array.isArray(parsed) || !parsed.length) fail('--plan must be a non-empty JSON array of { "test": "<cmd>", "files": ["<file>", …] }')
+    rawEntries = parsed.map((e, idx) => {
+      if (!e || typeof e !== 'object' || typeof e.test !== 'string' || !e.test.trim() || !Array.isArray(e.files) || !e.files.length)
+        fail(`--plan entry ${idx + 1} needs "test" (string) and non-empty "files" (array)`)
+      for (const n of ['max', 'timeout'])
+        if (e[n] !== undefined && !(Number.isFinite(Number(e[n])) && Number(e[n]) > 0)) fail(`--plan entry ${idx + 1}: ${n} needs a positive number`)
+      return { test: e.test, files: e.files.map(String), adapter: e.adapter ?? opt.adapter, max: e.max ?? opt.max, timeout: Number(e.timeout ?? opt.timeout) }
+    })
+  } else {
+    rawEntries = [{ test: opt.test, files: opt.files, adapter: opt.adapter, max: opt.max, timeout: Number(opt.timeout) }]
+  }
+  const entries = rawEntries.map(e => {
+    const adapter = e.adapter ?? detectAdapter(e.test) ??
+      fail(`say how to read this test command's results: --adapter ${ADAPTERS.join('|')}. A structured adapter needs the command to write its report to $STORY_LOOP_REPORT (see adapters.mjs); --adapter exit uses the exit code alone and rechecks every failure against clean code`)
+    ADAPTERS.includes(adapter) || fail(`--adapter is one of ${ADAPTERS.join(', ')}`)
+    return { ...e, adapter, fastTest: failFast(adapter, e.test) }
+  })
+  const allRequestedFiles = [...new Set(entries.flatMap(e => e.files))]
+  const primaryAdapter = entries.length === 1 ? entries[0].adapter : [...new Set(entries.map(e => e.adapter))].join('+')
   const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim()
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' })
-  for (const file of opt.files)
+  for (const file of allRequestedFiles)
     if (git('status', '--porcelain', '--', file).trim()) throw new Error(`${file} has uncommitted changes; commit first, mutants are judged on committed code`)
   const tree = headTree(root)
   // What every copy gets of the checkout's untracked files: .devloops worktree.entries, node_modules, --link.
@@ -367,9 +400,12 @@ async function main(argv) {
   const lane = laneBudget(laneName)
   // Earlier attempts' kills are history: every mutant of this tree runs (carriedKills says why).
   const carry = carriedKills(runNow, { tree })
-  opt.max = opt.max !== undefined ? Number(opt.max) : lane.max
-  const identity = { command: opt.test, adapter, tree, merge_base: base, base_name: runNow?.base ? baseName(runNow.base) : opt.base ?? 'origin/main',
-    runtime: { node: process.version, platform: `${process.platform}-${process.arch}` }, links: provision.map(e => `${e.path} (${e.mode})`), timeout_s: Number(opt.timeout) }
+  for (const e of entries) e.max = e.max !== undefined ? Number(e.max) : lane.max
+  const identity = entries.length === 1
+    ? { command: entries[0].test, adapter: entries[0].adapter, tree, merge_base: base, base_name: runNow?.base ? baseName(runNow.base) : opt.base ?? 'origin/main',
+        runtime: { node: process.version, platform: `${process.platform}-${process.arch}` }, links: provision.map(e => `${e.path} (${e.mode})`), timeout_s: entries[0].timeout }
+    : { plan: entries.map(e => ({ command: e.test, adapter: e.adapter, files: e.files, max: e.max, timeout_s: e.timeout })), adapter: primaryAdapter, tree, merge_base: base, base_name: runNow?.base ? baseName(runNow.base) : opt.base ?? 'origin/main',
+        runtime: { node: process.version, platform: `${process.platform}-${process.arch}` }, links: provision.map(e => `${e.path} (${e.mode})`) }
 
   // Scope: every changed file this runner can mutate. Changed files it cannot are named, not hidden.
   const changed = git('diff', '--name-only', '--diff-filter=AMR', '-z', base, 'HEAD').split('\0').filter(Boolean)
@@ -379,54 +415,81 @@ async function main(argv) {
   const outside = changed.filter(f => !mutable(f) && !isTestFile(f))
   const covered = []
   const unsupported = []
-  // The queue, in a stable order, with --max decided before any worktree or test exists.
+  // The queue, in a stable order, with each entry's --max decided before any worktree or test exists.
   const queue = []
-  for (const file of opt.files) {
-    const ext = extname(file)
-    if (!mutable(file)) { unsupported.push(file); console.log(`skip ${file} (test file or unsupported type)`); continue }
-    if (!laneAllows(lane, file)) { console.log(`skip ${file} (the ${lane.name} lane mutates ${lane.exts.join(' ')} only)`); continue }
-    // A symlink in the tree would write through into the real checkout (checked again in each copy).
-    if (git('ls-files', '-s', '--', file).startsWith('120000')) { unsupported.push(file); console.log(`skip ${file} (it resolves outside the disposable copy; mutating it would change the real file)`); continue }
-    let text
-    try { text = git('show', `HEAD:${file}`) } catch { unsupported.push(file); console.log(`skip ${file} (not in HEAD)`); continue }
-    covered.push(file)
-    const lines = text.split('\n')
-    for (const n of changedLines(git('diff', '-U0', base, 'HEAD', '--', file)))
-      for (const mutated of mutantsFor(lines[n - 1] ?? '', ext))
-        queue.push({ id: mutantId(file, n, mutated.trim()), file, line: n, from: lines[n - 1].trim(), to: mutated.trim(), ext, lines, mutated })
+  const entryRanges = []
+  for (const entry of entries) {
+    const startIdx = queue.length
+    for (const file of entry.files) {
+      const ext = extname(file)
+      if (!mutable(file)) { unsupported.push(file); console.log(`skip ${file} (test file or unsupported type)`); continue }
+      if (!laneAllows(lane, file)) { console.log(`skip ${file} (the ${lane.name} lane mutates ${lane.exts.join(' ')} only)`); continue }
+      // A symlink in the tree would write through into the real checkout (checked again in each copy).
+      if (git('ls-files', '-s', '--', file).startsWith('120000')) { unsupported.push(file); console.log(`skip ${file} (it resolves outside the disposable copy; mutating it would change the real file)`); continue }
+      let text
+      try { text = git('show', `HEAD:${file}`) } catch { unsupported.push(file); console.log(`skip ${file} (not in HEAD)`); continue }
+      if (!covered.includes(file)) covered.push(file)
+      const lines = text.split('\n')
+      for (const n of changedLines(git('diff', '-U0', base, 'HEAD', '--', file)))
+        for (const mutated of mutantsFor(lines[n - 1] ?? '', ext))
+          queue.push({ id: mutantId(file, n, mutated.trim()), file, line: n, from: lines[n - 1].trim(), to: mutated.trim(), ext, lines, mutated, entry })
+    }
+    entryRanges.push({ entry, start: startIdx, end: queue.length })
   }
   const outcomes = new Array(queue.length)
   const results = []
   // The files this call answers for are its units, claimed now, before the slow syntax checks: a newer call
   // for one of them replaces it, and a round back meanwhile makes this call stale instead of adopting the new attempt.
   if (runRoot) {
-    const ctx = opStart(runRoot, 'mutate', 'test_review', { files: opt.files, test: opt.test, adapter, requested_base: opt.base ?? null, merge_base: base, max: Number(opt.max), timeout_s: Number(opt.timeout) }, covered, startedFor)
+    const ctx = opStart(runRoot, 'mutate', 'test_review', { files: allRequestedFiles, test: entries.length === 1 ? entries[0].test : `plan(${entries.length})`, adapter: primaryAdapter, requested_base: opt.base ?? null, merge_base: base, max: entries.length === 1 ? entries[0].max : undefined, timeout_s: Number(opt.timeout) }, covered, startedFor)
     live = { runRoot, ctx, base, tree, results, identity }
   }
   const budgetEnds = opt.budget ? began + Number(opt.budget) * 1000 : Infinity
-  // The cap follows the diff. It is spent on mutants that parse (one that does not was never going
-  // to run a test, and the next candidate takes its place), and spread over the changed lines: one
+  // The cap follows the diff, per entry. It is spent on mutants that parse (one that does not was never
+  // going to run a test, and the next candidate takes its place), and spread over the changed lines: one
   // mutant for every line before any line gets a second, and within each round over the whole diff
   // (every file and hunk, its beginning, middle and end before what lies between), so a cap reached
   // in a long diff still samples all of it, not its top. Deterministic: the same diff, the same sample.
-  const seen = new Map()
-  const rounds = []
-  queue.forEach((m, i) => { const key = `${m.file}:${m.line}`, n = seen.get(key) ?? 0; seen.set(key, n + 1); (rounds[n] ??= []).push(i) })
-  const spread = rounds.flatMap(round => spreadOrder(round.length).map(k => round[k]))
   const runnable = []
   const scratch = mkdtempSync(join(tmpdir(), 'story-loop-syntax-'))
   try {
-    for (const i of spread) {
-      if (runnable.length >= Number(opt.max)) break
-      const m = queue[i], probe = join(scratch, `mutant${m.ext}`)
-      writeFileSync(probe, m.lines.with(m.line - 1, m.mutated).join('\n'))
-      m.valid = parses(root, m.file, probe)
-      if (m.valid === false) outcomes[i] = { ...row(m), outcome: 'invalid' }
-      else runnable.push(i)
+    let probeSeq = 0
+    for (const { entry, start, end } of entryRanges) {
+      const seen = new Map()
+      const rounds = []
+      for (let i = start; i < end; i++) {
+        const m = queue[i]
+        const key = `${m.file}:${m.line}`, n = seen.get(key) ?? 0
+        seen.set(key, n + 1); (rounds[n] ??= []).push(i)
+      }
+      const spread = rounds.flatMap(round => spreadOrder(round.length).map(k => round[k]))
+      // Batch-check Ruby candidates up front (one Ruby startup instead of spawning `ruby -c` per mutant).
+      const rubyIdxs = spread.filter(i => queue[i].ext === '.rb')
+      const rubyLimit = Number.isFinite(entry.max) ? Math.min(rubyIdxs.length, Math.max(entry.max * 2, 32)) : rubyIdxs.length
+      const rubyProbes = rubyIdxs.slice(0, rubyLimit).map(i => {
+        const m = queue[i], probe = join(scratch, `rb-${++probeSeq}.rb`)
+        writeFileSync(probe, m.lines.with(m.line - 1, m.mutated).join('\n'))
+        return [i, probe]
+      })
+      const rubyResults = checkRubyBatch(rubyProbes.map(([, p]) => p))
+      const rubyValid = new Map(rubyResults ? rubyProbes.map(([i, p]) => [i, rubyResults.get(p)]) : [])
+      let kept = 0
+      for (const i of spread) {
+        if (kept >= entry.max) break
+        const m = queue[i]
+        if (rubyValid.has(i)) m.valid = rubyValid.get(i)
+        else {
+          const probe = join(scratch, `mutant-${++probeSeq}${m.ext}`)
+          writeFileSync(probe, m.lines.with(m.line - 1, m.mutated).join('\n'))
+          m.valid = parses(root, m.file, probe)
+        }
+        if (m.valid === false) outcomes[i] = { ...row(m), outcome: 'invalid' }
+        else { runnable.push(i); kept++ }
+      }
+      for (let i = start; i < end; i++) if (!outcomes[i] && !runnable.includes(i)) outcomes[i] = { ...row(queue[i]), outcome: 'skipped', why: `over --max ${entry.max}` }
     }
   } finally { rmSync(scratch, { recursive: true, force: true }) }
   runnable.sort((a, b) => a - b)
-  for (const i of queue.keys()) if (!outcomes[i] && !runnable.includes(i)) outcomes[i] = { ...row(queue[i]), outcome: 'skipped', why: `over --max ${opt.max}` }
   if (carry.why) console.log(`nothing taken over from the earlier results: ${carry.why}`)
 
   const note = (kind, fields) => { if (live) record(live.runRoot, kind, fields) }
@@ -473,29 +536,44 @@ async function main(argv) {
     const todo = runnable.filter(i => !outcomes[i])
 
     if (slots.length) {
-      // Every slot proves on unmutated code that it runs green on its own and next to the others:
-      // a slot that fails here would turn its failures into fake kills.
-      note('mutate.baseline', { outcome: 'started', jobs: slots.length })
-      const began = Date.now()
-      const baselines = await Promise.all(slots.map(slot => { stats.baselines++; return runTests(opt.test, slot, Number(opt.timeout), stats) }))
-      const bad = baselines.findIndex(b => !healthy(adapter, b))
-      const baseline = baselines[bad] ?? baselines[0]
-      const how = bad < 0 ? 'ok' : baseline.error || [126, 127].includes(baseline.code) ? 'infra' : baseline.timedOut ? 'timeout'
-        : baseline.code === 0 ? 'no readable report or no tests' : 'failed'
-      note('mutate.baseline', { outcome: how, jobs: slots.length, slot: bad < 0 ? null : bad + 1, code: baseline.code ?? null, signal: baseline.signal ?? null, timed_out: Boolean(baseline.timedOut), elapsed_ms: Date.now() - began })
-      if (bad >= 0) {
-        const failures = (readReport(adapter, baseline.report)?.failures ?? []).map(({ name, kind }) => ({ name, kind }))
-        const log = keepLog('baseline_failed', { outcome: how, jobs: slots.length, slot: bad + 1, code: baseline.code ?? null, signal: baseline.signal ?? null, failures, missing: [...missing], output: baseline.out })
-        if (live) opEnd(live.runRoot, live.ctx, 'baseline_failed', `the unmutated baseline did not pass (${how}${slots.length > 1 ? ` in slot ${bad + 1} of ${slots.length}` : ''}); see ${log}`)
-        live = null
-        const parallel = slots.length > 1 ? ` With --jobs ${slots.length} the slots run at the same time: if they share a test database or a port, run again with --jobs 1.` : ''
-        const reportHint = how === 'no readable report or no tests' ? ` The ${adapter} adapter reads the report the command writes to $STORY_LOOP_REPORT; make the command write it.` : ''
-        // A test that is slow on clean code fails under load too, and turns mutant after mutant into infra: name it.
-        const slow = failures.filter(f => f.kind === 'timeout').map(f => f.name)
-        const named = slow.length ? ` ${slow.length === 1 ? 'A test' : `${slow.length} tests`} timed out on unmutated code: ${slow.join('; ')}. Make it faster or raise the per-test timeout; under load it fails on clean code and every mutant it covers ends inconclusive.`
-          : failures.length ? ` Failing on unmutated code: ${failedTests(adapter, baseline)}.` : ''
-        const missingHint = missing.size ? ` Listed in .devloops worktree.entries or --link, but not in this checkout, so not in the copy: ${[...missing].join(', ')}.` : ''
-        throw new Error(`the test command fails on unmutated code in the disposable copy (${how}); fix that first, or add the untracked files it needs to .devloops worktree.entries (or --link them).${named}${missingHint}${parallel}${reportHint}\n${baseline.out.slice(-1500)}`)
+      // Every slot that will run a test command proves on unmutated code that it runs green on its own
+      // and next to the others: a slot that fails here would turn its failures into fake kills.
+      // Entries that share the exact same test command share one baseline per slot, and a command with
+      // fewer mutants than slots only baselines (and runs on) that many slots.
+      const distinct = []
+      const cmdCounts = new Map()
+      for (const i of todo) {
+        const e = queue[i].entry
+        const key = `${e.adapter}\0${e.test}`
+        if (!cmdCounts.has(key)) distinct.push({ key, entry: e })
+        cmdCounts.set(key, (cmdCounts.get(key) ?? 0) + 1)
+      }
+      for (const slot of slots) slot.allowed = new Set()
+      for (const { key, entry: e } of distinct) {
+        const activeSlots = slots.slice(0, Math.min(slots.length, cmdCounts.get(key)))
+        note('mutate.baseline', { outcome: 'started', jobs: activeSlots.length, command: e.test })
+        const began = Date.now()
+        const baselines = await Promise.all(activeSlots.map(slot => { stats.baselines++; return runTests(e.test, slot, e.timeout, stats) }))
+        const bad = baselines.findIndex(b => !healthy(e.adapter, b))
+        const baseline = baselines[bad] ?? baselines[0]
+        const how = bad < 0 ? 'ok' : baseline.error || [126, 127].includes(baseline.code) ? 'infra' : baseline.timedOut ? 'timeout'
+          : baseline.code === 0 ? 'no readable report or no tests' : 'failed'
+        note('mutate.baseline', { outcome: how, jobs: activeSlots.length, slot: bad < 0 ? null : bad + 1, code: baseline.code ?? null, signal: baseline.signal ?? null, timed_out: Boolean(baseline.timedOut), elapsed_ms: Date.now() - began })
+        if (bad >= 0) {
+          const failures = (readReport(e.adapter, baseline.report)?.failures ?? []).map(({ name, kind }) => ({ name, kind }))
+          const log = keepLog('baseline_failed', { outcome: how, jobs: activeSlots.length, slot: bad + 1, code: baseline.code ?? null, signal: baseline.signal ?? null, failures, missing: [...missing], output: baseline.out })
+          if (live) opEnd(live.runRoot, live.ctx, 'baseline_failed', `the unmutated baseline did not pass (${how}${activeSlots.length > 1 ? ` in slot ${bad + 1} of ${activeSlots.length}` : ''}); see ${log}`)
+          live = null
+          const parallel = activeSlots.length > 1 ? ` With --jobs ${activeSlots.length} the slots run at the same time: if they share a test database or a port, run again with --jobs 1.` : ''
+          const reportHint = how === 'no readable report or no tests' ? ` The ${e.adapter} adapter reads the report the command writes to $STORY_LOOP_REPORT; make the command write it.` : ''
+          // A test that is slow on clean code fails under load too, and turns mutant after mutant into infra: name it.
+          const slow = failures.filter(f => f.kind === 'timeout').map(f => f.name)
+          const named = slow.length ? ` ${slow.length === 1 ? 'A test' : `${slow.length} tests`} timed out on unmutated code: ${slow.join('; ')}. Make it faster or raise the per-test timeout; under load it fails on clean code and every mutant it covers ends inconclusive.`
+            : failures.length ? ` Failing on unmutated code: ${failedTests(e.adapter, baseline)}.` : ''
+          const missingHint = missing.size ? ` Listed in .devloops worktree.entries or --link, but not in this checkout, so not in the copy: ${[...missing].join(', ')}.` : ''
+          throw new Error(`the test command fails on unmutated code in the disposable copy (${how}); fix that first, or add the untracked files it needs to .devloops worktree.entries (or --link them).${named}${missingHint}${parallel}${reportHint}\n${baseline.out.slice(-1500)}`)
+        }
+        for (const slot of activeSlots) slot.allowed.add(key)
       }
     }
 
@@ -506,13 +584,16 @@ async function main(argv) {
     }
     report()
 
-    // Each slot takes the next mutant, breaks its own copy of the file, runs, and puts it back.
-    let next = 0
+    // Each slot takes the next mutant whose test command it proved healthy, breaks its own copy of the file, runs, and puts it back.
+    const pending = [...todo]
     await Promise.all(slots.map(async slot => {
-      while (next < todo.length) {
+      while (true) {
         if (Date.now() > budgetEnds) return
-        const i = todo[next++]
+        const pos = pending.findIndex(idx => slot.allowed.has(`${queue[idx].entry.adapter}\0${queue[idx].entry.test}`))
+        if (pos < 0) return
+        const i = pending.splice(pos, 1)[0]
         const m = queue[i]
+        const { test: testCmd, fastTest, adapter: mAdapter, timeout: mTimeout } = m.entry
         const path = join(slot.worktree, m.file)
         const original = m.lines.join('\n')
         progress.running = [...progress.running.filter(x => x.slot !== slot.n), { slot: slot.n, mutant: `${m.file}:${m.line}`, to: m.to.slice(0, 80) }]
@@ -525,9 +606,9 @@ async function main(argv) {
           const began = Date.now()
           {
             stats.mutants++
-            const exec = await runTests(opt.test, slot, Number(opt.timeout), stats)
-            const first = readReport(adapter, exec.report)
-            let judged = judge(exec, adapter, first)
+            const exec = await runTests(fastTest, slot, mTimeout, stats)
+            const first = readReport(mAdapter, exec.report)
+            let judged = judge(exec, mAdapter, first)
             // One failing run can be a flaky test. A kill counts when the mutant fails again: the second run is a
             // kill itself, failing the same test (name and file) the same way (adapters.mjs confirmKill; the exit
             // adapter: fails again at all). The second run first asks for the failed tests alone: a real kill
@@ -536,19 +617,19 @@ async function main(argv) {
             // narrowed runs in a row that confirm nothing mean the filter does not fit: not tried again in this call.
             if (judged.outcome === 'killed') {
               const names = new Set((first?.failures ?? []).map(f => f.name))
-              const confirm = (exec, narrowed) => confirmKill(adapter, first, exec, readReport(adapter, exec.report), { narrowed })
-              const narrow = adapter !== 'exit' && stats.narrow_misses < 2 ? only(adapter, opt.test, [...names]) : null
+              const confirm = (exec, narrowed) => confirmKill(mAdapter, first, exec, readReport(mAdapter, exec.report), { narrowed })
+              const narrow = mAdapter !== 'exit' && stats.narrow_misses < 2 ? only(mAdapter, testCmd, [...names]) : null
               let held = false, why = null
               if (narrow) {
                 stats.mutants++; stats.narrowed++
-                const c = confirm(await runTests(narrow.command, slot, Number(opt.timeout), stats, narrow.env), true)
+                const c = confirm(await runTests(narrow.command, slot, mTimeout, stats, narrow.env), true)
                 held = c.confirmed
                 stats.narrow_misses = held ? 0 : stats.narrow_misses + 1
               }
               if (!held) {
                 stats.mutants++
-                const again = await runTests(opt.test, slot, Number(opt.timeout), stats)
-                if (adapter === 'exit') held = again.code !== 0 && again.code !== null
+                const again = await runTests(testCmd, slot, mTimeout, stats)
+                if (mAdapter === 'exit') held = again.code !== 0 && again.code !== null
                 else ({ confirmed: held, why } = confirm(again, false))
               }
               if (!held) judged = { outcome: 'inconclusive', why: `the mutant failed a test once, but a second run did not confirm it${why ? ` (${why})` : ''}: a flaky test, not a kill. Fix or quarantine the flaky test and run again` }
@@ -557,10 +638,10 @@ async function main(argv) {
             if (judged.recheck) {
               writeFileSync(path, original); restored = true
               stats.rechecks++; stats.baselines++
-              const clean = await runTests(opt.test, slot, Number(opt.timeout), stats)
-              judged = { ...settle(judged, healthy(adapter, clean)), rechecked: true }
+              const clean = await runTests(testCmd, slot, mTimeout, stats)
+              judged = { ...settle(judged, healthy(mAdapter, clean)), rechecked: true }
               // Which test failed on clean code is the lead to follow (seen: a test near its timeout under load).
-              const onClean = judged.outcome === 'infra' ? failedTests(adapter, clean) : ''
+              const onClean = judged.outcome === 'infra' ? failedTests(mAdapter, clean) : ''
               if (onClean) judged.why += `; failing on clean code: ${onClean}`
             }
             // A failing run of code nobody could check may be a parse error, not a test catching the change.
@@ -592,7 +673,7 @@ async function main(argv) {
 
   const byId = Object.fromEntries(results.map(r => [r.id, r.outcome]))
   const summary = { ...tally(byId), carried: 0, unsupported, tree,
-    stats: { adapter, slots: stats.slots, mutant_runs: stats.mutants, narrowed_runs: stats.narrowed, baseline_runs: stats.baselines, rechecks: stats.rechecks, peak_test_processes: stats.peak, waited_ms: stats.waited_ms, elapsed_ms: Date.now() - stats.began, max_rss_mb: Math.round(process.resourceUsage().maxRSS / 1024) } }
+    stats: { adapter: primaryAdapter, slots: stats.slots, mutant_runs: stats.mutants, narrowed_runs: stats.narrowed, baseline_runs: stats.baselines, rechecks: stats.rechecks, peak_test_processes: stats.peak, waited_ms: stats.waited_ms, elapsed_ms: Date.now() - stats.began, max_rss_mb: Math.round(process.resourceUsage().maxRSS / 1024) } }
   const label = { killed: 'killed  ', survived: 'SURVIVED', invalid: 'invalid ', timeout: 'timeout ', infra: 'infra   ', inconclusive: 'unclear ', unverified: 'UNVERIFIED', skipped: 'not run ', collection: 'collect ', build: 'build   ', no_tests: 'NO TESTS' }
   // Rows not run are counted per file with their reason, never printed one by one: the full rows are in the log.
   const notRun = new Map()
@@ -643,14 +724,27 @@ async function main(argv) {
         ...Object.fromEntries(Object.entries(byId).filter(([id]) => mine.has(fileOf(id)))) }
       const kinds = { ...Object.fromEntries(Object.entries(prev.kill_kinds ?? {}).filter(([id]) => !mine.has(fileOf(id)))),
         ...Object.fromEntries(results.filter(x => x.kill_kind && mine.has(x.file)).map(x => [x.id, x.kill_kind])) }
+      const coveredAll = [...new Set([...(prev.covered ?? []), ...covered.filter(f => mine.has(f))])]
+      // Carry forward file-level unmutatable waivers from earlier attempts ONLY when the file's
+      // git blob SHA at HEAD is byte-for-byte identical to when it was accepted.
+      const carriedWaivers = {}
+      for (const f of scope) {
+        if (coveredAll.includes(f) || prev.dispositions?.[f]) continue
+        const w = r.mutant_file_waivers?.[f]
+        if (!w?.sha || !w?.reason) continue
+        try {
+          if (git('rev-parse', `HEAD:${f}`).trim() === w.sha) carriedWaivers[f] = w.reason
+        } catch {}
+      }
+      if (Object.keys(carriedWaivers).length) console.log(`carried unchanged file waiver(s): ${Object.keys(carriedWaivers).join(', ')}`)
       const mutants = {
         ...tally(merged), tree, base, merge_base: base, run: ctx.run, attempt: ctx.attempt, scope, outside, outcomes: merged, kill_kinds: kinds,
         lane: lane.name, lane_skipped: laneSkipped, identity: { ...prev.identity, [ctx.op]: identity },
         carried: [], carried_from: null,
-        covered: [...new Set([...(prev.covered ?? []), ...covered.filter(f => mine.has(f))])],
+        covered: coveredAll,
         unsupported: [...new Set([...(prev.unsupported ?? []), ...unsupported])],
         // Reasons are keyed by stable mutant id on this tree: they stand for the same mutant whichever call ran it.
-        dispositions: prev.dispositions ?? {},
+        dispositions: { ...carriedWaivers, ...(prev.dispositions ?? {}) },
         logs: [...(prev.logs ?? []), log],
       }
       return { ...r, evidence: { ...r.evidence, mutants } }

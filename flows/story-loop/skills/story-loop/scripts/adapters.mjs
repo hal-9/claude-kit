@@ -158,6 +158,19 @@ export function only(adapter, command, names) {
   return null
 }
 
+// Stop the first mutant run on its first failing test: a surviving mutant still runs every test,
+// while a killed mutant exits at the first failure instead of running the rest of the suite, and
+// confirmKill confirms that exact failure in a narrowed second run. Never applied to baselines or
+// to commands with pipes/redirections.
+export function failFast(adapter, command) {
+  if (/[|;<>]|&(?!&)(?<!&&)/.test(command)) return command
+  if (adapter === 'rspec' && !/(?:^|\s)(?:--fail-fast|--no-fail-fast)(?:\s|=|$)/.test(command)) return `${command} --fail-fast`
+  if (adapter === 'jest' && !/(?:^|\s)(?:--bail|-b)(?:\s|=|$)/.test(command)) return `${command} --bail`
+  if (adapter === 'vitest' && !/(?:^|\s)--bail(?:\s|=|$)/.test(command)) return `${command} --bail 1`
+  if (adapter === 'bun' && !/(?:^|\s)--bail(?:\s|=|$)/.test(command)) return `${command} --bail`
+  return command
+}
+
 // What one run of the test command says about a mutant, before any clean recheck:
 //   { outcome, recheck, kill_kind, why }
 // recheck: true means the outcome holds only if the unmutated code, run again in the same
