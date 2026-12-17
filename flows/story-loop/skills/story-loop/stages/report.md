@@ -154,12 +154,19 @@ board opens it full screen from its *The change* card; it shows the code
 from git and the mutant outcomes per line, so the walkthrough holds only
 words and line numbers, never code.
 
-Start `story-loop:worker-sonnet` with: the path `LOOP diff` prints, the
+Start `story-loop:worker-sonnet` with: the path `LOOP diff` prints (or when
+`.start-story/<story>/walkthrough.json` already exists for an earlier commit on
+this branch, give it that file plus the delta patch from `LOOP diff --since
+<prev_commit>` so it updates only the affected chapters, notes and line numbers), the
 commands that print the fields it needs, one each: `LOOP json tasks` (the files
 and Test Steps each serves), `LOOP json findings`, `LOOP json evidence.mutants`,
 `LOOP json evidence.quality`, `LOOP json lane.hard` (it runs them; do not print
 them here, and do not hand it the whole state file), the path of the verify
-results and the build reports (the hypothesis that held, for a bug). It writes
+results and the build reports (the hypothesis that held, for a bug). Tell the
+worker to self-check its output with
+`LOOP walkthrough --check .start-story/<story>/walkthrough.json [--map .start-story/<story>/map.json]`
+(read-only, allowed for workers) before returning so schema and line-anchor
+errors are fixed in one pass. It writes
 `.start-story/<story>/walkthrough.json`:
 
 ```json
@@ -218,8 +225,8 @@ from the signed plan without a reason; fix what it names and run it again.
 After the retro, `LOOP ledger` lists what the catalog lacked (`gaps`); tell the
 human about one that shows in two or more runs, with the entry you would add
 to `.devloops/patterns.json`.
-It records the walkthrough for HEAD; after any new commit, write and record
-it again.
+It records the walkthrough for HEAD; after any new commit, update it from the
+delta (`LOOP diff --since <prev_commit>`) and record it again.
 
 `LOOP pass report` — refused unless the reviews' evidence covers HEAD, no
 finding is open, the PR is marked ready for HEAD and Copilot was asked, HEAD is

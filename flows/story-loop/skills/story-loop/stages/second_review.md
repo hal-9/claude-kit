@@ -57,13 +57,18 @@ and the ledger, and why:
 
 - `does not apply (recorded)`: the angle's own prompt limits it to paths this
   diff does not touch (its opening sentence "Only applies when the diff
-  touches <paths>", when that sentence is paths alone). The loop recorded the
+  touches <paths>", when that sentence is paths alone), or the request is a
+  test-only delta and the angle is a repo angle whose path condition does not
+  target tests (the independent reviewer and `standards` still review the new
+  tests). The loop recorded the
   angle's answer itself; do not start an agent for it. When the line says
   `does not apply, but its no-op is not on record: run it`, the recording
   failed: run that angle like the others.
 - `run on story-loop:angle-opus`: the normal case.
 - `run on story-loop:angle-sonnet`: in this repository the angle's findings
-  were rarely fixed (the line gives the count), and fewer than one a run. It
+  were rarely fixed (the line gives the count), and fewer than one a run — or
+  on a delta round, a repo angle (not `standards`) earned zero fixes across the
+  last several runs (it still runs on `angle-opus` for full reviews). It
   still runs, on the smaller model. A noisy angle that still earns a fix a run
   stays on `angle-opus`. Tell the retro: such an angle is rewritten or dropped by a human, and
   one that earns fixes again moves back by itself.

@@ -180,9 +180,12 @@ Treat a worker report as a claim to check.
 
 ## 5. Close the stage
 
-Every task accepted (`LOOP task <id> '{"status":"accepted","files":[…],"steps":[…]}'`:
-the `"files"` its diff changed and the `"steps"` it serves) → commit (atomic,
-signed, lint clean), then run the affected spec and Jest suites once, on the
+Every task accepted (`LOOP task <id> '{"status":"accepted","files":[…],"steps":[…]}'`,
+or one `LOOP batch` call for several) → commit (atomic,
+signed, lint clean). Before passing build, check every Test Step and every
+exclusion/fallback row in the signed contract against the committed diff and
+tests — catching a missing contract row here avoids an extra full cycle when the
+map runs at the report stage. Then run the affected spec and Jest suites once, on the
 committed code; failures go back to the tier that owns the code. When the
 contract recorded a verification plan, run each required check through the
 trusted runner on the committed code (`LOOP verification run <id>`): a
@@ -192,7 +195,7 @@ run once, through the runner: its passing record is that suite's run too. Run
 only the affected suites no check covers yourself. A worker's earlier red and
 green runs never stand in for either; lint and the mutation baselines run as
 before. (This saves the duplicate run by instruction; the runner records only
-what it ran.) Then `LOOP pass build "<n tasks, suites run>"` — refused while a
+what it ran.) Then `LOOP pass build "<n tasks, suites run>" --start quality` — refused while a
 task is not accepted, anything is uncommitted, or a required check has no
 passing record for this code.
 

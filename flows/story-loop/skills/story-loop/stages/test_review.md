@@ -5,6 +5,8 @@ source file with behaviour, run the mutants against the tests that cover it:
 
 ```bash
 node ${CLAUDE_SKILL_DIR}/scripts/mutate.mjs --test '<command running the covering tests>' [--adapter node|jest|vitest|rspec|bun|exit] [--link <untracked path>] <file>...
+# Two or more files with different covering tests: share one worktree pool and deduplicate baselines
+node ${CLAUDE_SKILL_DIR}/scripts/mutate.mjs --plan .start-story/<story>/mutate-plan.json --jobs 4
 ```
 
 **The runner's report decides, not its exit code.** A test command that exits
@@ -71,19 +73,28 @@ the tests share outside the checkout:
 If a slot's baseline fails, the call stops before any mutant counts; run it
 again with `--jobs 1`, never with fewer tests.
 
-**One call per source file, with its own covering spec.** A file's mutants
-need only the spec that covers it, not every spec the story touched: five
-spec files per mutant is five times the work. The lane's cap is per call, so
-one call per file gives every file the lane's full sample; put several files
-in one call only when they share exactly the same covering tests, and then
-they share one cap (raise `--max` to keep each file's sample). Run calls side
-by side only where the tests share nothing; calls whose tests use one shared
+**Use `--plan` when mutating 2+ files with different covering specs.** Write a
+JSON array `[{"test":"<covering spec command>","files":["app/a.rb"]}, …]` to
+`.start-story/<story>/mutate-plan.json` and run `mutate.mjs --plan <file>
+--jobs <n>` once. Every entry keeps its own covering tests and lane cap, while
+all entries reuse **one** pool of disposable worktrees (skipping repeated
+`git worktree add/remove` and redundant per-slot baselines when entries share a
+command, and running baselines only in as many slots as an entry has mutants).
+For single-file calls, pass `--test` directly as above. Run calls side by side
+only where the tests share nothing; calls whose tests use one shared
 database run one after the other, each with `--jobs 1`, because two calls'
 slots on one database fail each other by accident. For Rails, `--jobs 4` needs a test database per
 slot: the repo's `config/database.yml` names the test database with
 `<%= ENV['TEST_ENV_NUMBER'] %>`, and each slot's database exists
 (`TEST_ENV_NUMBER=2 bin/rails db:create db:schema:load RAILS_ENV=test`, for 2
 to 4). `/story-loop setup` warns when it is missing.
+
+`mutate.mjs` runs the first mutant run fail-fast (`--fail-fast` / `--bail`) on
+structured adapters (never on baselines), so killed mutants exit on the first
+failing test while survivors still run the full suite, and batches Ruby syntax
+checks into one interpreter call. Unmutatable file waivers recorded with
+`LOOP mutant accept <file> "<reason>"` carry forward automatically to later
+attempts when the file's `HEAD` blob is byte-for-byte unchanged.
 
 The board's test-review card shows a running call live: mutant n of m, killed
 and survived so far, what each slot runs now and the tail of the last run.

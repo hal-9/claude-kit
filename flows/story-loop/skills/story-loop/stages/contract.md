@@ -10,6 +10,13 @@
 Either way the result is a draft PR whose description has the same seven
 sections; every later stage reads only that.
 
+**Read linked PR discussions, not just their files.** Whenever the story, epic
+or an ADR links an open or recently merged PR (a prerequisite, stacked branch or
+ADR PR), read its review threads and conversation comments (`gh pr view <n>
+--comments` and review comments), not just its title and changed files. Design
+changes agreed in PR comments that are missed here turn into a full v2 rebuild
+hours later.
+
 **Before the sign-off, ask the advisor.** Once the description is drafted and
 before it goes to the human, start `story-loop:advisor-fable` with job
 `contract`, the story or issue text, the drafted description and the known

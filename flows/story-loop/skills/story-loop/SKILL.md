@@ -45,7 +45,11 @@ when this skill loaded). `LOOP status` prints every stage and which one is next.
 ## Rules that hold in every stage
 
 1. **The graph decides, the evidence passes.** `LOOP start <stage>` before
-   working on a stage, `LOOP pass <stage> "<one-line result>"` after. The
+   working on a stage, `LOOP pass <stage> "<one-line result>"` after. To save
+   conductor turns, combine sibling starts in one call (`LOOP start second_review
+   test_review verify`) or pass and open the next stage(s) atomically
+   (`LOOP pass quality "<result>" --start second_review test_review verify`;
+   if the pass fails, nothing starts). The
    script refuses any move the graph (`scripts/graph.json`) does not have, and
    refuses a pass whose evidence is missing, stale or incomplete — it says what
    is missing; fix that, never the message. Never edit `.start-story/` by hand.
@@ -121,10 +125,10 @@ when this skill loaded). `LOOP status` prints every stage and which one is next.
    `|` or a newline (the hook refuses two in one call). Records that come
    together (a triage's verdicts, a round's reviews, several `put`s) go in
    one call instead: `LOOP batch '[["finding","r1","parked","<why>"],["put","tasks","<json>"]]'`
-   takes `finding`, `put`, `note`, `review` and `angles`, runs them in order
+   takes `finding`, `put`, `task`, `note`, `review`, `angles`, `checks`, `quality` and `mutant`, runs them in order
    and stops at the first refusal, naming what landed. Every turn re-reads
    the whole conversation, so one call for eight verdicts is cheaper than
-   eight. Moves (`start`, `pass`, `back`, `wait`…) stay one per call. Under auto mode a
+   eight. Stage moves stay one call (`LOOP pass … --start …` and `LOOP start <s1> <s2>` are one call). Under auto mode a
    compound command runs without asking only when every part of it is
    allowed, and a chain that is denied half way leaves you guessing which step
    landed. When a permission prompt or the auto-mode classifier denies a
@@ -284,8 +288,11 @@ Once quality passes, `LOOP status` marks three stages with `>`.
 most runs back to build (5 of 7 rounds in the ledger so far), and a round back
 throws away the mutants' and the browser's work. So on attempt 1 start only the
 second review (with its angles); start test review and verify once its triage
-sends nothing back. From the second round on, start all three at once; the
-review covers what the `review scope:` line of `LOOP start second_review`
+sends nothing back. From the second round on, in `standard` start all three at
+once (`LOOP start second_review test_review verify`); in `heavy`, start
+`second_review` (and `test_review` if fast) first and launch `verify` once the
+review sends nothing back so a 15-minute browser pass is not discarded when the
+reviewer catches a regression in 2 minutes. The review covers what the `review scope:` line of `LOOP start second_review`
 says (`delta`: the change since the last complete review; `full`: the whole
 branch, blind, as the first time), never what you assume it to be. A story in the `light` lane may start all three at once from the
 start: its rounds are cheap.

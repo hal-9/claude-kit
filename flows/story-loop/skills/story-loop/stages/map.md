@@ -13,7 +13,12 @@ cost. The map is that review surface. It is written twice with one shape:
 `story-loop:advisor-fable` writes it, job `map`. Give it: the description (and
 for the built map the path `LOOP diff` prints, the path of the run's state
 `.start-story/active.json` to read `tasks` and `findings` from, and the planned
-map), and the output of `LOOP patterns`. Workers
+map), and the output of `LOOP patterns`. When `.start-story/<story>/map.json`
+already exists for an earlier commit on this branch (e.g. after a fix round),
+give it the existing `map.json` and the delta patch (`LOOP diff --since
+<prev_commit>`) instead of rebuilding from scratch: it reads only the files
+touched by the delta and updates the affected nodes, edges, flows, decisions
+and drift. Workers
 never get the catalog: it describes what was built, it does not steer it.
 
 `LOOP patterns` prints the catalog as an index, cut down to what can apply:

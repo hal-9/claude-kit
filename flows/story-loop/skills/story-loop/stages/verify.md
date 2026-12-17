@@ -94,7 +94,10 @@ Record the one that works: `LOOP put browser chrome|browseros|playwright`.
 
 **Before every `LOOP start verify`, in this session:** open the environment URL
 in that browser and confirm it is signed in (it did not land on a login page),
-and run the data set-up commands from the contract. A login wall found here is
+and run the data set-up commands from the contract. When any check plays media
+or loads signed external assets (e.g. CloudFront streams), confirm one signed
+asset URL succeeds in preflight too so the verifier is not wasted on missing
+secrets or unsigned media. A login wall or broken media preflight found here is
 fixed here, never handed to the verifier.
 
 ## The checks
@@ -185,14 +188,24 @@ this, checked by the script against the approved list and the request:
 - `environment` is the environment URL of the request, as printed.
 
 Hand the brief to a fresh `story-loop:verifier-opus` with nothing else;
-split a large matrix across several verifiers and merge their `results` into
-the one file. The verifier never writes data with JavaScript in the page; a
+when the matrix has 7+ checks that do not mutate conflicting global flags/state
+concurrently, split them across two parallel verifiers and merge their `results`
+into the one file (keeps each verifier's context short and cuts wall time). The verifier never writes data with JavaScript in the page; a
 check that needs data the set-up did not make is `blocked`, and you fix the
 set-up.
 
 ## Then you
 
-- Look at every screenshot yourself before believing a `pass`.
+- **Inspect every screenshot in a clean context, not this conversation.** Reading
+  10+ full-page PNGs into the conductor's long-lived session bloats every later
+  turn by tens of thousands of image tokens. Start one fresh
+  `story-loop:verifier-opus` (visual-audit mode, independent of the verifier
+  that captured them) given only the approved check list, `results.json`, and
+  the paths in `.start-story/<story>/evidence/`; it reads every screenshot and
+  reports in under 250 words whether each image matches its check and verdict,
+  flagging any layout overlap, missing element, broken asset, wrong page or
+  login wall. Only `Read` a specific screenshot in this session yourself when
+  the visual audit flags an anomaly (or when there are 1–2 screenshots total).
 - `LOOP pass verify "<n checks, browser>"`. The script refuses unless the
   results carry this attempt's request id, the code is still the committed
   code that request named, every approved check id is reported once and is
