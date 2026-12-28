@@ -103,3 +103,12 @@ test('.devloops: an error in it is a blocker, a doubt a warning, none at all is 
   assert.match(render(broken), /loop\.mjs config {3}\(\.devloops: does not read: line 3: a tab\)/)
   assert.equal(statusOf(With({ file: '.devloops', angles: [], problems: [{ level: 'warning', where: 'uiReview.run.readyUrl', what: 'is missing' }] }), '.devloops'), 'warning')
 })
+
+test('the compaction window is asked for under Claude Code only, and any spelling near 200k is fine', () => {
+  const at = env => statusOf(diagnose({ ...healthy(), env }), 'Compaction window')
+  assert.equal(at({ CLAUDECODE: '1' }), 'warning')
+  assert.equal(at({ CLAUDECODE: '1', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '700000' }), 'warning')
+  assert.equal(at({ CLAUDECODE: '1', CLAUDE_CODE_AUTO_COMPACT_WINDOW: '200' }), 'warning')
+  for (const v of ['200000', '200k']) assert.equal(at({ CLAUDECODE: '1', CLAUDE_CODE_AUTO_COMPACT_WINDOW: v }), 'ok')
+  assert.equal(at({}), 'ok')
+})

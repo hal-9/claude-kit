@@ -331,7 +331,7 @@ Hooks and scripts stop accidents and the plain spelling of a command. They read 
 | GitHub steps | `scripts/github.mjs` | ready, the Copilot request and its bounded wait, comments and replies, required CI, the report comment, issue drafts for lessons and cleanup; each recorded, so a retry reconciles |
 | Quality gate | `scripts/quality.mjs` | runs the lint commands it is given and reads the diff for signals; lane budgets are in `graph.json` |
 | Mutants | `scripts/mutate.mjs`, `scripts/adapters.mjs` | breaks changed lines one at a time in a throwaway worktree and reads the runner's report to attribute each failure |
-| Ledger | `scripts/ledger.mjs`, `.git/story-loop/ledger.jsonl` | one line per run, written at the retro and at `end` (a parked run writes none until it ends) |
+| Ledger | `scripts/ledger.mjs`, `.git/story-loop/ledger.jsonl` | one line per run, written at the retro and at `end` (a parked run writes one marked `parked`, replaced when it ends) |
 | Pattern catalog | `skills/story-loop/patterns.json` | the patterns and practices the map may name |
 | Notes | `.start-story/<story>/inbox.json`, `scripts/hook.mjs` | carries what you write on the board to the agent |
 | Setup check | `scripts/doctor.mjs` | prerequisites and their fixes |

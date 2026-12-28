@@ -15,7 +15,7 @@ import {
   SCHEMA, REVIEW_SCHEMA, storyProblem,
 } from '../skills/story-loop/scripts/loop.mjs'
 import { readLedger, summary, lessons, usage, ledgerFile, readHandled, ledgerEntry, stageDurations, typicalDurations } from '../skills/story-loop/scripts/ledger.mjs'
-import { signalsFor, HARD_PATH } from '../skills/story-loop/scripts/quality.mjs'
+import { signalsFor, bareComments, HARD_PATH } from '../skills/story-loop/scripts/quality.mjs'
 import { repo, withRun, PNG, B, ENV, META, LANE, greenEvidence } from './helpers.mjs'
 
 const LOOP = fileURLToPath(new URL('../skills/story-loop/scripts/loop.mjs', import.meta.url))
@@ -778,6 +778,16 @@ test('slop signals are read from added lines; a skipped test counts only in a te
     ['src/a.test.ts:1:skipped-test', 'src/a.test.ts:2:lint-disable'])
 })
 
+test('new comments are one signal per file, unless their block links a URL or a tool reads them', () => {
+  const flags = bareComments('app/a.rb', [[1, '# frozen_string_literal: true'], [3, '# Loads the user'], [4, '# and its roles'], [6, '  # upstream bug,'], [7, '  # see https://github.com/x/y/issues/1'],
+    [9, 'x = 1 # trailing'], [11, '# rubocop:disable Style/Foo'], [13, '"#{name}"'], [15, '# again']])
+  assert.deepEqual(Object.keys(flags), ['app/a.rb:bare-comment'])
+  assert.match(flags['app/a.rb:bare-comment'].text, /^2 new comments without a URL \(line 3, 15\), e\.g\. # Loads the user$/)
+  assert.deepEqual(bareComments('a.css', [[1, '#main { color: red }'], [2, '  --gap: 4px;'], [3, '* { margin: 0 }']]), {})
+  assert.deepEqual(bareComments('a.js', [[1, '/* global jQuery */']]), {})
+  assert.deepEqual(bareComments('README.md', [[1, '# Title']]), {})
+})
+
 test('the quality gate passes only with clean lint and every signal removed or accepted, for this exact code', () => {
   const { dir, git, commit } = repo()
   withRun(dir)
@@ -927,7 +937,9 @@ test('a run waiting on its reviewers parks and frees the checkout; continue brin
   assert.equal(parked.status, 0, parked.stderr)
   assert.match(parked.stdout, /parked at its review \(Anna to review\); this checkout is free[\s\S]*\/story-loop continue sc-1/)
   assert.ok(!existsSync(join(dir, '.start-story', 'active.json')))
-  assert.equal(readLedger(dir).length, 0, 'a parked run has not ended: no ledger line')
+  // the ledger has the parked run at once, not ended and not dropped; its retro's line replaces this one
+  assert.deepEqual(readLedger(dir).map(e => [e.story, e.ended, e.parked, e.stage]), [['sc-1', false, true, 'review']])
+  assert.match(summary(readLedger(dir)), / · parked /)
   const id = parkedRuns(dir)[0].run.id
   assert.deepEqual(parkedRuns(dir).map(e => [e.story, e.run.parked.why]), [['sc-1', 'Anna to review']])
 

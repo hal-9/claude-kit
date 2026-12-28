@@ -172,7 +172,12 @@ Treat a worker report as a claim to check.
    repeat a behaviour another test (or another layer) already proves.
    And what the quality gate will flag next: a linter switched off in place,
    a skipped test, a comment that justifies a shortcut. Return those now; a
-   workaround is fixed at its cause, not explained.
+   workaround is fixed at its cause, not explained. A comment without a URL
+   and a markdown file nobody asked for go too.
+   A report that names a **better fix** than the one it shipped is a decision,
+   not a note: when it fits the signed contract, return the task for it;
+   when it does not, record a `parked` finding with what it would cost. A small
+   diff is never the reason to keep a shortcut.
 4. Re-run the verification yourself when it is cheap or the report is vague.
 5. **Accept**, or **return** to the same or a higher tier with a precise list
    of defects. A report whose friction line is not "none" has its line copied

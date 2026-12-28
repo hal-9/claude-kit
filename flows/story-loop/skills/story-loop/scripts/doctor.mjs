@@ -24,6 +24,7 @@ export const system = {
     catch (error) { return { ok: false, out: `${error.stdout ?? ''}${error.stderr ?? ''}` } }
   },
   exists: existsSync,
+  env: process.env,
   read(file) { try { return readFileSync(file, 'utf8') } catch { return null } },
 }
 
@@ -90,6 +91,15 @@ export const CHECKS = [
     return why ? warning('config/database.yml names one test database for every slot',
       "Name the test database after <%= ENV['TEST_ENV_NUMBER'] %> (for example myapp_test<%= ENV['TEST_ENV_NUMBER'] %>), then create the slots: " +
       'for n in 2 3 4; do TEST_ENV_NUMBER=$n bin/rails db:create db:schema:load RAILS_ENV=test; done') : ok('named after TEST_ENV_NUMBER')
+  }],
+  // Measured on two runs: compacting near 200k instead of 365k takes about a third off the conductor's tokens.
+  ['Compaction window', 'the conductor pays its whole context again on every turn; its state is on disk, so compacting early loses nothing the run needs', s => {
+    const env = s.env ?? {}
+    if (!env.CLAUDECODE) return ok('not running under Claude Code')
+    const [, n, unit = ''] = String(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ?? '').trim().match(/^([\d.]+)([kM]?)$/) ?? []
+    const window = Number(n) * ({ k: 1e3, M: 1e6 }[unit] ?? 1)
+    return window >= 100_000 && window <= 250_000 ? ok(`${window / 1000}k tokens`) : warning(env.CLAUDE_CODE_AUTO_COMPACT_WINDOW ? `set to ${env.CLAUDE_CODE_AUTO_COMPACT_WINDOW}` : 'not set',
+      'Add "env": { "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "200000" } to .claude/settings.local.json in this repo and start a new session. It applies to every Claude Code session here.')
   }],
   ['Codex story-loop agents', 'a run conducted from Codex CLI delegates to these agents; Codex does not load the plugin\'s own', s => {
     if (!s.exists(CODEX_HOME)) return ok('Codex CLI not used here')

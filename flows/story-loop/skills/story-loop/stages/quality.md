@@ -18,6 +18,9 @@ as complexity come from them. It records, for this exact code tree:
   `lint-disable` (a linter or type checker switched off in place),
   `skipped-test` (skipped, pending or focused), `workaround-comment` (a comment
   that explains a shortcut instead of removing it: "for now", "hack", TODO),
+  `bare-comment` (one per file: new comments that link no URL; delete them, or
+  accept naming the repo rule or outside cause that needs them), `new-doc` (a
+  new markdown file; accept it naming the contract line that asks for it),
   `size` (the diff's code, test files not counted, is over the lane's
   budget), and `lane` (a story outside the `heavy` lane changes what the lane
   table calls hard to undo: a migration or schema file, or a path that plainly

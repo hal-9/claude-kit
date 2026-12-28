@@ -255,7 +255,8 @@ const heavyStart = tokens => `story-loop: this session starts at ${Math.round(to
 // ponytail: a fixed line, said to the human at a stage boundary (only they can compact). Measure per model's window if it misfires.
 const HEAVY_NOW = 200000
 const heavyNow = tokens => `story-loop: the conductor's context is at ${Math.round(tokens / 1000)}k tokens, and every turn from here pays that again. ` +
-  'A stage just ended, so this is a safe point to run /compact: the run\'s state is on disk and the loop reloads its rules after a compaction.'
+  'A stage just ended, so this is a safe point to run /compact: the run\'s state is on disk and the loop reloads its rules after a compaction. ' +
+  'To have it happen by itself, see "Compaction window" in the setup check (doctor.mjs).'
 
 // Returns why a delegation is refused during a run, or null. The plugin's own
 // workers carry their model in their definition; anything else must name one.

@@ -121,7 +121,7 @@ test('Cursor agents mirror agents/*.md under story-loop-<role>, on the chat\'s m
     assert.equal(body, claudeBody, `${role}: run node cursor/agents.mjs after changing agents/${claude}.md`)
     assert.match(head, new RegExp(`^name: story-loop-${role}$`, 'm'))
     assert.match(head, /^model: inherit$/m)
-    assert.equal(/^readonly: true$/m.test(head), /^tools:/m.test(claudeHead), role)
+    assert.equal(/^readonly: true$/m.test(head), /^tools: Read, Grep, Glob$/m.test(claudeHead), role)
     assert.doesNotMatch(head, /\((opus|sonnet|haiku|fable), /, `${role}: the description names no model`)
   }
 })

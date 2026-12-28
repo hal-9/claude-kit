@@ -2569,7 +2569,10 @@ function command(root, run, verb, args) {
     const why = args.join(' ').trim() || fail('usage: loop.mjs park "<what the review waits on>"')
     current(run) === 'review' && run.stages.review.status === 'waiting' && run.stages.review.waiting_on === 'reviewers' ||
       fail('only a review waiting on its reviewers parks: loop.mjs wait review reviewers "<what is open>" first')
-    const parked = withLock(root, () => { const was = load(root); const now = { ...was, parked: { at: new Date().toISOString(), why, pr: run.pr, activity: was.pr_activity ?? null } }; save(root, now); archive(root, now, { ledger: false }); return now })
+    const parked = withLock(root, () => { const was = load(root); const now = { ...was, parked: { at: new Date().toISOString(), why, pr: run.pr, activity: was.pr_activity ?? null } }; save(root, now)
+      // A PR can wait for weeks: the ledger has the run now, and the retro's later line replaces this one.
+      try { appendLedger(root, now) } catch (error) { console.error(`loop: the ledger line could not be written (${error.message}); the run is unaffected`) }
+      archive(root, now, { ledger: false }); return now })
     const left = Object.values(parked.ops ?? {})
     if (left.length) console.log(`${left.length} helper${left.length === 1 ? ' was' : 's were'} asked to stop (${left.map(o => o.kind).join(', ')}); start the wait again after continuing`)
     return console.log(`run ${parked.story} parked at its review (${why}); this checkout is free.\n` +

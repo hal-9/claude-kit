@@ -13,6 +13,8 @@
 //   lint-disable        a linter or type checker switched off in place
 //   skipped-test        a test skipped, pending or focused
 //   workaround-comment  a comment that explains a shortcut instead of removing it
+//   bare-comment        new comment lines in a file that link no URL (one signal per file)
+//   new-doc             a markdown file this change adds
 //   size                the diff's code (test files not counted) is larger than the lane the human signed off
 //   lane                a run outside the heavy lane changes what the lane table calls hard to undo (HARD_PATH)
 // and from what the diff takes out of the tests (a weakened test passes as easily as a fixed one):
@@ -46,6 +48,23 @@ const SIGNALS = [
   ['skipped-test', /\b(?:xit|xdescribe|xcontext|fit|fdescribe|fcontext)\b|\b(?:it|describe|context|test)\.(?:skip|only|todo)\b|^\s*(?:skip|pending)\s*(?:\(|['"`]|$)/, file => isTestFile(file)],
   ['workaround-comment', new RegExp(`${COMMENT}.*\\b(?:workaround|hack|for now|temporar(?:y|ily)|quick fix|TODO|FIXME|XXX)\\b`, 'i'), file => !DOC_FILE.test(file)],
 ]
+
+// Whole-line comments only, and not the ones a tool reads. A comment stays without a reason when its
+// block links a URL (an outside cause, like an upstream bug); anything else belongs in names, types or tests.
+// ponytail: a comment after code on the same line, and the body lines of a /* */ block, go unseen.
+const COMMENT_LINE = /^\s*(?:#(?=\s|$)|\/\/|\/\*|\{\/\*|<!--|-#|--\s)/
+const TOOL_COMMENT = /frozen_string_literal|\/\*\s*(?:globals?|exported|eslint)\b|\b(?:en)?coding:|\btyped:|shellcheck|prettier-ignore|@jsx|@vite|webpack[A-Z]|<reference\b|sourceMappingURL|#__PURE__/
+export function bareComments(file, lines) {
+  if (DOC_FILE.test(file)) return {}
+  const blocks = []
+  for (const [line, text] of lines) {
+    if (!COMMENT_LINE.test(text) || TOOL_COMMENT.test(text) || SIGNALS.some(([, pattern, applies]) => applies(file) && pattern.test(text))) continue
+    const last = blocks.at(-1)
+    if (last && last.end === line - 1) { last.end = line; last.text += `\n${text}` } else blocks.push({ start: line, end: line, text })
+  }
+  const bare = blocks.filter(b => !/https?:\/\//.test(b.text))
+  return bare.length ? { [`${file}:bare-comment`]: { kind: 'bare-comment', file, text: `${bare.length} new comment${bare.length === 1 ? '' : 's'} without a URL (line ${bare.map(b => b.start).join(', ')}), e.g. ${bare[0].text.trim().split('\n')[0].slice(0, 120)}` } } : {}
+}
 
 // Net loss of tests and assertions in one test file's -U0 diff: a changed assertion is one out and
 // one in, so only what the file loses counts. { "<file>:<kind>": { kind, file, text } }.
@@ -122,8 +141,11 @@ async function main(argv) {
       try { source = git('show', `${commit}:${file}`) } catch { continue }
       if (source.includes('\0')) continue // a binary file has no lines to read
       const lines = source.split('\n').map((text, i) => [i + 1, text]).filter(([n]) => wanted.has(n))
-      flags = { ...flags, ...signalsFor(file, lines) }
+      flags = { ...flags, ...signalsFor(file, lines), ...bareComments(file, lines) }
     }
+    // ponytail: every new markdown file is asked about; the gate cannot know which the contract named.
+    for (const file of git('diff', '--name-only', '--diff-filter=A', range).split('\n').filter(f => DOC_FILE.test(f) && !f.startsWith('.changeset/')))
+      flags[`${file}:new-doc`] = { kind: 'new-doc', file, text: 'new markdown file; keep it only if the contract asks for it' }
     // What the diff takes out of the tests. Folding a redundant test into another is fine and
     // is accepted with the test that still protects the behaviour; a quietly dropped one is not.
     for (const row of git('diff', '--name-status', '-M', range).split('\n').filter(Boolean)) {

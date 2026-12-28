@@ -58,7 +58,9 @@ LOOP put lessons '[{"id":"l1","pattern":"missing-empty-state","from":["r2","back
 - `check`: where the lesson belongs, the most reliable that fits —
   `lint` (a rule, with an error message that names the root-cause fix),
   `type`, `test` (a test or a test template), `api` (make the wrong thing
-  impossible to write: a helper, a banned call, a directory boundary),
+  impossible to write: a helper, a banned call, a directory boundary; a file
+  name such as `*.server.ts` or `*.hot.ts` carries a boundary both a lint rule
+  and an agent can read without opening the file),
   `tooling` (a script, a seed task or a `.devloops` recipe entry in the
   product repo: what a worker had to work out by hand), `review` (a judgement call no machine can make: a rule the standards
   reviewer reads, as a review aspect or a `.devloops` angle with its prompt),
@@ -77,7 +79,9 @@ Do not build the checks in this story's branch: they are their own change.
 Update `.start-story/feature-map.md` now for every `feature-map` lesson, and
 update `.start-story/test-map.md` for test-harness facts workers had to
 rediscover (RVM/env wrappers, spec auth/flag helpers, Capybara setup, fixture
-gotchas — both files are local, not part of the PR). `LOOP pass retro "<n lessons>"` — refused without
+gotchas — both files are local, not part of the PR). In both, delete every
+entry this run showed to be wrong or whose file no longer exists: a stale note
+misleads every later run. `LOOP pass retro "<n lessons>"` — refused without
 the friction list, or while a correction or a friction item has no lesson —
 writes the run's line to the ledger, friction counts included. Then run
 `LOOP ledger` and tell the human, shortest first: any pattern that now shows

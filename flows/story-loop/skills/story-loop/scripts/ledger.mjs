@@ -114,7 +114,7 @@ export function ledgerEntry(root, run, { ended = false, now = new Date().toISOSt
   const current = Object.keys(run.stages).find(id => !['passed', 'skipped'].includes(run.stages[id].status)) ?? null
   return {
     run: run.id ?? run.started_at, story: run.story, repo: run.repo ?? null, factory: VERSION, lane: run.lane?.lane ?? null,
-    started_at: run.started_at, recorded_at: now, ended, stage: current, pr: run.pr ?? null, pr_state: run.pr_state?.state ?? null,
+    started_at: run.started_at, recorded_at: now, ended, ...(run.parked ? { parked: true } : {}), stage: current, pr: run.pr ?? null, pr_state: run.pr_state?.state ?? null,
     stages: Object.fromEntries(Object.entries(run.stages).map(([id, s]) => [id, { status: s.status, rounds: s.rounds ?? 0, attempt: s.attempt ?? 1 }])),
     backs: (run.history ?? []).filter(h => h.to).map(h => ({ from: h.from, to: h.to, reason: h.reason, human: /^human:/i.test(h.reason ?? '') })),
     findings: count(findings, f => `${findingSource(f)}:${f.verdict}`),
@@ -294,7 +294,7 @@ export function versions(entries) {
 export function like(entries) {
   const by = new Map()
   for (const e of [...entries].sort((a, b) => String(a.started_at ?? '').localeCompare(String(b.started_at ?? '')))) {
-    const key = `${e.factory ?? 'unknown'} · ${e.lane ?? 'no lane'} · ${e.stage == null ? 'done' : 'dropped'}`
+    const key = `${e.factory ?? 'unknown'} · ${e.lane ?? 'no lane'} · ${e.stage == null ? 'done' : e.parked ? 'parked' : 'dropped'}`
     by.set(key, [...(by.get(key) ?? []), e])
   }
   const width = Math.max(...[...by.keys()].map(k => k.length))
