@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { changedRanges, walkthroughProblem, load, update, runDir } from '../skills/story-loop/scripts/loop.mjs'
-import { repo, withRun, boardFetch } from './helpers.mjs'
+import { repo, withRun, boardFetch, freePort } from './helpers.mjs'
 globalThis.fetch = boardFetch()
 
 const LOOP = fileURLToPath(new URL('../skills/story-loop/scripts/loop.mjs', import.meta.url))
@@ -84,7 +84,7 @@ test('the board serves the walkthrough with the code from git and the mutant out
   writeFileSync(file, JSON.stringify(valid()))
   assert.equal(cli(dir, 'walkthrough', file).status, 0)
   update(dir, r => ({ ...r, evidence: { ...r.evidence, mutants: { outcomes: { 'app.rb:12:abc123': 'survived' }, dispositions: { 'app.rb:12:abc123': 'cosmetic' } } } }))
-  const port = 44000 + (process.pid % 1000)
+  const port = await freePort()
   const server = spawn('node', [SERVER, '--root', dir, '--port', String(port), '--no-open'], { stdio: 'ignore' })
   t.after(() => server.kill())
   await wait(600)

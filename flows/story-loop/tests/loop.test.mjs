@@ -1287,8 +1287,8 @@ test('a browser pass stands when only tests were committed since, a review does 
   const deltaId = again.match(/review request: (\S+)/)[1]
   assert.notEqual(deltaId, reviewId)
   assert.match(again, /review scope: delta .*only tests changed/)
-  writeFileSync(join(dir, '..', 'review.json'), JSON.stringify({ schema: REVIEW_SCHEMA, request: deltaId, angles: [{ angle: 'delta', status: 'complete', findings: [] }] }))
-  assert.equal(cli(dir, 'review', 'codex', join(dir, '..', 'review.json'), '--request', deltaId).status, 0)
+  writeFileSync(join(dir, '..', `delta-${deltaId}.json`), JSON.stringify({ schema: REVIEW_SCHEMA, request: deltaId, angles: [{ angle: 'delta', status: 'complete', findings: [] }] }))
+  assert.equal(cli(dir, 'review', 'codex', join(dir, '..', `delta-${deltaId}.json`), '--request', deltaId).status, 0)
   assert.equal(answerFor(deltaId, 'angle-standards', 'standards').status, 0)
   const passed = cli(dir, 'pass', 'second_review', 'nothing found')
   assert.equal(passed.status, 0, passed.stderr)

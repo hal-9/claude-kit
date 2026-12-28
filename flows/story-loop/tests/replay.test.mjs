@@ -5,7 +5,7 @@ import { mkdirSync, writeFileSync, readdirSync, existsSync } from 'node:fs'
 import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { repo, boardFetch } from './helpers.mjs'
+import { repo, boardFetch, freePort } from './helpers.mjs'
 globalThis.fetch = boardFetch()
 import { newRun } from '../skills/story-loop/scripts/loop.mjs'
 import { recording, stateAt } from '../skills/story-loop/board/replay.mjs'
@@ -75,7 +75,7 @@ test('the replay server steps stage by stage and never writes into the repo', as
   const { dir } = repo()
   ended(dir)
   const own = readdirSync(join(dir, '.start-story'))
-  const port = 44000 + (process.pid % 1000)
+  const port = await freePort()
   const server = spawn('node', [SERVER, '--replay', 'sc-1', '--root', dir, '--port', String(port), '--no-open'], { stdio: 'ignore' })
   t.after(() => server.kill())
   await wait(700)

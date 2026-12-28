@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { load, update, gateProblems, staleStages, passProblem, opStart, opUpdate, opEnd, claimKey } from '../skills/story-loop/scripts/loop.mjs'
 import { publish } from '../skills/story-loop/scripts/publish.mjs'
-import { repo, withRun, greenEvidence, B } from './helpers.mjs'
+import { repo, withRun, greenEvidence, B, freePort } from './helpers.mjs'
 
 const script = name => fileURLToPath(new URL(`../skills/story-loop/scripts/${name}`, import.meta.url))
 const cli = (cwd, ...args) => spawnSync('node', [script('loop.mjs'), ...args], { cwd, encoding: 'utf8' })
@@ -200,7 +200,7 @@ test('the board shows the same gate decision as the publisher and the CLI', asyn
   ok(quality(dir, '--lint', 'true'))
   ok(cli(dir, 'pass', 'quality'))
   assert.equal(quality(dir, '--lint', 'exit 1').status, 1)
-  const port = 45000 + (process.pid % 1000)
+  const port = await freePort()
   const server = spawn('node', [fileURLToPath(new URL('../skills/story-loop/board/server.mjs', import.meta.url)), '--root', dir, '--port', String(port), '--no-open'], { stdio: 'ignore' })
   t.after(() => server.kill())
   await new Promise(r => setTimeout(r, 700))

@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { boardUrl, load, save } from '../skills/story-loop/scripts/loop.mjs'
-import { repo, withRun } from './helpers.mjs'
+import { repo, withRun, freePort } from './helpers.mjs'
 
 const LOOP = fileURLToPath(new URL('../skills/story-loop/scripts/loop.mjs', import.meta.url))
 const HOOK = fileURLToPath(new URL('../skills/story-loop/scripts/hook.mjs', import.meta.url))
@@ -20,7 +20,7 @@ test('waiting on the human starts the board when none runs, and the output ends 
   const { dir } = repo()
   withRun(dir)
   t.after(() => kill(dir))
-  const port = 46000 + (process.pid % 1000)
+  const port = await freePort()
   assert.equal(boardUrl(dir), null)
   const quiet = spawnSync('node', [LOOP, 'wait', 'contract', 'human', 'sign-off'], { cwd: dir, encoding: 'utf8' })
   assert.doesNotMatch(quiet.stdout, /board/i, 'the tests themselves start no board')
@@ -43,7 +43,7 @@ test('when the session stops on a stage that waits on the human, the hook shows 
   const { dir } = repo()
   withRun(dir, { owner: { session: 's1', heartbeat: Date.now() } })
   t.after(() => kill(dir))
-  const port = 47000 + (process.pid % 1000)
+  const port = await freePort()
   spawnSync('node', [LOOP, 'start', 'contract'], { cwd: dir })
   spawnSync('node', [LOOP, 'wait', 'contract', 'human', 'sign-off'], { cwd: dir, env: real(port) })
   const fire = () => spawnSync('node', [HOOK], { cwd: dir, encoding: 'utf8', input: JSON.stringify({ hook_event_name: 'Stop', session_id: 's1', cwd: dir }) })

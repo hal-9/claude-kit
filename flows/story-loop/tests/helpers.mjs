@@ -3,6 +3,7 @@
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { newRun, save, load, FRESH, subjectOf, runDir, REVIEW_SCHEMA } from '../skills/story-loop/scripts/loop.mjs'
@@ -96,5 +97,17 @@ export function boardFetch(raw = globalThis.fetch) {
     // One read of the page per board, shared: requests sent together still arrive together.
     if (!tokens.has(origin)) tokens.set(origin, raw(`${origin}/`).then(r => r.text()).then(t => t.match(/name="board-token" content="(\w+)"/)?.[1] ?? ''))
     return raw(url, { ...opts, headers: { ...opts.headers, 'x-board-token': await tokens.get(origin) } })
+  }
+}
+
+// A port nothing listens on, with the one after it free too. One guessed from the process id meets
+// whatever else runs on the machine; the range is below the ports the system hands out by itself.
+const canListen = port => new Promise(ok => {
+  const probe = createServer().once('error', () => ok(false)).listen(port, '127.0.0.1', () => probe.close(() => ok(true)))
+})
+export async function freePort() {
+  for (;;) {
+    const port = 20000 + Math.floor(Math.random() * 12000)
+    if (await canListen(port) && await canListen(port + 1)) return port
   }
 }

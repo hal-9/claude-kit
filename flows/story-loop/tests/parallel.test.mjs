@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { worktreeEntries, sharedTestDatabase, portsFor } from '../skills/story-loop/scripts/loop.mjs'
 import { appendLedger, readLedger, ledgerFile, localLedgerFile } from '../skills/story-loop/scripts/ledger.mjs'
-import { repo, withRun } from './helpers.mjs'
+import { repo, withRun, freePort } from './helpers.mjs'
 
 const LOOP = fileURLToPath(new URL('../skills/story-loop/scripts/loop.mjs', import.meta.url))
 const SERVER = fileURLToPath(new URL('../skills/story-loop/board/server.mjs', import.meta.url))
@@ -62,7 +62,7 @@ test('worktree entries come from .devloops, and a single test database is named'
 
 test('the board takes the port ports.json gives it, and the next free one when another board holds it', async t => {
   const { dir } = repo()
-  const port = 44000 + (process.pid % 1000)
+  const port = await freePort()
   const held = createServer().listen(port, '127.0.0.1')
   t.after(() => held.close())
   mkdirSync(join(dir, '.start-story'), { recursive: true })

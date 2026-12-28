@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { repo, withRun, PNG, ENV, META, boardFetch } from './helpers.mjs'
+import { repo, withRun, PNG, ENV, META, boardFetch, freePort } from './helpers.mjs'
 globalThis.fetch = boardFetch()
 import { mkdirSync } from 'node:fs'
 import { resultsFile, evidenceDir, runDir, load, update, addNote, readInbox, verifyRequest, verifyProblem, signoffApproval } from '../skills/story-loop/scripts/loop.mjs'
@@ -32,7 +32,7 @@ test('the explainer has only read tools, no MCP servers, and stops when the page
   const { dir, commit } = repo()
   withRun(dir)
   commit('a.txt', 'changed')
-  const port = 43000 + (process.pid % 1000)
+  const port = await freePort()
   const server = spawn('node', [SERVER, '--root', dir, '--port', String(port), '--no-open'], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, stdio: 'ignore' })
   t.after(() => server.kill())
   await wait(600)
@@ -84,8 +84,8 @@ async function stream(base) {
   const until = async (pattern, ms = 4000) => { for (let i = 0; i < ms / 50 && !pattern.test(state.text); i++) await wait(50); return pattern.test(state.text) }
   return { state, until, close: () => reader.cancel().catch(() => {}) }
 }
-async function board(t, dir, offset, env = process.env) {
-  const port = 44000 + offset + (process.pid % 1000)
+async function board(t, dir, env = process.env) {
+  const port = await freePort()
   const server = spawn('node', [SERVER, '--root', dir, '--port', String(port), '--no-open'], { env, stdio: 'ignore' })
   t.after(() => server.kill())
   await wait(600)
@@ -114,7 +114,7 @@ test('R6: the board counts a check only when the gate accepts it, and celebrates
   for (const id of ['a', 'b']) writeFileSync(join(evidenceDir(dir, run), `${id}.png`), PNG)
   const row = (id, more = {}) => ({ ...checks.find(c => c.id === id), verdict: 'pass', evidence: [`${id}.png`], ...META, ...more })
   const write = (id, rows) => writeFileSync(resultsFile(dir, run), JSON.stringify({ request: id, results: rows }))
-  const { base } = await board(t, dir, 3)
+  const { base } = await board(t, dir)
   const seen = async () => { const s = await snapshot(base); return { tested: s.tested, rows: s.results.map(r => [r.id, r.verdict, r.accepted, r.rejected]) } }
 
   // the reviewed reproduction: verify is blocked, results.json holds passes written for an old request
@@ -168,7 +168,7 @@ test('H22: a renamed file, and a name with spaces, are real paths the diff endpo
   writeFileSync(join(dir, 'new name.txt'), 'one\ntwo\n')
   writeFileSync(join(dir, 'tab\there.txt'), 'x\n')
   git('add', '.'); git('commit', '-qm', 'rename with an edit')
-  const { base } = await board(t, dir, 1)
+  const { base } = await board(t, dir)
   const events = await stream(base)
   t.after(events.close)
   assert.ok(await events.until(/"type":"snapshot"/))
@@ -185,7 +185,7 @@ test('H22: a renamed file, and a name with spaces, are real paths the diff endpo
 test('H23: results of the wrong shape, half-written files and broken notes never take the board down', async t => {
   const { dir } = repo()
   const run = withRun(dir, { checks: [{ id: 'a', step: 1 }] })
-  const { server, base } = await board(t, dir, 2)
+  const { server, base } = await board(t, dir)
   const events = await stream(base)
   t.after(events.close)
   assert.ok(await events.until(/"type":"snapshot"/))
@@ -219,7 +219,7 @@ test('the board answers a stage waiting on the human: yes, or no with what to do
   const { dir } = repo()
   withRun(dir)
   update(dir, r => { r.stages.contract.status = 'passed'; r.stages.build.status = 'passed'; r.stages.quality = { ...r.stages.quality, status: 'waiting', waiting_on: 'human', reason: 'accept the new size of 1058 lines?' }; return r })
-  const { base } = await board(t, dir, 4)
+  const { base } = await board(t, dir)
   // What the page rendered the question with: the run, the stage's attempt and the question's id.
   const { run } = await snapshot(base)
   const bound = { run: run.run_key, attempt: run.stages.quality.attempt, question_id: run.stages.quality.question_id }
@@ -247,7 +247,7 @@ test('the board steers the active run: pause and hold are queued or in effect, r
   const { dir } = repo()
   withRun(dir)
   update(dir, r => { r.stages.contract.status = 'passed'; r.stages.build.status = 'running'; return r })
-  const { base } = await board(t, dir, 10)
+  const { base } = await board(t, dir)
   const { run } = await snapshot(base)
   const send = payload => fetch(`${base}/api/directive`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ run: run.run_key, ...payload }) })
   assert.equal((await send({ kind: 'pause', run: 'old-run' })).status, 409)
@@ -272,7 +272,7 @@ test('an answer is bound to the question it answers: run, stage, attempt and que
   withRun(dir)
   const ask = reason => update(dir, r => { r.stages.contract.status = 'passed'; r.stages.build.status = 'passed'; r.stages.quality = { ...r.stages.quality, status: 'waiting', waiting_on: 'human', reason }; return r })
   ask('accept the new size of 1058 lines?')
-  const { base } = await board(t, dir, 6)
+  const { base } = await board(t, dir)
   const page = await fetch(`${base}/`)
   assert.equal(page.headers.get('x-frame-options'), 'DENY')
   assert.match(page.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/)
@@ -308,7 +308,7 @@ test('an answer at the contract is for the sign-off version the page showed, and
   const { dir } = repo()
   withRun(dir, { signoff: { revision: 2, asked: 2 } })
   update(dir, r => { r.stages.contract = { ...r.stages.contract, status: 'waiting', waiting_on: 'human', reason: 'sign-off' }; return r })
-  const { base } = await board(t, dir, 73)
+  const { base } = await board(t, dir)
   const shown = (await snapshot(base)).run
   const bound = { stage: 'contract', run: shown.run_key, attempt: shown.stages.contract.attempt ?? 1, question_id: shown.stages.contract.question_id }
   const send = payload => fetch(`${base}/api/answer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) })
@@ -338,7 +338,7 @@ test('the evidence route serves only real images inside the run\'s evidence fold
   // A real PNG header and end, over the size cap.
   writeFileSync(join(ev, 'huge.png'), Buffer.concat([PNG, Buffer.alloc(21 << 20), PNG.subarray(-12)]))
   writeFileSync(join(runDir(dir, run), 'up.png'), PNG)
-  const { base } = await board(t, dir, 7)
+  const { base } = await board(t, dir)
   const get = name => fetch(`${base}/evidence/${name}`)
 
   const ok = await get('ok.png')
@@ -380,7 +380,7 @@ test('at most two explainers run however many requests arrive during the auth ch
   withRun(dir)
   commit('a.txt', 'changed')
   const fake = slowClaude()
-  const { base } = await board(t, dir, 8, fake.env)
+  const { base } = await board(t, dir, fake.env)
   const ask = explainer(base)
 
   // Auth fails: the two that got a slot say so, the rest are turned away, nothing starts.
@@ -419,7 +419,7 @@ test('an explanation cancelled while the auth check runs starts nothing and hand
   withRun(dir)
   commit('a.txt', 'changed')
   const fake = slowClaude()
-  const { base } = await board(t, dir, 9, fake.env)
+  const { base } = await board(t, dir, fake.env)
   const ask = explainer(base)
   const gone = ask()
   gone.res.catch(() => {})
@@ -442,16 +442,17 @@ test('the board opens itself in the browser when no page connects, and not when 
   }
   const env = { ...process.env, PATH: `${fakes}:${process.env.PATH}` }
   const start = (port, ...extra) => { const s = spawn('node', [SERVER, '--root', repo().dir, '--port', String(port), ...extra], { env, stdio: 'ignore' }); t.after(() => s.kill()); return s }
-  const port = 45500 + (process.pid % 1000)
+  const port = await freePort()
 
   start(port, '--open-after', '0.5')
   await wait(1500)
   assert.equal(readFileSync(OPENED, 'utf8').trim(), `http://127.0.0.1:${port}`)
 
   rmSync(OPENED)
-  start(port + 1, '--open-after', '1')
+  const second = await freePort()
+  start(second, '--open-after', '1')
   await wait(400)
-  const res = await fetch(`http://127.0.0.1:${port + 1}/events`)
+  const res = await fetch(`http://127.0.0.1:${second}/events`)
   await wait(1200)
   await res.body.cancel()
   assert.equal(existsSync(OPENED), false)
@@ -459,7 +460,7 @@ test('the board opens itself in the browser when no page connects, and not when 
 
 test('before a run the board serves the setup check as data, to its own page only', async t => {
   const { dir } = repo()
-  const { base } = await board(t, dir, 70)
+  const { base } = await board(t, dir)
   const foreign = await fetch(`${base}/api/setup`, { method: 'POST', headers: { origin: 'https://evil.example' } })
   assert.equal(foreign.status, 403)
   assert.equal((await fetch(`${base}/api/setup`)).status, 404)
@@ -483,7 +484,7 @@ test('after the retro the board keeps showing the ended run, with what it learne
   mkdirSync(runDir(dir, run), { recursive: true })
   writeFileSync(join(runDir(dir, run), `run-${Date.now()}.json`), readFileSync(join(dir, '.start-story', 'active.json')))
   rmSync(join(dir, '.start-story', 'active.json'))
-  const { base } = await board(t, dir, 71)
+  const { base } = await board(t, dir)
   const shown = (await snapshot(base)).run
   assert.equal(shown.story, 'sc-1')
   assert.equal(shown.ended, true, 'the page knows the run ended and shows the follow-up')
@@ -504,7 +505,7 @@ test('the clock counts working time: waits and blocks pause it, the retro stops 
   const ev = (s, verb, stage) => JSON.stringify({ ts: at(s), kind: 'stage', verb, stage })
   const events = join(dir, '.start-story', 'events.jsonl')
   writeFileSync(events, [ev(0, 'start', 'build'), ev(10, 'wait', 'build'), ev(40, 'start', 'build'), ev(50, 'block', 'quality'), ev(55, 'block', 'quality'), ev(70, 'start', 'quality'), ev(80, 'pass', 'retro')].join('\n') + '\n')
-  const { base } = await board(t, dir, 72)
+  const { base } = await board(t, dir)
   const run = (await snapshot(base)).run
   assert.equal(run.paused_ms, 30_000 + 20_000, 'the wait and the block, counted once each')
   assert.equal(run.paused_since, at(80), 'stopped at the retro')
@@ -517,7 +518,7 @@ test('an unknown flag starts no board; a state the board cannot show answers 500
   assert.equal(spawnSync('node', [SERVER, '--bogus'], { encoding: 'utf8', timeout: 5000 }).status, 2)
   const { dir } = repo()
   withRun(dir)
-  const { server, base } = await board(t, dir, 31)
+  const { server, base } = await board(t, dir)
   writeFileSync(join(dir, '.start-story', 'events.jsonl'), '{"kind":"note","text":"kept"}\n{"kind":"no')
   const first = await (await fetch(`${base}/events`)).body.getReader().read()
   assert.match(new TextDecoder().decode(first.value), /"text":"kept"/)
@@ -557,7 +558,7 @@ test('the page asks nothing of the outside: its fonts are files beside it, serve
 
   const { dir } = repo()
   withRun(dir)
-  const { base } = await board(t, dir, 74)
+  const { base } = await board(t, dir)
   const font = await fetch(`${base}/fonts/${fonts[0]}`)
   assert.equal(font.status, 200)
   assert.equal(font.headers.get('content-type'), 'font/woff2')
@@ -568,7 +569,7 @@ test('the page asks nothing of the outside: its fonts are files beside it, serve
 test('the board takes "agree" on a finding: the human accepts the agent\'s call', async t => {
   const { dir } = repo()
   withRun(dir, { findings: [{ id: 'r1', source: 'angles', severity: 'major', title: 'fit count', verdict: 'parked', note: 'signed decision', impact: 'rare wrong count', fix_cost: 'one round' }] })
-  const { base } = await board(t, dir, 75)
+  const { base } = await board(t, dir)
   const post = body => fetch(`${base}/api/steer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
   const res = await post({ kind: 'agree', finding: 'r1', text: 'Agreed: leave it for now.' })
   assert.equal(res.status, 200, await res.clone().text())
