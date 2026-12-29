@@ -621,18 +621,17 @@ function cancelOps(run) {
   }
   return out
 }
-// `end` stops this checkout's board too. The board wrote its file itself, so a process that started
-// after the file only got its pid later. The root it was given, when it resolves, still catches a
-// copied checkout, whose file is newer than the board of the original.
+// `end` stops this checkout's board too: the one whose file names this checkout as its root. A copied
+// file names the original, and a file from before 0.42.3 names none; neither stops anything. A process
+// that started after the file was written only got the board's pid later.
 function stopBoard(root) {
-  let board = null, written = NaN, stopped = null
-  try { board = JSON.parse(readFileSync(boardFile(root), 'utf8')); written = statSync(boardFile(root)).mtimeMs } catch {}
+  let board = null, written = NaN, ours = false, stopped = null
+  try {
+    board = JSON.parse(readFileSync(boardFile(root), 'utf8')); written = statSync(boardFile(root)).mtimeMs
+    ours = realpathSync(board.root) === realpathSync(root)
+  } catch {}
   const { started, command } = processOf(Number.isInteger(board?.pid) && board.pid > 0 ? board.pid : 0)
-  const served = command.match(/ --root (\/.*?)(?= --[a-z]|$)/)?.[1]
-  let elsewhere = false
-  try { elsewhere = realpathSync(served) !== realpathSync(root) } catch {}
-  const wrote = started <= written + 2000
-  if (wrote && command.includes('board/server.mjs') && !elsewhere) { try { process.kill(board.pid, 'SIGTERM'); stopped = board.url } catch {} }
+  if (ours && started <= written + 2000 && command.includes('board/server.mjs')) { try { process.kill(board.pid, 'SIGTERM'); stopped = board.url } catch {} }
   rmSync(boardFile(root), { force: true })
   return stopped
 }
