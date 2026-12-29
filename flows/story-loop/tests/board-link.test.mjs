@@ -2,7 +2,7 @@
 // address, and the Stop hook shows it to them when a stage waits on them.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -90,7 +90,7 @@ test('end stops the board of its checkout and takes its address away', async t =
 for (const [name, given] of [
   ['a relative root, from another install', ({ base }) => { const old = join(base, 'old'); symlinkSync(SKILL, old); return { root: '.', install: old } }],
   ['a symlinked root with a space, whose first word is another directory', ({ dir, base }) => { symlinkSync(dir, `${base} link`); return { root: `${base} link` } }],
-  ['a root ps cannot print in this locale', ({ dir, base }) => { symlinkSync(dir, join(base, 'Müller')); return { root: join(base, 'Müller'), env: { ...process.env, LC_ALL: 'C' } } }],
+  ['a root ps prints escaped, by a user in another locale and time zone', ({ dir, base }) => { symlinkSync(dir, join(base, 'Müller')); return { root: join(base, 'Müller'), env: { ...process.env, LC_ALL: 'de_DE.UTF-8', TZ: 'Europe/Berlin' } } }],
 ]) test(`end stops a board started with ${name}`, async t => {
   const { dir } = repo()
   withRun(dir)
@@ -101,11 +101,19 @@ for (const [name, given] of [
   await until('the board exits', () => child.signalCode === 'SIGTERM')
 })
 
-test('end leaves the board of another checkout running, also when a reused pid makes it look like its own', async t => {
+// A's board file names the pid of B's board. A backdated file is older than that board, as after a
+// reused pid; a fresh one is newer, so only the root B's board was given tells them apart.
+const backdate = file => utimesSync(file, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000))
+for (const [name, args, old] of [
+  ['its absolute root, also when the file is newer than that board', b => ['--root', b], false],
+  ['a relative root', () => ['--root', '.'], true],
+  ['no root', () => [], true],
+]) test(`end leaves the board of another checkout running, started with ${name}`, async t => {
   const a = repo().dir, b = repo().dir
   withRun(a); withRun(b)
-  const { child, url } = await board(t, b, ['--root', b])
+  const { child, url } = await board(t, b, args(b))
   writeFileSync(boardJson(a), JSON.stringify({ url: 'http://127.0.0.1:1', port: 1, pid: child.pid }))
+  if (old) backdate(boardJson(a))
   const ended = end(a)
   assert.equal(ended.status, 0, ended.stderr)
   assert.doesNotMatch(ended.stdout, /board/)
@@ -115,18 +123,20 @@ test('end leaves the board of another checkout running, also when a reused pid m
   assert.equal(boardUrl(b), url)
 })
 
-for (const [name, file] of [
+for (const [name, file, { argv = [], old = false } = {}] of [
   ['is missing', () => null],
   ['does not parse', () => '{"url":'],
   ['names a process that is gone', () => ({ pid: spawnSync('true').pid })],
   ['names another program', sleeper => ({ pid: sleeper.pid })],
+  ['is older than a program that has the board\'s script among its arguments', sleeper => ({ pid: sleeper.pid }), { argv: [join(SKILL, 'board', 'server.mjs')], old: true }],
 ]) test(`end signals nothing when the board file ${name}`, async t => {
   const { dir } = repo()
   withRun(dir)
-  const sleeper = spawn('node', ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+  const sleeper = spawn('node', ['-e', 'setInterval(() => {}, 1000)', ...argv], { stdio: 'ignore' })
   t.after(() => sleeper.kill('SIGKILL'))
   const content = file(sleeper)
   if (content) writeFileSync(boardJson(dir), typeof content === 'string' ? content : JSON.stringify({ url: 'http://127.0.0.1:1', port: 1, ...content }))
+  if (old) backdate(boardJson(dir))
   const ended = end(dir)
   assert.equal(ended.status, 0, ended.stderr)
   assert.doesNotMatch(ended.stdout, /board/)

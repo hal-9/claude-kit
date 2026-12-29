@@ -604,28 +604,35 @@ export function opEnd(root, ctx, outcome, reason) {
   record(root, 'op.end', { kind: ctx.kind, op: ctx.op, stage: ctx.stage, attempt: ctx.attempt, outcome, reason, ownership_changed: changed,
     elapsed_ms: Date.now() - Date.parse(ctx.started_at) })
 }
-const commandOf = pid => { try { return execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return '' } }
+function processOf(pid) {
+  try {
+    const out = execFileSync('ps', ['-p', String(pid), '-o', 'lstart=', '-o', 'command='], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }, stdio: ['ignore', 'pipe', 'ignore'] })
+    return { started: Date.parse(`${out.slice(0, 24)} UTC`), command: out.slice(24).trim() }
+  } catch { return { started: NaN, command: '' } }
+}
 // `end` asks the helpers of the run it ends to stop. Only a process that still is
 // one of ours is signalled; whatever it had already done outside stays done.
 function cancelOps(run) {
   const out = []
   for (const [op, o] of Object.entries(run.ops ?? {})) {
-    const ours = /(mutate|quality|github|publish)\.mjs/.test(commandOf(o.pid))
+    const ours = /(mutate|quality|github|publish)\.mjs/.test(processOf(o.pid).command)
     if (ours) { try { process.kill(o.pid, 'SIGTERM') } catch {} }
     out.push({ op, kind: o.kind, pid: o.pid, signalled: ours })
   }
   return out
 }
-// `end` stops this checkout's board too. The pid may have gone to another program or to another
-// checkout's board since, so what ps shows decides. It prints the root unquoted, up to the next flag.
+// `end` stops this checkout's board too. The board wrote its file itself, so a process that started
+// after the file only got its pid later. The root it was given, when it resolves, still catches a
+// copied checkout, whose file is newer than the board of the original.
 function stopBoard(root) {
-  let board = null, stopped = null
-  try { board = JSON.parse(readFileSync(boardFile(root), 'utf8')) } catch {}
-  const command = Number.isInteger(board?.pid) && board.pid > 0 ? commandOf(board.pid) : ''
+  let board = null, written = NaN, stopped = null
+  try { board = JSON.parse(readFileSync(boardFile(root), 'utf8')); written = statSync(boardFile(root)).mtimeMs } catch {}
+  const { started, command } = processOf(Number.isInteger(board?.pid) && board.pid > 0 ? board.pid : 0)
   const served = command.match(/ --root (\/.*?)(?= --[a-z]|$)/)?.[1]
   let elsewhere = false
   try { elsewhere = realpathSync(served) !== realpathSync(root) } catch {}
-  if (command.includes('board/server.mjs') && !elsewhere) { try { process.kill(board.pid, 'SIGTERM'); stopped = board.url } catch {} }
+  const wrote = started <= written + 2000
+  if (wrote && command.includes('board/server.mjs') && !elsewhere) { try { process.kill(board.pid, 'SIGTERM'); stopped = board.url } catch {} }
   rmSync(boardFile(root), { force: true })
   return stopped
 }
