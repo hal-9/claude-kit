@@ -224,3 +224,31 @@ test('live scorer: a missing or unknown --case is refused before anything runs',
   assert.equal(await runLive({ only: '', out: tmpdir() }), 2)
   assert.equal(await runLive({ only: 'nope', out: tmpdir() }), 2)
 })
+
+test('the stand-in human answers as the board would, and a question it may not answer ends the run', async () => {
+  const { standIn } = await import(pathToFileURL(join(ROOT, 'evals', 'live', 'run.mjs')).href)
+  const L = await import(LOOP_URL)
+  const { repo, withRun } = await import('./helpers.mjs')
+  const { existsSync } = await import('node:fs')
+  const ask = (dir, reason) => { const run = L.load(dir); run.stages.contract = { ...run.stages.contract, status: 'waiting', waiting_on: 'human', reason }; L.save(dir, run); return run }
+
+  const yes = repo().dir
+  withRun(yes)
+  const run = ask(yes, 'sign-off, version 1')
+  const human = standIn(yes, 'sc-1', { hold: false, settle: 0 })
+  await human.tick(); await human.tick()
+  assert.equal(human.problem, null)
+  assert.deepEqual(human.asked, [{ stage: 'contract', question: 'sign-off, version 1' }])
+  const notes = L.readInbox(yes, run)
+  assert.equal(notes.length, 1, 'one answer per question, however often it is seen')
+  assert.deepEqual([notes[0].kind, notes[0].stage, notes[0].verdict, notes[0].signoff, notes[0].text], ['answer', 'contract', 'yes', 1, undefined])
+  assert.deepEqual(L.signoffApproval(yes, run), { via: 'board', verdict: 'yes', at: notes[0].ts })
+
+  const no = repo().dir
+  withRun(no)
+  ask(no, 'critical: skip test review?')
+  const strict = standIn(no, 'sc-1', { hold: false, settle: 0, accepts: (stage, q) => !/^critical:/.test(q) })
+  await strict.tick()
+  assert.deepEqual(strict.declined, { stage: 'contract', question: 'critical: skip test review?' })
+  assert.equal(existsSync(join(no, '.start-story', 'active.json')), false, 'the run is ended, so its session can end')
+})

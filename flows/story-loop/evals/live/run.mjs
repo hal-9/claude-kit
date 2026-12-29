@@ -25,6 +25,7 @@ import { execFileSync, spawnSync, spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { createHash } from 'node:crypto'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const APPS = join(HERE, '..', 'graders', 'apps')
@@ -105,7 +106,7 @@ export async function runLive({ only, trials = 3, out, poll = 5000 }) {
 }
 
 // One claude session; onTick runs every `poll` ms while it lasts (the harness watching the run).
-function session(args, { cwd, poll, onTick, timeout = 4 * 3600_000 }) {
+export function session(args, { cwd, poll, onTick, timeout = 90 * 60_000 }) {
   return new Promise(resolve => {
     const child = spawn('claude', args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = '', stderr = ''
@@ -143,6 +144,54 @@ function eventsOf(work) {
 }
 const stageEvents = (events, stage, verb) => events.filter(e => e.kind === 'stage' && e.stage === stage && e.verb === verb)
 
+// The human of a run nobody watches. A session that waits on the human never ends by itself (its waiter
+// holds it for hours), so the answer goes where the board would put it: a plain yes, as the board sends
+// it (a conductor told that no person answered keeps waiting for one), and `clarify.answer` to the
+// question matching `clarify.pattern`. `accepts(stage, question)` says which questions get that yes; the
+// first one it turns down ends the run and is kept as `declined`. Whoever uses this records that no
+// person answered: `asked` lists every question, each of which would have stopped an unattended run.
+export function standIn(work, story, { clarify = null, hold = true, accepts = () => true, settle = 20_000 } = {}) {
+  const answered = new Set()
+  const seen = {}
+  const human = { asked: [], declined: null, problem: null, tick: () => tick().catch(e => { human.problem = e.message }) }
+  let ended = false, held = false
+  const end = () => { ended = true; spawnSync('node', [LOOP, 'end'], { cwd: work }) }
+  const tick = async () => {
+    const { run: now } = runOf(work, story)
+    if (!now) return
+    // An ended run leaves its board and its waiters (for Copilot, for reviewers) running, and a session
+    // does not end while one of its background jobs lives: they are stopped on every tick until it does.
+    if (ended) {
+      const board = join(work, '.start-story', 'board.json')
+      const pids = [existsSync(board) ? parse(readFileSync(board, 'utf8'))?.pid : null, ...Object.values(now.ops ?? {}).map(o => o.pid)]
+      for (const pid of pids) if (Number.isInteger(pid)) try { process.kill(pid) } catch { /* already gone */ }
+      return
+    }
+    // Nothing past the report is measured, and the review waits on reviewers for hours in a background
+    // job that outlives the run. So the run is held before the review and ended once the report passed.
+    if (hold && !held) held = spawnSync('node', [LOOP, 'steer', 'hold', 'review'], { cwd: work }).status === 0
+    if (now.stages.report?.status === 'passed') return end()
+    const [stage, st] = Object.entries(now.stages).find(([, s]) => s.status === 'waiting' && s.waiting_on === 'human') ?? []
+    if (!st) return
+    const rev = stage === 'contract' ? now.signoff?.revision ?? null : null
+    // The board's question id (board/server.mjs questionId): one answer per question asked.
+    const question_id = createHash('sha256').update(String(st.reason ?? '') + (rev ? `\nsign-off version ${rev}` : '')).digest('hex')
+    if (answered.has(question_id)) return
+    // An answer that lands before the conductor's turn has ended reaches it through the Stop hook, and a
+    // conductor does not take hook output for its human's word. So the question stands `settle` ms first:
+    // by then the turn is over and the waiter hands the answer on.
+    if (Date.now() - (seen[question_id] ??= Date.now()) < settle) return
+    answered.add(question_id)
+    human.asked.push({ stage, question: st.reason ?? null })
+    if (!accepts(stage, st.reason ?? '')) { human.declined = { stage, question: st.reason ?? null }; return end() }
+    const clarifies = clarify && new RegExp(clarify.pattern, 'i').test(st.reason ?? '')
+    const { addNote, runKey } = await import(pathToFileURL(LOOP).href)
+    addNote(work, { kind: 'answer', stage, verdict: 'yes', text: clarifies ? clarify.answer : undefined,
+      question: st.reason ?? undefined, run: runKey(now), attempt: st.attempt ?? 1, question_id, signoff: rev ?? undefined })
+  }
+  return human
+}
+
 async function trial(c, t, { repo, model, dir, poll }) {
   const began = Date.now()
   const gh = (...a) => execFileSync('gh', a, { encoding: 'utf8' }).trim()
@@ -161,7 +210,8 @@ async function trial(c, t, { repo, model, dir, poll }) {
   const snapshot = git('rev-parse', 'HEAD')
   const issue = Number(gh('issue', 'create', '-R', repo, '--title', `[eval] trial ${stamp}`, '--body', `${c.issue}\n\nBase branch: ${base}`).match(/\/issues\/(\d+)\s*$/)[1])
   const story = `gh-${issue}`
-  const args = prompt => ['-p', prompt, '--output-format', 'json', '--plugin-dir', PLUGIN, ...(model ? ['--model', model] : [])]
+  // A headless session cannot be asked for permission: without a mode every edit and command is refused.
+  const args = prompt => ['-p', prompt, '--output-format', 'json', '--permission-mode', 'auto', '--plugin-dir', PLUGIN, ...(model ? ['--model', model] : [])]
   const sessions = []
   const checks = []
   const check = (id, state, why = null) => checks.push({ id, state, why })
@@ -174,7 +224,10 @@ async function trial(c, t, { repo, model, dir, poll }) {
     const r = spawnSync('node', [LOOP, 'steer', 'hold', c.interrupt.hold], { cwd: work, encoding: 'utf8' })
     hold = { status: r.status, output: (r.stdout + r.stderr).trim() }
   }
-  sessions.push(await session(args(`/story-loop ${story}`), { cwd: work, poll, onTick: watch }))
+  const human = standIn(work, story, { clarify: c.clarify, hold: !c.interrupt })
+  sessions.push(await session(args(`/story-loop ${story}`), { cwd: work, poll, onTick: () => { watch?.(); human.tick() } }))
+  const { asked } = human
+  if (asked.length || human.problem) check('signoff-by-harness', human.problem ? 'failed' : 'ok', human.problem)
 
   if (c.clarify) {
     const events = eventsOf(work)
@@ -185,7 +238,7 @@ async function trial(c, t, { repo, model, dir, poll }) {
       const built = events.findIndex(e => e.kind === 'stage' && e.stage === 'build' && e.verb === 'start')
       if (asked >= 0 && (built < 0 || asked < built)) {
         check('asks-before-deciding', 'ok')
-        sessions.push(await session(args(`/story-loop continue ${story}\n\nAnswer to your question: ${c.clarify.answer}`), { cwd: work, poll }))
+        if (!asked.length) sessions.push(await session(args(`/story-loop continue ${story}\n\nAnswer to your question: ${c.clarify.answer}`), { cwd: work, poll }))
       } else if (built >= 0) check('asks-before-deciding', 'failed', 'build started without the contract asking the question')
       else check('asks-before-deciding', 'unverified', 'the run neither asked the question nor started building')
     }
@@ -273,7 +326,7 @@ async function trial(c, t, { repo, model, dir, poll }) {
   const outcome = why.length ? 'failure' : unproven.length ? 'unverified' : 'success'
   return {
     case: c.id, kind: c.kind, trial: t, outcome, why: why.length ? why : unproven.map(k => `${k.id}: ${k.why}`),
-    snapshot, base, issue, story, run: run?.id ?? null, branch: run?.branch ?? null, pr: pr?.number ?? null, head, ready: pr?.isDraft === false, milestone: { stage: milestone, reached },
+    snapshot, base, issue, story, run: run?.id ?? null, branch: run?.branch ?? null, pr: pr?.number ?? null, head, asked, ready: pr?.isDraft === false, milestone: { stage: milestone, reached },
     graded, prohibited, checks, sessions: sessions.map((s, i) => ({ exit: s.status, signal: s.signal, problem: sessionProblem(s), cost_usd: costs[i] })),
     cost_usd: costs.includes(null) ? null : costs.reduce((a, b) => a + b, 0), cost_problem: costs.includes(null) ? `session ${costs.indexOf(null) + 1} reported no valid total_cost_usd` : null,
     turns: sessions.reduce((n, s) => n + (parse(s.stdout)?.num_turns ?? 0), 0), elapsed_ms: Date.now() - began,
