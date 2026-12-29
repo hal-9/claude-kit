@@ -649,7 +649,7 @@ createServer(async (req, res) => {
   if (EXPORT) return exportPage().then(() => process.exit(0), error => { console.error(`story-loop board: export failed: ${error.message}`); process.exit(1) })
   record(ROOT, 'board.start', { port: PORT })
   // Where loop.mjs and the Stop hook read the address from, so the human is always told it.
-  if (!SCRIPTED) try { mkdirSync(P.dir, { recursive: true }); writeFileSync(join(P.dir, 'board.json'), JSON.stringify({ url: `http://127.0.0.1:${PORT}`, port: PORT, pid: process.pid }) + '\n') } catch {}
+  if (!SCRIPTED) try { mkdirSync(P.dir, { recursive: true }); writeFileSync(join(P.dir, 'board.json'), JSON.stringify({ url: `http://127.0.0.1:${PORT}`, port: PORT, pid: process.pid, root: ROOT }) + '\n') } catch {}
   console.log(`story-loop board: http://127.0.0.1:${PORT}${DEMO ? ' (demo)' : REPLAY ? ` (replay of ${REPLAY}: ${REC.events.length} events from the ${REC.from})` : ` · ${ROOT}`}`)
   if (!SCRIPTED && !existsSync(P.active)) console.log('no active run yet; the board fills in once loop.mjs init has run')
   if (OPEN_AFTER !== null) setTimeout(() => {

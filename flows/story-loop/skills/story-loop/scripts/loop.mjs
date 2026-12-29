@@ -604,18 +604,36 @@ export function opEnd(root, ctx, outcome, reason) {
   record(root, 'op.end', { kind: ctx.kind, op: ctx.op, stage: ctx.stage, attempt: ctx.attempt, outcome, reason, ownership_changed: changed,
     elapsed_ms: Date.now() - Date.parse(ctx.started_at) })
 }
+function processOf(pid) {
+  try {
+    const out = execFileSync('ps', ['-p', String(pid), '-o', 'lstart=', '-o', 'command='], { encoding: 'utf8', env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' }, stdio: ['ignore', 'pipe', 'ignore'] })
+    return { started: Date.parse(`${out.slice(0, 24)} UTC`), command: out.slice(24).trim() }
+  } catch { return { started: NaN, command: '' } }
+}
 // `end` asks the helpers of the run it ends to stop. Only a process that still is
 // one of ours is signalled; whatever it had already done outside stays done.
 function cancelOps(run) {
   const out = []
   for (const [op, o] of Object.entries(run.ops ?? {})) {
-    let command = ''
-    try { command = execFileSync('ps', ['-p', String(o.pid), '-o', 'command='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) } catch {}
-    const ours = /(mutate|quality|github|publish)\.mjs/.test(command)
+    const ours = /(mutate|quality|github|publish)\.mjs/.test(processOf(o.pid).command)
     if (ours) { try { process.kill(o.pid, 'SIGTERM') } catch {} }
     out.push({ op, kind: o.kind, pid: o.pid, signalled: ours })
   }
   return out
+}
+// `end` stops this checkout's board too: the one whose file names this checkout as its root. A copied
+// file names the original, and a file from before 0.42.3 names none; neither stops anything. A process
+// that started after the file was written only got the board's pid later.
+function stopBoard(root) {
+  let board = null, written = NaN, ours = false, stopped = null
+  try {
+    board = JSON.parse(readFileSync(boardFile(root), 'utf8')); written = statSync(boardFile(root)).mtimeMs
+    ours = realpathSync(board.root) === realpathSync(root)
+  } catch {}
+  const { started, command } = processOf(Number.isInteger(board?.pid) && board.pid > 0 ? board.pid : 0)
+  if (ours && started <= written + 2000 && command.includes('board/server.mjs')) { try { process.kill(board.pid, 'SIGTERM'); stopped = board.url } catch {} }
+  rmSync(boardFile(root), { force: true })
+  return stopped
 }
 
 // ---- git -----------------------------------------------------------------------
@@ -2582,6 +2600,8 @@ function command(root, run, verb, args) {
     const ended = withLock(root, () => { const now = load(root); archive(root, now); return now })
     const left = Object.values(ended.ops ?? {})
     if (left.length) console.log(`${left.length} helper${left.length === 1 ? ' was' : 's were'} still working for it (${left.map(o => o.kind).join(', ')}) and asked to stop; anything one still reports is kept under .start-story/${ended.story}/stale/ and counts for nothing`)
+    const board = stopBoard(root)
+    if (board) console.log(`the board at ${board} was stopped`)
     return console.log(`run ${ended.story} ended; its record is kept in ${runDir(root, ended)}`)
   }
   // The review as an artifact: who reviewed which code under which request, and what they said.
