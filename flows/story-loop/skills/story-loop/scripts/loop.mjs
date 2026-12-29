@@ -604,18 +604,30 @@ export function opEnd(root, ctx, outcome, reason) {
   record(root, 'op.end', { kind: ctx.kind, op: ctx.op, stage: ctx.stage, attempt: ctx.attempt, outcome, reason, ownership_changed: changed,
     elapsed_ms: Date.now() - Date.parse(ctx.started_at) })
 }
+const commandOf = pid => { try { return execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return '' } }
 // `end` asks the helpers of the run it ends to stop. Only a process that still is
 // one of ours is signalled; whatever it had already done outside stays done.
 function cancelOps(run) {
   const out = []
   for (const [op, o] of Object.entries(run.ops ?? {})) {
-    let command = ''
-    try { command = execFileSync('ps', ['-p', String(o.pid), '-o', 'command='], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }) } catch {}
-    const ours = /(mutate|quality|github|publish)\.mjs/.test(command)
+    const ours = /(mutate|quality|github|publish)\.mjs/.test(commandOf(o.pid))
     if (ours) { try { process.kill(o.pid, 'SIGTERM') } catch {} }
     out.push({ op, kind: o.kind, pid: o.pid, signalled: ours })
   }
   return out
+}
+// `end` stops this checkout's board too. The pid may have gone to another program or to another
+// checkout's board since, so what ps shows decides. It prints the root unquoted, up to the next flag.
+function stopBoard(root) {
+  let board = null, stopped = null
+  try { board = JSON.parse(readFileSync(boardFile(root), 'utf8')) } catch {}
+  const command = Number.isInteger(board?.pid) && board.pid > 0 ? commandOf(board.pid) : ''
+  const served = command.match(/ --root (\/.*?)(?= --[a-z]|$)/)?.[1]
+  let elsewhere = false
+  try { elsewhere = realpathSync(served) !== realpathSync(root) } catch {}
+  if (command.includes('board/server.mjs') && !elsewhere) { try { process.kill(board.pid, 'SIGTERM'); stopped = board.url } catch {} }
+  rmSync(boardFile(root), { force: true })
+  return stopped
 }
 
 // ---- git -----------------------------------------------------------------------
@@ -2582,6 +2594,8 @@ function command(root, run, verb, args) {
     const ended = withLock(root, () => { const now = load(root); archive(root, now); return now })
     const left = Object.values(ended.ops ?? {})
     if (left.length) console.log(`${left.length} helper${left.length === 1 ? ' was' : 's were'} still working for it (${left.map(o => o.kind).join(', ')}) and asked to stop; anything one still reports is kept under .start-story/${ended.story}/stale/ and counts for nothing`)
+    const board = stopBoard(root)
+    if (board) console.log(`the board at ${board} was stopped`)
     return console.log(`run ${ended.story} ended; its record is kept in ${runDir(root, ended)}`)
   }
   // The review as an artifact: who reviewed which code under which request, and what they said.

@@ -365,7 +365,7 @@ Everything is plain Node with no dependencies. The build stage is adapted from [
 | A run started on an older version | It migrates on first use and keeps its history, but nothing is invented for it: evidence the old version did not record shows as not current. Run those checks again |
 | The board is empty | No run yet in that repo; it fills once the story starts |
 | Worker cards show only the conductor | Your Claude Code version does not pass worker ids to hooks; the run is unaffected |
-| You want to stop a run for good | `node <plugin>/skills/story-loop/scripts/loop.mjs end` in the repo; the run's record stays in `.start-story/<story>/` |
+| You want to stop a run for good | `node <plugin>/skills/story-loop/scripts/loop.mjs end` in the repo; it stops the board too, and the run's record stays in `.start-story/<story>/` |
 
 ## Tests and evals
 

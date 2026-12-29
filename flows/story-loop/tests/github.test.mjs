@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, chmodSync, existsSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -84,6 +84,20 @@ test('review-wait returns when a reviewer does something on the PR, and times ou
   assert.equal(load(root).pr_activity.decision, 'APPROVED')
   rules([{ ...activity([]), times: 99 }])
   await assert.rejects(gh.reviewWait(root, { minutes: 0.005, interval: 0.1 }), e => e.kind === 'timeout' && /loop\.mjs park/.test(e.message))
+})
+
+test('ending the run stops a review-wait that is still waiting', async t => {
+  const root = published()
+  rules([{ match: 'pr view 7 -R acme/app --json state,reviewDecision,reviews,comments', times: 99, stdout: JSON.stringify({ state: 'OPEN', reviewDecision: '', reviews: [], comments: [] }) }])
+  const child = spawn('node', [GITHUB, 'review-wait', '--minutes', '0.3', '--interval', '1'], { cwd: root, stdio: 'ignore' })
+  t.after(() => child.kill('SIGKILL'))
+  const closed = new Promise(ok => child.on('close', (code, signal) => ok([code, signal])))
+  const listed = () => Object.values(load(root).ops ?? {}).some(o => o.kind === 'review-wait' && o.pid === child.pid)
+  for (let i = 0; i < 100 && !listed(); i++) await new Promise(ok => setTimeout(ok, 50))
+  assert.ok(listed())
+  const ended = spawnSync('node', [LOOP, 'end'], { cwd: root, encoding: 'utf8' })
+  assert.equal(ended.status, 0, ended.stderr)
+  assert.deepEqual(await closed, [null, 'SIGTERM'])
 })
 
 test('waiting finds the Copilot review of exactly the published commit, across pages', async () => {

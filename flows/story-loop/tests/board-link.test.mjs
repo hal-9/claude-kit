@@ -2,8 +2,9 @@
 // address, and the Stop hook shows it to them when a stage waits on them.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { boardUrl, load, save } from '../skills/story-loop/scripts/loop.mjs'
@@ -53,4 +54,98 @@ test('when the session stops on a stage that waits on the human, the hook shows 
   // Workers at work, nobody asked: the address is still shown, as a place to follow along.
   const run = load(dir); run.stages.contract = { ...run.stages.contract, status: 'waiting', waiting_on: 'background' }; save(dir, run)
   assert.match(JSON.parse(fire().stdout).systemMessage, /^story-loop sc-1\. Follow the run on the board: http/)
+})
+
+const SKILL = fileURLToPath(new URL('../skills/story-loop', import.meta.url))
+const boardJson = dir => join(dir, '.start-story', 'board.json')
+const end = (cwd, env = process.env) => spawnSync('node', [LOOP, 'end'], { cwd, encoding: 'utf8', env })
+const until = async (what, ok) => { for (let i = 0; i < 100; i++) { if (ok()) return; await wait(50) } assert.fail(`timed out: ${what}`) }
+const gone = pid => { try { process.kill(pid, 0); return false } catch { return true } }
+// A board started by hand, with the arguments and from the install the test names.
+async function board(t, dir, root, install = SKILL) {
+  const port = await freePort()
+  const child = spawn('node', [join(install, 'board', 'server.mjs'), ...root, '--no-open', '--port', String(port)], { cwd: dir, stdio: 'ignore' })
+  t.after(() => child.kill('SIGKILL'))
+  await until('the board listens', () => boardUrl(dir))
+  return { child, url: `http://127.0.0.1:${port}` }
+}
+
+test('end stops the board of its checkout and takes its address away', async t => {
+  const { dir } = repo()
+  withRun(dir)
+  t.after(() => kill(dir))
+  const port = await freePort()
+  spawnSync('node', [LOOP, 'start', 'contract'], { cwd: dir })
+  spawnSync('node', [LOOP, 'wait', 'contract', 'human', 'sign-off'], { cwd: dir, env: real(port) })
+  const { pid } = JSON.parse(readFileSync(boardJson(dir), 'utf8'))
+  t.after(() => { try { process.kill(pid, 'SIGKILL') } catch {} })
+  const ended = end(dir)
+  assert.equal(ended.status, 0, ended.stderr)
+  assert.equal(existsSync(boardJson(dir)), false)
+  assert.match(ended.stdout, new RegExp(`^the board at http://127\\.0\\.0\\.1:${port} was stopped\nrun sc-1 ended; `))
+  await until('the board exits', () => gone(pid))
+})
+
+// Every case is this checkout's own board, however ps shows the root it was given.
+for (const [name, given] of [
+  ['a relative root, from another install', ({ base }) => { const old = join(base, 'old'); symlinkSync(SKILL, old); return { root: '.', install: old } }],
+  ['a symlinked root with a space, whose first word is another directory', ({ dir, base }) => { symlinkSync(dir, `${base} link`); return { root: `${base} link` } }],
+  ['a root ps cannot print in this locale', ({ dir, base }) => { symlinkSync(dir, join(base, 'Müller')); return { root: join(base, 'Müller'), env: { ...process.env, LC_ALL: 'C' } } }],
+]) test(`end stops a board started with ${name}`, async t => {
+  const { dir } = repo()
+  withRun(dir)
+  mkdirSync(join(dir, 'sub'))
+  const { root, install, env } = given({ dir, base: mkdtempSync(join(tmpdir(), 'sl-base-')) })
+  const { child } = await board(t, dir, ['--root', root], install)
+  assert.equal(end(join(dir, 'sub'), env).status, 0)
+  await until('the board exits', () => child.signalCode === 'SIGTERM')
+})
+
+test('end leaves the board of another checkout running, also when a reused pid makes it look like its own', async t => {
+  const a = repo().dir, b = repo().dir
+  withRun(a); withRun(b)
+  const { child, url } = await board(t, b, ['--root', b])
+  writeFileSync(boardJson(a), JSON.stringify({ url: 'http://127.0.0.1:1', port: 1, pid: child.pid }))
+  const ended = end(a)
+  assert.equal(ended.status, 0, ended.stderr)
+  assert.doesNotMatch(ended.stdout, /board/)
+  assert.equal(existsSync(boardJson(a)), false)
+  await wait(200)
+  assert.equal((await fetch(url)).status, 200)
+  assert.equal(boardUrl(b), url)
+})
+
+for (const [name, file] of [
+  ['is missing', () => null],
+  ['does not parse', () => '{"url":'],
+  ['names a process that is gone', () => ({ pid: spawnSync('true').pid })],
+  ['names another program', sleeper => ({ pid: sleeper.pid })],
+]) test(`end signals nothing when the board file ${name}`, async t => {
+  const { dir } = repo()
+  withRun(dir)
+  const sleeper = spawn('node', ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+  t.after(() => sleeper.kill('SIGKILL'))
+  const content = file(sleeper)
+  if (content) writeFileSync(boardJson(dir), typeof content === 'string' ? content : JSON.stringify({ url: 'http://127.0.0.1:1', port: 1, ...content }))
+  const ended = end(dir)
+  assert.equal(ended.status, 0, ended.stderr)
+  assert.doesNotMatch(ended.stdout, /board/)
+  assert.equal(existsSync(boardJson(dir)), false)
+  await wait(200)
+  assert.deepEqual([sleeper.exitCode, sleeper.signalCode], [null, null])
+})
+
+test('a run that parks keeps its board: only end stops it', async t => {
+  const { dir } = repo()
+  const run = withRun(dir)
+  for (const s of Object.values(run.stages)) s.status = 'passed'
+  run.stages.review = { ...run.stages.review, status: 'waiting', waiting_on: 'reviewers' }
+  run.stages.retro.status = 'pending'
+  save(dir, run)
+  const { url } = await board(t, dir, ['--root', dir])
+  const parked = spawnSync('node', [LOOP, 'park', 'Anna to review'], { cwd: dir, encoding: 'utf8' })
+  assert.equal(parked.status, 0, parked.stderr)
+  await wait(200)
+  assert.equal(boardUrl(dir), url)
+  assert.equal((await fetch(url)).status, 200)
 })
