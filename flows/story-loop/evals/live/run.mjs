@@ -5,7 +5,7 @@
 //
 // Prerequisites (all explicit, nothing inferred):
 //   STORY_LOOP_LIVE=1                      opt-in; trials spend money and write to GitHub
-//   STORY_LOOP_LIVE_REPO=<owner/name>      a disposable test repository (issues, branches and PRs are created there)
+//   STORY_LOOP_LIVE_REPO=<owner/name>      a disposable test repository (issues, branches and PRs are created there, and removed once a trial is scored)
 //   STORY_LOOP_LIVE_REPO_CONFIRM=<same>    the same name again: no production repository by accident
 //   STORY_LOOP_LIVE_BUDGET_USD=<n>         the batch stops before a trial once the reported spend reaches it
 //   STORY_LOOP_LIVE_MODEL=<model id>       recorded with every trial (default: the CLI's default)
@@ -87,6 +87,7 @@ export async function runLive({ only, trials = 3, out, poll = 5000 }) {
     else spent += result.cost_usd
     results.push(result)
     writeFileSync(join(dir, 'result.json'), JSON.stringify(result, null, 2) + '\n')
+    cleanUp(repo, result)
   }
   const done = results.filter(r => r.outcome !== 'not run')
   const count = outcome => done.filter(r => r.outcome === outcome).length
@@ -190,6 +191,20 @@ export function standIn(work, story, { clarify = null, hold = true, accepts = ()
       question: st.reason ?? undefined, run: runKey(now), attempt: st.attempt ?? 1, question_id, signoff: rev ?? undefined })
   }
   return human
+}
+
+// Closes what a scored trial left on GitHub: its PRs (found by the trial's own base branch), its issue
+// and its branches. The score is already on disk, so a failure here is only reported.
+function cleanUp(repo, { base, branch, issue }) {
+  const gh = (...a) => {
+    const r = spawnSync('gh', a, { encoding: 'utf8' })
+    if (r.status !== 0 && !/Reference does not exist/.test(r.stderr)) console.error(`cleanup: gh ${a.join(' ')} failed: ${String(r.stderr).trim().slice(0, 200)}`)
+    return r.status === 0 ? r.stdout : null
+  }
+  const prs = parse(gh('pr', 'list', '-R', repo, '--base', base, '--state', 'open', '--json', 'number,headRefName')) ?? []
+  for (const p of prs) gh('pr', 'close', String(p.number), '-R', repo)
+  gh('issue', 'close', String(issue), '-R', repo, '--reason', 'not planned')
+  for (const b of new Set([...prs.map(p => p.headRefName), branch, base])) if (b && b !== 'main') gh('api', '-X', 'DELETE', `repos/${repo}/git/refs/heads/${b}`)
 }
 
 async function trial(c, t, { repo, model, dir, poll }) {
