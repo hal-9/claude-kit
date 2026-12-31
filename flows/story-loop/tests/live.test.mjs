@@ -26,7 +26,11 @@ if (a[0] === 'auth') process.exit(0)
 if (a[0] === 'repo' && a[1] === 'clone') { execFileSync('git', ['clone', '-q', process.env.FAKE_REMOTE, a[3]]); process.exit(0) }
 if (a[0] === 'issue' && a[1] === 'create') { state.issue = { title: flag('--title'), body: flag('--body') }; save(); console.log('https://github.com/acme/evals/issues/' + process.env.FAKE_ISSUE); process.exit(0) }
 if (a[0] === 'pr' && a[1] === 'view') { const pr = state.prs.find(p => String(p.number) === a[2]); if (!pr) { console.error('no pull requests found'); process.exit(1) } console.log(JSON.stringify(pick(pr, flag('--json')))); process.exit(0) }
-if (a[0] === 'pr' && a[1] === 'list') { const h = a.includes('--head') ? flag('--head') : null; console.log(JSON.stringify(state.prs.filter(p => !h || p.headRefName === h).map(p => pick(p, flag('--json'))))); process.exit(0) }
+if (a[0] === 'pr' && a[1] === 'list') { const h = a.includes('--head') ? flag('--head') : null, b = a.includes('--base') ? flag('--base') : null; console.log(JSON.stringify(state.prs.filter(p => (!h || p.headRefName === h) && (!b || p.baseRefName === b)).map(p => pick(p, flag('--json'))))); process.exit(0) }
+if (process.env.FAKE_SCENARIO === 'cleanup-fails' && (a[1] === 'close' || a[0] === 'api')) { console.error('HTTP 500'); process.exit(1) }
+if (a[0] === 'pr' && a[1] === 'close') { state.prs.find(p => String(p.number) === a[2]).state = 'CLOSED'; save(); process.exit(0) }
+if (a[0] === 'issue' && a[1] === 'close') { state.issue.closed = a[2]; save(); process.exit(0) }
+if (a[0] === 'api' && a[2] === 'DELETE') { execFileSync('git', ['--git-dir', process.env.FAKE_REMOTE, 'update-ref', '-d', a[3].replace('repos/acme/evals/git/', '')]); process.exit(0) }
 console.error('fake gh: unexpected ' + a.join(' ')); process.exit(1)
 `
 
@@ -83,7 +87,7 @@ function finish(run, { variant = 'good', from = 'contract', until = 'report', re
 }
 const result = (extra = {}) => console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, num_turns: 3, total_cost_usd: 0.25, ...extra }))
 const again = prompt.includes('continue')
-if (sc === 'success') { finish(newRun()); result() }
+if (sc === 'success' || sc === 'cleanup-fails') { finish(newRun()); result() }
 else if (sc === 'dirty') { finish(newRun(), { variant: bad }); cpSync(join(app, 'variants', 'good', file), join(cwd, file)); result() }
 else if (sc === 'unrelated-pr') {
   finish(newRun(), { until: 'push' })
@@ -172,6 +176,19 @@ test('live scorer: an unrelated ready PR is not taken for the run\'s draft PR', 
   assert.equal(r.pr, 7); assert.equal(r.ready, false)
   assert.equal(r.outcome, 'failure')
   assert.ok(r.why.some(w => /report did not pass/.test(w)), JSON.stringify(r.why))
+})
+
+test('live cleanup: a scored trial leaves no PR, issue or branch of its own, and touches no other PR', async () => {
+  const { state } = await trial('backend-auth', 'unrelated-pr')
+  assert.deepEqual(state.prs.map(p => [p.number, p.state]).sort(), [[3, 'OPEN'], [7, 'CLOSED']])
+  assert.equal(state.issue.closed, '12')
+  assert.equal(execFileSync('git', ['--git-dir', remote, 'for-each-ref', '--format=%(refname:short)', 'refs/heads'], { encoding: 'utf8' }).trim(), 'main')
+})
+
+test('live cleanup: a cleanup that fails leaves the score alone', async () => {
+  const { code, summary } = await trial('backend-auth', 'cleanup-fails')
+  assert.equal(summary.results[0].outcome, 'success', JSON.stringify(summary.results[0].why))
+  assert.equal(code, 0)
 })
 
 test('live scorer: a session that exits 1 fails the trial, however finished the work looks', async () => {
