@@ -176,21 +176,23 @@ const waiting = () => {
   return t
 }
 const ANSWER = [{ angle: 'security', status: 'complete', findings: [] }]
+const stageFeed = dir => readFileSync(join(dir, '.start-story', 'events.jsonl'), 'utf8').trim().split('\n').map(JSON.parse)
+  .filter(e => e.kind === 'stage' && e.stage === 'second_review').map(e => e.verb)
 
 test('an answer during a background wait is recorded and sets second_review running again', () => {
   const t = atReview()
   ok(cli(t.dir, 'diagnostics', 'on'))
   ok(cli(t.dir, 'wait', 'second_review', 'background', 'codex is running'))
-  ok(t.answer('codex', ANSWER))
+  assert.match(ok(t.answer('codex', ANSWER)).stdout, /second_review is running again/)
   const run = load(t.dir), st = run.stages.second_review
   assert.equal(run.reviews.length, 1)
   assert.deepEqual([st.status, st.request.id, st.waiting_on, st.reason, st.card], ['running', t.id, undefined, undefined, undefined])
-  const feed = readFileSync(join(t.dir, '.start-story', 'events.jsonl'), 'utf8').trim().split('\n').map(JSON.parse)
-    .filter(e => e.kind === 'stage' && e.stage === 'second_review').map(e => e.verb)
-  assert.deepEqual(feed.slice(-2), ['wait', 'start'])
+  assert.deepEqual(stageFeed(t.dir).slice(-2), ['wait', 'start'])
   const moved = readEvents(diagDir(t.dir, run.story, run.id)).events.filter(e => e.kind === 'transition').at(-1)
   assert.deepEqual([moved.details.verb, moved.outcome, moved.attempt, moved.request, moved.details.from_status, moved.details.to_status],
     ['start', 'accepted', 1, t.id, 'waiting', 'running'])
+  ok(t.answer('angle-standards', [{ angle: 'standards', status: 'complete', findings: [] }]))
+  assert.equal(load(t.dir).reviewer, 'codex')
 })
 
 test('any other wait, a block or steering on second_review still refuses an answer', () => {
@@ -198,6 +200,7 @@ test('any other wait, a block or steering on second_review still refuses an answ
   const sibling = t => update(t.dir, r => { r.stages.verify.status = 'running'; return r })
   for (const [name, ...steps] of [
     ['waiting on the human', ['wait', 'second_review', 'human', 'critical: x']],
+    ['waiting on a reviewer', ['wait', 'second_review', 'copilot', 'x']],
     ['blocked', ['block', 'second_review', 'no reviewer']],
     ['pause in effect', background, ['steer', 'pause']],
     ['hold in effect', background, ['steer', 'hold', 'second_review']],
@@ -218,7 +221,11 @@ test('a hold on another stage, or a pause queued while the review runs, does not
   ok(held.answer('codex', ANSWER))
   const paused = atReview()
   ok(cli(paused.dir, 'steer', 'pause'))
+  const started_at = '2000-01-01T00:00:00.000Z'
+  update(paused.dir, r => { r.stages.second_review.started_at = started_at; return r })
+  const feed = stageFeed(paused.dir)
   ok(paused.answer('codex', ANSWER))
+  assert.deepEqual([load(paused.dir).stages.second_review.started_at, stageFeed(paused.dir)], [started_at, feed])
 })
 
 test('an answer for code changed during a background wait is refused and the wait stands', () => {
