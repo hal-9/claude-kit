@@ -60,6 +60,19 @@ test('a JS/TS conditional expression is forced each way, and nothing else with a
   assert.deepEqual(mutantsFor('const v = /\\/*/.test(s) ? x : y', '.js'), ['const v = /\\/*/.test(s) || true ? x : y', 'const v = /\\/*/.test(s) && false ? x : y'])
 })
 
+test('a JS/TS constant that is one regex literal is made to match nothing and everything', () => {
+  for (const ext of ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs']) assert.deepEqual(mutantsFor('const STYLE = /\\.css$/i', ext), ['const STYLE = /(?!)/i', 'const STYLE = /(?:)/i'], ext)
+  for (const [prefix, regex, suffix] of [
+    ['const X = ', '/a/', ''], ['export const X = ', '/a/', ''], ['let x = ', '/a/', ''], ['var x = ', '/a/', ''], ['  const X = ', '/a/', ''], ['const X = ', '/a/', ';'],
+    ['const SLASH = ', '/[/]/', ''], ['const URL = ', '/https?:\\/\\//', ''],
+  ]) assert.deepEqual(mutantsFor(`${prefix}${regex}${suffix}`, '.js'), [`${prefix}/(?!)/${suffix}`, `${prefix}/(?:)/${suffix}`], regex + prefix + suffix)
+  assert.deepEqual(mutantsFor('const YEAR = /\\d{4}/', '.js'), ['const YEAR = /\\d{5}/', 'const YEAR = /(?!)/', 'const YEAR = /(?:)/'])
+  assert.deepEqual(mutantsFor('const X = /(?:)/', '.js'), ['const X = /(?!)/'])
+  assert.deepEqual(mutantsFor('const v = a / b / c', '.js'), ['const v = a * b / c'])
+  assert.deepEqual(mutantsFor('const re = cond || /a/', '.js'), ['const re = cond && /a/'])
+  for (const [line, ext] of [['const ok = /a/.test(s)', '.js'], ['const re = f(/a/)', '.js'], ['const a = /x/, b = y', '.js'], ['const A: RegExp = /x/', '.ts'], ['const A = /x/ // note', '.js'], ['// const X = /a/', '.js'], ['const a = /* x */', '.js'], ['X = /a/', '.rb'], ['const X = /a/', '.rb']]) assert.deepEqual(mutantsFor(line, ext), [], line)
+})
+
 test('changedLines reads new-file line numbers from a -U0 diff', () => {
   assert.deepEqual(changedLines('@@ -3 +3,2 @@\n+a\n+b\n@@ -9,2 +10 @@\n+c\n@@ -20,3 +20,0 @@\n'), [3, 4, 10])
 })
@@ -103,6 +116,25 @@ test('a ternary is killed only by a check of both branches', () => {
   const weak = run(on)
   assert.deepEqual(weak.counts, [1, 1, 2])
   assert.match(weak.stdout, /SURVIVED calc\.mjs:1 .*\|\| true \?/)
+})
+
+test('a regex constant is killed only by a name it must match and one it must refuse', () => {
+  const run = cond => {
+    const { dir } = fixture('export const STYLE = /\\.css$/i\n', `import { STYLE } from './calc.mjs'\nif (${cond}) process.exit(1)\n`)
+    withRun(dir, { base: 'base' })
+    const r = mutate(dir, '--test', 'node check.mjs', 'calc.mjs')
+    assert.equal(r.status, 0, r.stderr)
+    const { killed, survived, total } = result(r.stdout)
+    return { stdout: r.stdout, counts: [killed, survived, total] }
+  }
+  const matches = "!STYLE.test('a.css')", refuses = "STYLE.test('a.mjs')"
+  assert.deepEqual(run(`${matches} || ${refuses}`).counts, [2, 0, 2])
+  const onlyMatches = run(matches)
+  assert.deepEqual(onlyMatches.counts, [1, 1, 2])
+  assert.match(onlyMatches.stdout, /SURVIVED calc\.mjs:1 .*->.*\/\(\?:\)\/i/)
+  const onlyRefuses = run(refuses)
+  assert.deepEqual(onlyRefuses.counts, [1, 1, 2])
+  assert.match(onlyRefuses.stdout, /SURVIVED calc\.mjs:1 .*->.*\/\(\?!\)\/i/)
 })
 
 test('--jobs runs mutants side by side in separate copies and reports exactly what one slot would', () => {
