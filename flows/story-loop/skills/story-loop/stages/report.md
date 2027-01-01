@@ -223,8 +223,9 @@ any code, and opens a component to see its lines. Read `stages/map.md`, start
 `.start-story/<story>/map.json`. The answer is usually on disk already, exactly
 as sent: `.start-story/<story>/answers/<agent id>.json`, named by the id the
 Agent tool returned for this map. Copy that file over `map.json`; write the map
-out yourself only when it is missing (not auto mode, another harness, an older
-Claude Code, or other text around the JSON). The map uses the ids of the one
+out yourself only when it is missing or still holds that agent's earlier answer
+(not auto mode, another harness, an older Claude Code, or other text around
+the JSON). The map uses the ids of the one
 that was signed, and says why wherever the build differs from it. A practice it
 marks `breaks` that nobody chose is a finding: record it (`"source":"map"`) and
 settle it like any other before the report.

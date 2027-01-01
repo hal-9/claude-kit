@@ -635,6 +635,15 @@ test('a review agent\'s structured answer is kept on disk exactly as sent', () =
   assert.equal(String(saved('a1')), again)
 })
 
+function nothingSaved(rows) {
+  for (const [name, input] of Object.entries(rows)) {
+    const root = runDirWith(owned())
+    assert.equal(fire(root, input).status, 0, name)
+    const nested = readdirSync(join(root, '.start-story'), { recursive: true }).filter(f => f.includes('/'))
+    assert.deepEqual(nested, [], name)
+  }
+}
+
 test('prose, a foreign answer, tool, agent or session, and a path for an id are not kept', () => {
   const rows = {
     prose: handback('advisor-fable', 'a1', 'Looks good.'),
@@ -650,12 +659,7 @@ test('prose, a foreign answer, tool, agent or session, and a path for an id are 
     'another session': { ...handback('advisor-fable', 'a1'), session_id: 'other' },
     'a path for an id': handback('advisor-fable', '../x'),
   }
-  for (const [name, input] of Object.entries(rows)) {
-    const root = runDirWith(owned())
-    assert.equal(fire(root, input).status, 0, name)
-    const nested = readdirSync(join(root, '.start-story'), { recursive: true }).filter(f => f.includes('/'))
-    assert.deepEqual(nested, [], name)
-  }
+  nothingSaved(rows)
 })
 
 const MAP = `{ "nodes":[ {"label" : "naïve — ünïcode ✓"} ],\n    "edges":[ ] }\n`
@@ -667,6 +671,7 @@ test('an advisor\'s map is kept on disk exactly as sent', () => {
     assert.equal(fire(root, handback(type, id, message)).status, 0)
     assert.deepEqual(readFileSync(join(root, '.start-story', 'sc-1', 'answers', `${id}.json`)), Buffer.from(message), id)
   }
+  assert.deepEqual(readdirSync(join(root, '.start-story', 'sc-1'), { recursive: true }).sort(), ['answers', 'answers/m1.json', 'answers/m2.json', 'answers/m3.json'])
 })
 
 test('a map is kept from an advisor of this run only, and only with both its lists', () => {
@@ -682,12 +687,7 @@ test('a map is kept from an advisor of this run only, and only with both its lis
     'nodes that are no list': advisor({ nodes: {}, edges: [] }),
     'edges that are no list': advisor({ nodes: [], edges: 'none' }),
   }
-  for (const [name, input] of Object.entries(rows)) {
-    const root = runDirWith(owned())
-    assert.equal(fire(root, input).status, 0, name)
-    const nested = readdirSync(join(root, '.start-story'), { recursive: true }).filter(f => f.includes('/'))
-    assert.deepEqual(nested, [], name)
-  }
+  nothingSaved(rows)
 })
 
 test('an answer that cannot be saved neither blocks the agent nor loses the feed line', () => {
