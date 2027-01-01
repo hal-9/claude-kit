@@ -56,6 +56,7 @@ test('a JS/TS conditional expression is forced each way, and nothing else with a
   assert.deepEqual(mutantsFor('  ? x', '.js'), ['  || true ? x', '  && false ? x'])
   for (const [line, ext] of [['const v = a?.b', '.js'], ['const v = a ?? b', '.js'], ['const f = (x?: string) => x', '.ts'], ['const v = b // c ? d : e', '.js'], ['const v = b /* c ? d : e */', '.js'], ['  /* c ? d : e', '.js'], ['v = a ? b : c', '.rb']]) assert.deepEqual(mutantsFor(line, ext), [], line)
   assert.deepEqual(mutantsFor('const v = /* c ? d : e */ a ? x : y', '.js'), ['const v = /* c ? d : e */ a || true ? x : y', 'const v = /* c ? d : e */ a && false ? x : y'])
+  assert.deepEqual(mutantsFor('v = a > b /* c */', '.js'), ['v = a >= b /* c */'])
   assert.deepEqual(mutantsFor('const v = /\\/*/.test(s) ? x : y', '.js'), ['const v = /\\/*/.test(s) || true ? x : y', 'const v = /\\/*/.test(s) && false ? x : y'])
 })
 
