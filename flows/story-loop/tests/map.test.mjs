@@ -85,6 +85,10 @@ test('what differs from the signed plan needs its reason', () => {
 
 test('a sign-off is short, names what it was chosen over, and needs the map outside the light lane', () => {
   assert.equal(signoffProblem(signoff()), null)
+  const heavy = { ...signoff(), lane: { lane: 'heavy', why: 'A new column.', flag: 'weekly_mail' }, risk: { blast_radius: 'medium', behavior: 'low', undo: 'high', evidence: 'low', sensitivity: 'low', novelty: 'low', dependencies: 'low' } }
+  heavy.decisions = [{ ...heavy.decisions[0], then: 'New accounts get no mail.', over_then: 'Every account gets mail until it opts out.' }]
+  assert.equal(signoffProblem(heavy), null, 'a whole heavy sign-off: the risk reading and what follows from each option')
+  assert.match(signoffProblem({ ...heavy, risk: undefined }), /the heavy lane reads the risk/)
   const long = signoff(); long.goals[0].text = 'x'.repeat(161)
   assert.match(signoffProblem(long), /one line/)
   const bare = signoff(); delete bare.decisions[0].over

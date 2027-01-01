@@ -48,8 +48,21 @@ export function storyId(input = '') {
   const issue = text.match(/^(?:gh-|#)(\d+)$/)?.[1] ?? (issueRepo(text) && text.match(/\/issues\/(\d+)\/?$/)[1])
   if (issue) return `gh-${issue}`
   const story = text.match(/^(?:sc-)?(\d+)$/) ?? text.match(/shortcut\.com\/[^/]+\/story\/(\d+)/)
-  return story ? `sc-${story[1]}` : null
+  if (story) return `sc-${story[1]}`
+  return /^task-[a-z0-9][a-z0-9-]{0,47}$/.test(text) ? text : null
 }
+// A run can also start from the human's own words, with no ticket: "add a dark mode toggle"
+// is task-add-a-dark-mode-toggle-<hash>. The same words give the same id, so init twice is one run.
+export function taskId(input = '') {
+  const text = String(input).trim()
+  if (!/\s/.test(text) || /^https?:\/\//i.test(text)) return null
+  // Words with no ASCII letter or digit in them ("修复 登录") keep only the hash.
+  const slug = text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32).replace(/-+$/, '')
+  return `task-${slug ? `${slug}-` : ''}${createHash('sha256').update(text).digest('hex').slice(0, 6)}`
+}
+// What a run starts from: words (anything with a space in it) are a task, even when they
+// mention a ticket or its link; everything else is a story or issue id, or its URL.
+const startId = input => /\s/.test(String(input).trim()) ? taskId(input) : storyId(input)
 // owner/name of a GitHub issue URL or a git remote URL, lowercased; null for anything
 // else. Parsed whole, never searched: the host must be github.com itself, the scheme,
 // port and user one git uses for it, and the path exactly one owner/name. A URL that
@@ -169,7 +182,7 @@ export function move(run, verb, stage, arg, reason, now = new Date().toISOString
       if (DONE.has(st.status) && groupOf(stage).includes(cur) && stage !== cur)
         fail(`"${stage}" already passed on this attempt; to run it again on the changed code: loop.mjs reopen ${stage} "<why>"`)
       mustBeCurrent()
-      Object.assign(st, { status: 'running', started_at: now, reason: undefined, waiting_on: undefined })
+      Object.assign(st, { status: 'running', started_at: now, reason: undefined, waiting_on: undefined, card: undefined })
       break
     case 'pass':
       st.status === 'running' || fail(`"${stage}" is ${st.status}, not running; start it first`)
@@ -198,7 +211,7 @@ export function move(run, verb, stage, arg, reason, now = new Date().toISOString
       arg === 'human' && !HUMAN_STAGES.includes(stage) && !/^critical:/i.test(reason) && !inEffect(next).length &&
         fail(`${stage} does not wait on the human. Decide with the advisor and go on: park a finding or a size question for the human review (the report lists it). ` +
           `Only what makes going on impossible or unsafe waits: wait ${stage} human "critical: <what>" (no browser reachable, the remote moved, a note that changes the contract)`)
-      Object.assign(st, { status: 'waiting', waiting_on: arg, reason })
+      Object.assign(st, { status: 'waiting', waiting_on: arg, reason, card: undefined })
       // The sign-off version the human was asked about: the contract passes only on that one.
       if (stage === 'contract' && arg === 'human' && next.signoff?.revision) next.signoff.asked = next.signoff.revision
       break
@@ -1702,15 +1715,47 @@ export function mapProblems(map, { ranges = null, exists = () => true, planned =
   return out.filter(Boolean)
 }
 
+// The risk of the change in seven readings, each low, medium or high. There is no overall level:
+// the seven are the reading, and the lane is the human's to judge against them.
+export const RISK = ['blast_radius', 'behavior', 'undo', 'evidence', 'sensitivity', 'novelty', 'dependencies']
+const LEVELS = ['low', 'medium', 'high']
+// What the heavy lane is for; a change that reads high on one of these is not a light one.
+const NOT_LIGHT = ['blast_radius', 'undo', 'sensitivity']
+function riskProblems(risk, lane) {
+  if (risk === undefined) return lane === 'heavy' ? [`risk: the heavy lane reads the risk: {${RISK.map(k => `"${k}":"low|medium|high"`).join(',')}}`] : []
+  if (!risk || typeof risk !== 'object' || Array.isArray(risk) || Object.keys(risk).length !== RISK.length || !RISK.every(k => LEVELS.includes(risk[k])))
+    return [`risk has exactly these readings, each ${LEVELS.join(', ')}: ${RISK.join(', ')}`]
+  const high = NOT_LIGHT.filter(k => risk[k] === 'high')
+  return lane === 'light' && high.length ? [`risk: ${high.join(', ')} ${high.length === 1 ? 'reads' : 'read'} high, which the light lane does not plan for: propose standard or heavy, or correct the reading`] : []
+}
+
+// A question to the human as a card: where the work stands for someone who forgot it, and
+// two to four options that each say what happens after them, one of them the step the agent would take.
+//   {"stands":"…","options":[{"label":"Keep the column","then":"…","default":true},{"label":"Drop it","then":"…"}]}
+export function cardProblem(card) {
+  if (!card || typeof card !== 'object' || Array.isArray(card)) return 'the card is one JSON object: {"stands":"…","options":[{"label":"…","then":"…","default":true},…]}'
+  if (!short(card.stands, 300)) return 'the card needs "stands": where the work stands, for someone who forgot it, at most 300 characters'
+  const o = card.options
+  if (!Array.isArray(o) || o.length < 2 || o.length > 4) return 'the card has two to four options'
+  for (const [i, x] of o.entries()) if (!short(x?.label, 40) || !short(x.then, 200)) return `option ${i + 1} needs a label (at most 40 characters) and "then": what happens after it (at most 200)`
+  if (new Set(o.map(x => x.label.trim().toLowerCase())).size !== o.length) return 'two options have the same label'
+  if (o.filter(x => x.default === true).length !== 1) return 'exactly one option is the default: the step you would take ("default": true)'
+  return null
+}
+
 // A decision names what was chosen and what it was chosen over: without the alternative
 // there is nothing to judge.
-function decisionsProblems(decisions, max = 8) {
+// On a sign-off each option may say what follows from it ("then", "over_then"): the heavy lane,
+// where every decision is put to the human one by one, requires both.
+function decisionsProblems(decisions, max = 8, after = false) {
   if (!Array.isArray(decisions) || decisions.length > max) return [`decisions is a list of at most ${max}`]
   return decisions.map((d, i) => {
     const at = `decision ${i + 1}`
     if (!short(d?.title, 80)) return `${at} needs a title (at most 80 characters)`
     if (!short(d.chose, 200) || !short(d.over, 200)) return `${at} (${d.title}) names what was chosen and what it was chosen over ("chose", "over"), at most 200 characters each`
     if (!short(d.why, 240)) return `${at} (${d.title}) needs why, at most 240 characters`
+    if (after ? !short(d.then, 200) || !short(d.over_then, 200) : (d.then !== undefined && !short(d.then, 200)) || (d.over_then !== undefined && !short(d.over_then, 200)))
+      return `${at} (${d.title}) says what follows from each option: "then" for what was chosen and "over_then" for the alternative (what it costs, what later work builds on it), at most 200 characters each`
     if (d.advisor !== undefined && !short(d.advisor, 240)) return `${at} (${d.title}): advisor is where the advisor disagreed, in one or two sentences`
     if (d.basis !== undefined && !BASIS.includes(d.basis)) return `${at} (${d.title}): basis is one of ${BASIS.join(', ')}`
     if (d.basis === 'proven' && !short(d.evidence, 300)) return `${at} (${d.title}) says proven: name the evidence`
@@ -1745,7 +1790,8 @@ export function signoffProblems(s, { exists = () => true, catalog: entries } = {
   if (!short(branch, 200) || !short(base, 200)) out.push('branch and base: the story branch this run will push to, and the branch it starts from')
   if (map === undefined && lane?.lane !== 'light') out.push(`the ${lane?.lane ?? 'chosen'} lane needs the map: how the feature will be built (stages/map.md)`)
   if (map !== undefined) out.push(...mapProblems(map, { exists, catalog: entries }).map(p => `map: ${p}`))
-  out.push(...decisionsProblems(decisions, 6))
+  out.push(...decisionsProblems(decisions, 6, lane?.lane === 'heavy'))
+  out.push(...riskProblems(s.risk, lane?.lane))
   for (const [name, list] of [['out', left], ['assumptions', assumptions]])
     if (!Array.isArray(list) || list.length > 6 || !list.every(x => short(x, 160))) out.push(`${name}: at most 6 lines of at most 160 characters`)
   if (!Array.isArray(screens) || screens.length > 8 || !screens.every(x => short(x?.title, 60) && urlOf(x.url))) out.push('screens: at most 8, each a title and a web link to the design or mock-up')
@@ -1958,6 +2004,8 @@ export function cleanupProblem(list) {
 export function fetchStory(run) {
   const opts = { encoding: 'utf8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] }
   const id = String(run.story)
+  // A task has no ticket: the words the run was started with are its text, and they do not change.
+  if (id.startsWith('task-')) { const [title, ...body] = String(run.source ?? '').trim().split('\n'); return { title, body: body.join('\n') } }
   if (id.startsWith('gh-')) {
     const j = JSON.parse(execFileSync(process.env.STORY_LOOP_GH || 'gh', ['issue', 'view', id.slice(3), ...(run.repo ? ['--repo', run.repo] : []), '--json', 'title,body'], opts))
     return { title: String(j.title ?? ''), body: String(j.body ?? '') }
@@ -2158,7 +2206,7 @@ export function sharedTestDatabase(root) {
 }
 
 export function parallelWorktree(root, input, { fetch = true } = {}) {
-  const story = storyId(input) ?? fail('usage: loop.mjs worktree SC-12345 | gh-123 | <story or issue URL>')
+  const story = startId(input) ?? fail('usage: loop.mjs worktree SC-12345 | gh-123 | <story or issue URL> | "<the task in your own words>"')
   const git = gitIn(root)
   const home = join(dirname(root), `${basename(root)}-story-loop`)
   const dir = join(home, story)
@@ -2192,7 +2240,7 @@ export function parallelWorktree(root, input, { fetch = true } = {}) {
 }
 
 function init(input, diagnostics = false) {
-  const story = storyId(input) ?? fail('usage: loop.mjs init SC-12345 | gh-123 | <story or issue URL> [--diagnostics]')
+  const story = startId(input) ?? fail('usage: loop.mjs init SC-12345 | gh-123 | <story or issue URL> | "<the task in your own words>" [--diagnostics]')
   const root = repoRoot()
   let origin = null
   try { origin = remoteRepo(gitIn(root)('remote', 'get-url', 'origin')) } catch {}
@@ -2204,7 +2252,7 @@ function init(input, diagnostics = false) {
   console.log(status(withLock(root, () => {
     if (existsSync(p.active)) {
       const old = load(root)
-      old.story === story || current(old) === null || fail(`another run is active here (${old.story}); run this story beside it with: loop.mjs worktree ${story}, or finish that one first (loop.mjs end)`)
+      old.story === story || current(old) === null || fail(`another run is active here (${old.story}); run this story beside it with: loop.mjs worktree ${story.startsWith('task-') ? JSON.stringify(String(input).trim()) : story}, or finish that one first (loop.mjs end)`)
       if (old.story === story) {
         if (!diagnostics || old.diagnostics?.enabled) return old
         const next = { ...old, diagnostics: toggle(root, old, true), revision: (old.revision ?? 0) + 1 }
@@ -2214,6 +2262,8 @@ function init(input, diagnostics = false) {
       if (existsSync(legacyInbox(root))) writeInbox(root, old, readInbox(root, old))
       archive(root, old)
     }
+    // A task's text is its words: its id alone cannot start it.
+    story.startsWith('task-') && !taskId(input) && fail(`no run for ${story} here; a task starts from its words: loop.mjs init "<the task in your own words>"`)
     // A shared inbox from before 0.7 belongs to an old story, never to this one.
     if (existsSync(legacyInbox(root))) renameSync(legacyInbox(root), `${legacyInbox(root)}.old-${Date.now()}`)
     writeFileSync(p.events, '')
@@ -2270,7 +2320,7 @@ function resume(input) {
     const parked = parkedRuns(root)
     const pick = named ? parked.find(e => e.story === named) : parked.length === 1 ? parked[0] : null
     if (!pick) {
-      if (named) fail(`no parked run of ${named} in this repository (parked: ${parked.map(e => e.story).join(', ') || 'none'}); a new change is a new run: loop.mjs init ${named}`)
+      if (named) fail(`no parked run of ${named} in this repository (parked: ${parked.map(e => e.story).join(', ') || 'none'}); a new change is a new run: loop.mjs init ${named.startsWith('task-') ? '"<the task in your own words>"' : named}`)
       fail(parked.length ? `${parked.length} runs are parked here; name one: ${parked.map(e => `loop.mjs continue ${e.story} (PR ${e.run.pr ?? '?'}, parked ${e.run.parked?.at?.slice(0, 16) ?? 'before 0.30'})`).join(' | ')}`
         : 'nothing to continue here: no active run and none parked (loop.mjs init SC-12345 starts one)')
     }
@@ -2418,7 +2468,8 @@ function main(argv) {
       w.missing.length ? `not found in this checkout, so not set up: ${w.missing.join(', ')}` : null,
       w.ports ? `ports: board ${w.ports.board}, app ${w.ports.app} (in .start-story/ports.json)` : null,
       w.warning ? `careful: ${w.warning}` : null,
-      `Next: open a new Claude Code session in that folder, on Opus, and run /story-loop ${w.story} there.`,
+      // A task starts from its words, never from its id.
+      `Next: open a new Claude Code session in that folder, on Opus, and run /story-loop ${w.story.startsWith('task-') ? (taskId(args.join(' ')) ? args.join(' ').trim() : '<the task in the same words>') : w.story} there.`,
     ].filter(Boolean).join('\n'))
     return
   }
@@ -3088,6 +3139,17 @@ function command(root, run, verb, args) {
   // wait and back take a second positional (who / target) before the reason.
   const [stage, ...rest] = args
   const arg = verb === 'wait' || verb === 'back' ? rest.shift() : undefined
+  // A question to the human may come as a card: wait <stage> human "<question>" --card <card.json>.
+  let card
+  const ci = verb === 'wait' ? rest.indexOf('--card') : -1
+  if (ci >= 0) {
+    const [, file] = rest.splice(ci, 2)
+    arg === 'human' || fail('only a question to the human has a card')
+    try { card = JSON.parse(readFileSync(resolve(file ?? fail('--card needs the card file')), 'utf8')) } catch (error) { fail(`cannot read the card at ${file} (${error.message})`) }
+    const problem = cardProblem(card)
+    problem && fail(problem)
+    card = { stands: card.stands, options: card.options.map(x => ({ label: x.label, then: x.then, ...(x.default === true ? { default: true } : {}) })) }
+  }
   const reason = rest.join(' ') || undefined
   MOVES.has(verb) || fail(unknownVerb(verb))
   // Steering: checked atomically inside the same lock as the move so a directive arriving right before start/skip is never missed.
@@ -3106,7 +3168,10 @@ function command(root, run, verb, args) {
         accepted: report.accepted, total: report.total, results_request: report.results_request, provenance: report.provenance, rows: report.rows })
       problem && fail(`${stage} cannot pass: ${problem}`)
     }
+    // Once the sign-off page exists, a yes at the contract approves that page: no other question shares it.
+    card && stage === 'contract' && r.signoff?.revision && fail('the contract has a sign-off page, and an answer there approves it: put the question on the page (a decision, or a setup row with "ask") and record it again')
     const moved = move(r, verb, stage, arg, reason)
+    if (card) moved.stages[stage].card = card
     // How the plan was approved stays with the run, for the report: the board's record of the click, or the conductor's record of a chat answer.
     if (verb === 'pass' && stage === 'contract') {
       const { via, at, words } = signoffApproval(root, r)

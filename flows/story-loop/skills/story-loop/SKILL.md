@@ -67,7 +67,18 @@ when this skill loaded). `LOOP status` prints every stage and which one is next.
    your message with the board line the command printed, then end the turn: the board shows the reason with *Yes, go ahead* and *No…*
    buttons, and the human's click ends the waiter, which wakes you with the
    answer. Phrase the reason as the question it is ("accept the new size of
-   1058 lines?"), so a yes means one thing. An answer typed in the chat counts
+   1058 lines?"), so a yes means one thing. **When there is more than one way
+   to go on, ask with a card** instead of a yes or no:
+   `LOOP wait <stage> human "<question>" --card <card.json>`, where the card is
+   `{"stands":"…","options":[{"label":"…","then":"…","default":true},{"label":"…","then":"…"}]}`.
+   `stands` is where the work stands, written for a human who has forgotten
+   this run (what was asked, what you found, what is blocked). Two to four
+   options, each with `then`: what happens after it, in words that need
+   nothing the card has not said. Exactly one is `default`: the step you would
+   take. The board draws the options as buttons with *Something else…* beside
+   them; the default arrives as `human: yes`, another option as
+   `human: no — take the option "<label>": <then>`. Not at the contract once its
+   sign-off page is recorded: a yes there approves the page. An answer typed in the chat counts
    the same; the waiter then hands over whatever the board sends later. (At
    the sign-off a chat yes is recorded in their words; `stages/contract.md`.)
 
@@ -186,6 +197,7 @@ LOOP acquire           # the run belongs to an earlier session: take it over fir
 LOOP inbox             # after acquiring: every note that is not done yet, whoever it was handed to
 LOOP init SC-12345     # no run yet (after the setup check above passes)
 LOOP init gh-123       # the same for a GitHub issue; `#123` and both kinds of URL work too
+LOOP init "add a dark mode toggle to the settings page"   # no ticket: the human's own words are the story (a task-… id)
 LOOP recover           # the state file or the notes file is unreadable: restore the last good copy
 LOOP worktree SC-12346 # another run is active here: set up a worktree beside this checkout for the new story
 LOOP continue [SC-12345] # `/story-loop continue`: the active run, or a parked one back at its review
@@ -231,7 +243,10 @@ Add `--diagnostics` to `init` when the human asks for a recorded run (see
 Give a GitHub issue as its URL when you have it: `init` then refuses an issue
 from another repository than this checkout's `origin`.
 
-The id decides the source: `sc-…` is a Shortcut story, `gh-…` a GitHub issue.
+The id decides the source: `sc-…` is a Shortcut story, `gh-…` a GitHub issue,
+`task-…` a task in the human's own words (what you were given is neither an id
+nor a link, and has more than one word: pass the words to `init` as they are, never a ticket you made up
+for them).
 A bare number is a Shortcut story; when the human gives only a number and the
 repo has no `start-story` skill, ask which they mean.
 
@@ -266,7 +281,7 @@ that relies on another's text names that file and heading.
 
 | # | Stage | What it does | File |
 | --- | --- | --- | --- |
-| 1 | `contract` | the story to a signed-off plan, a lane and a draft PR | `stages/contract.md` (a GitHub issue: also `stages/contract-github.md`) |
+| 1 | `contract` | the story to a signed-off plan, a lane and a draft PR | `stages/contract.md` (a GitHub issue: also `stages/contract-github.md`; a task in words: also `stages/contract-task.md`) |
 | 2 | `build` | tasks, tiers, workers building test-first | `stages/build.md` |
 | 3 | `quality` | lint and signals on the diff, each decided | `stages/quality.md` |
 | 4 | `second_review` | another model and the angles try to break it | `stages/second_review.md` |
