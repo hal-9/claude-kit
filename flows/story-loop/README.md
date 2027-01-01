@@ -65,9 +65,9 @@ At sign-off the agent proposes a lane by what a mistake would cost: how likely t
 | --- | --- | --- | --- | --- |
 | `light` | copy, styling, a contained fix | 150 lines | 10, JavaScript and TypeScript files only | |
 | `standard` | a feature in existing structure | 600 lines | 25 | a planned map at sign-off, blind acceptance tests |
-| `heavy` | schema, public API, data migration, money, auth, anything hard to undo | 1,500 lines | 60 | you confirm each hard decision one by one; a feature flag is the default; a flow chart is required |
+| `heavy` | schema, public API, data migration, money, auth, anything hard to undo | 1,500 lines | 60 | you confirm each hard decision one by one, each with what follows from it; the risk chart is required; a feature flag is the default; a flow chart is required |
 
-Test files do not count against the budget. The quality gate holds the lane to the diff in two ways: code over the budget raises `size`, and a migration, a schema file or a path that names auth, billing or payments in a story that is not `heavy` raises `lane`. Each is accepted with a recorded reason or the story is re-signed, and both head the report's list of what needs your decision.
+A plan whose risk chart reads high on blast radius, undo or sensitivity is refused in the `light` lane. Test files do not count against the budget. The quality gate holds the lane to the diff in two ways: code over the budget raises `size`, and a migration, a schema file or a path that names auth, billing or payments in a story that is not `heavy` raises `lane`. Each is accepted with a recorded reason or the story is re-signed, and both head the report's list of what needs your decision.
 
 ## What stays yours
 
@@ -107,7 +107,8 @@ A local page with no build step and no requests to the outside: its two fonts sh
 | Part | What it shows |
 | --- | --- |
 | Stage graph | The ten stages with the current one live, and an arrow with its reason when work goes back. Below it: who is working on what, and the tasks. |
-| Sign-off page | Opens when the plan is ready: what you get (one line per Test Step), the planned map, the hard decisions with what each was chosen over, the story's words where they differ from the code's names, what is left out, and the run's setup. **Approve** or **Request changes** there; a reworked version marks what changed. |
+| Sign-off page | Opens when the plan is ready: what you get (one line per Test Step), the planned map, the hard decisions with what each was chosen over and what follows from either choice (**OK**, **Take the alternative** or **Something else…**), a risk chart of seven readings with no overall score, the story's words where they differ from the code's names, what is left out, and the run's setup. **Approve** or **Request changes** there; a reworked version marks what changed. |
+| Question cards | When the run asks you something outside the sign-off, it can put the choices on a card: where things stand, two to four options that each say what happens next, the one the agent would take marked, and **Something else…** for your own words. |
 | Review findings | How many are settled, by verdict, and the ones that need your call. |
 | Tested in the browser | Every check against the matrix you approved (1 of 20, never 1 of 1), with its screenshots and, where the browser can record, a GIF of the journey. |
 | The change | Files and lines by area, and the mutants killed. From the report stage on, the walkthrough. |
@@ -221,8 +222,10 @@ It checks every prerequisite, says what is missing and what it is for, and walks
 ```
 /story-loop SC-12345        # a Shortcut story
 /story-loop gh-123          # a GitHub issue (or paste its URL)
+/story-loop add a dark mode toggle to the settings page   # no ticket: the words are the story
 ```
 
+- **Without a ticket.** More than one word that is not a story id starts a run from those words. The agent grills harder before the sign-off, and a question, research or a plan is answered outside the loop: a run ends in a PR.
 - **Model.** Switch the session to Opus 5.5 first (`/model`): the conductor was tested on it. Another model still runs, with a warning when the run starts.
 - **A lean session.** The conductor takes about 400 turns, and each one re-reads everything the session started with. Turn off the chat connectors a run does not use (Slack, Gmail, Drive, Calendar, meeting notes) before you start; the run warns when the session starts above 60k tokens.
 - **First run.** Pick a small story with a page to test.

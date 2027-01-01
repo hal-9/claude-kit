@@ -6,6 +6,8 @@
   grill, sign-off review.
 - **GitHub issue (`gh-…`):** read `stages/contract-github.md` and follow it;
   it is the same four steps without Shortcut.
+- **A task in the human's words (`task-…`):** read `stages/contract-task.md`
+  and follow it; the same four steps with no ticket behind them.
 
 Either way the result is a draft PR whose description has the same seven
 sections; every later stage reads only that.
@@ -157,9 +159,10 @@ Write `.start-story/<story>/signoff.json`:
   "goals": [{"step": 1, "text": "one line: what the user gets", "proof": "browser check"}],
   "actor": "who does this: a signed-in parent, an admin, the nightly import job",
   "lane": {"lane": "standard", "why": "<likelihood × cost of change>", "flag": "<flag name>"},
+  "risk": {"blast_radius": "low", "behavior": "medium", "undo": "low", "evidence": "low", "sensitivity": "low", "novelty": "medium", "dependencies": "low"},
   "branch": "<story branch>", "base": "<base branch>",
   "map": {},
-  "decisions": [{"title": "…", "chose": "…", "over": "the alternative", "why": "…", "advisor": "only where the advisor disagreed: what it would do, and why"}],
+  "decisions": [{"title": "…", "chose": "…", "then": "what follows from it", "over": "the alternative", "over_then": "what would follow from that", "why": "…", "advisor": "only where the advisor disagreed: what it would do, and why"}],
   "out": ["what this story does not do"],
   "assumptions": ["what you assumed instead of asking"],
   "screens": [{"title": "Toggle, on", "url": "<Figma frame or prototype link>"}],
@@ -175,8 +178,23 @@ Write `.start-story/<story>/signoff.json`:
 - **`map`** is the planned map: read `stages/map.md` and have the advisor
   write it. Required in the `standard` and `heavy` lanes.
 - **`decisions`** are the hard ones from the lane, each with what it was
-  chosen **over**. In the `heavy` lane the human confirms each before the page
-  lets them approve.
+  chosen **over**. Each is a card the human can answer without reading the
+  plan: `then` and `over_then` say what follows from each option (what it
+  costs now, what later work builds on it, what undoing it takes), in words
+  that need nothing the card has not said. The page offers *OK*, *Take the
+  alternative* and *Something else…* on every one. In the `heavy` lane `then`
+  and `over_then` are required and the human confirms each decision before
+  the page lets them approve.
+- **`risk`** is the change read seven ways, each `low`, `medium` or `high`:
+  `blast_radius` (how much of the product a mistake reaches), `behavior` (how
+  much existing behaviour changes), `undo` (how hard it is to take back once
+  shipped), `evidence` (how little will prove it works: `high` is "hard to
+  test"), `sensitivity` (money, auth, personal data), `novelty` (new to this
+  codebase or to you) and `dependencies` (other teams, services, migrations
+  that must line up). The page draws it beside the lane. There is no overall
+  level and you do not sum it: the lane stays your proposal and the human's
+  call. Required in the `heavy` lane; the script refuses a `light` lane whose
+  `blast_radius`, `undo` or `sensitivity` reads `high`.
 - **`actor`**: who does what the goals describe, in one line. A story that
   never says whether a parent, a teacher or a job acts is the gap reviewers
   find last; the script refuses a page without it.
@@ -187,7 +205,7 @@ Write `.start-story/<story>/signoff.json`:
   the docs say): each one is a question the human answers by approving.
 
 **The story the plan stands on.** Before the sign-off, run `LOOP story`: it
-reads the story (Shortcut or GitHub) and records its text as the one the plan
+reads the story (Shortcut, GitHub, or the words a task was started with) and records its text as the one the plan
 is signed on. The contract does not pass without it. When the story cannot be
 read (no token, an outage), record why: `LOOP story --unavailable "<the
 error>"`; nothing can then tell whether it changed, and the report says so.

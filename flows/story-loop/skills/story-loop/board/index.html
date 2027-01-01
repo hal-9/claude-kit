@@ -424,7 +424,14 @@ body[data-mood="warn"] .edge-label { background: var(--bg-warn); }
 .needs li .aside { grid-column: 2; font-size: 14px; color: var(--ink-2); }
 .needs li .answer, .needs li .answer-sent { grid-column: 2; display: grid; gap: 8px; margin-top: 6px; }
 .answer-row { display: flex; gap: 8px; flex-wrap: wrap; }
-.answer-row[hidden], .answer-deny[hidden] { display: none; }
+.answer-row[hidden], .answer-deny[hidden], .answer-card[hidden] { display: none; }
+.answer-card { display: grid; gap: 10px; }
+.answer-card .stands { font-size: 14.5px; color: var(--ink-2); }
+.answer-card ul { display: grid; gap: 8px; }
+.needs .answer-card li { grid-template-columns: minmax(0, max-content) minmax(0, 1fr); align-items: baseline; font-size: 14.5px; }
+.answer-card li button { overflow-wrap: anywhere; }
+@media (max-width: 700px) { .needs .answer-card li { grid-template-columns: minmax(0, 1fr); } }
+.needs .answer-card li > span:first-child { color: inherit; font-weight: inherit; }
 .answer-deny { display: grid; gap: 8px; }
 .answer-deny textarea { width: 100%; font: inherit; font-size: 15px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; resize: vertical; }
 .answer-status { font-size: 14px; color: var(--ink-2); min-height: 1em; }
@@ -931,12 +938,19 @@ dialog.so[open] { grid-template-rows: auto minmax(0, 1fr) auto; }
 .so-terms .not { color: var(--ink-3); }
 .so-dec { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); padding: 14px 16px; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: start; }
 .so-dec[data-mark="ok"] { border-color: var(--ok); }
-.so-dec[data-mark="change"] { border-color: var(--warn); }
+.so-dec[data-mark="change"], .so-dec[data-mark="alt"] { border-color: var(--warn); }
 .so-dec h4 { font-size: 16px; font-weight: 620; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .so-dec p { font-size: 15px; color: var(--ink-2); }
 .so-dec p span { color: var(--ink-3); }
 .so-dec .advisor { color: var(--warn-ink); }
-.so-dec .acts { display: flex; gap: 8px; }
+.so-dec .acts { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.so-dec p .then { display: block; }
+.so-risk { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+.so-risk svg { width: 132px; height: 132px; flex: none; }
+.so-risk .ring { fill: none; stroke: var(--line); }
+.so-risk .shape { fill: color-mix(in oklch, var(--warn) 22%, transparent); stroke: var(--warn); stroke-width: 1.5; }
+.so-risk dl { display: grid; grid-template-columns: max-content max-content; gap: 2px 12px; font-size: 13.5px; color: var(--ink-2); }
+.so-risk dd[data-level="high"] { color: var(--warn-ink); font-weight: 620; }
 .so-dec .acts button[aria-pressed="true"] { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
 .so-dec .acts button.chg[aria-pressed="true"] { background: var(--warn-soft); border-color: var(--warn); color: var(--warn-ink); }
 .so-dec textarea { grid-column: 1 / -1; }
@@ -2551,7 +2565,7 @@ function needsYou() {
   if (!run) return out
   for (const s of S.graph.stages) {
     const st = run.stages?.[s.id]
-    if (st?.status === 'waiting' && st.waiting_on === 'human' && !run.ended && !/^paused from the board/i.test(st.reason ?? '')) out.push({ kind: `${s.label} needs you`, what: cap(st.reason || s.hint), stage: s.id, question: st.reason ?? null, run: run.run_key, attempt: st.attempt ?? 1, question_id: st.question_id })
+    if (st?.status === 'waiting' && st.waiting_on === 'human' && !run.ended && !/^paused from the board/i.test(st.reason ?? '')) out.push({ kind: `${s.label} needs you`, what: cap(st.reason || s.hint), stage: s.id, question: st.reason ?? null, run: run.run_key, attempt: st.attempt ?? 1, question_id: st.question_id, card: st.card ?? null })
     if (st?.status === 'blocked') {
       const gate = STOP_GATE.test(st.reason ?? '')
       out.push({ kind: `${s.label} is blocked`, what: cap(blockSummary(st.reason)) || 'No reason given.',
@@ -2575,7 +2589,8 @@ function needsYou() {
 let attentionKey = ''
 const DRAFTS = {}
 // The answer already sent for this exact question, if any (it stays in the inbox until handled).
-const answerFor = item => (S.inbox ?? []).find(n => n.kind === 'answer' && n.stage === item.stage && (n.question ?? null) === item.question && n.status !== 'done')
+// A card asked again with other options is another question: the answer to the first is not its answer.
+const answerFor = item => (S.inbox ?? []).find(n => n.kind === 'answer' && n.stage === item.stage && (n.question ?? null) === item.question && (n.question_id == null || item.question_id == null || n.question_id === item.question_id) && n.status !== 'done')
 // Yes sends the go-ahead; No asks what to do instead. Either reaches the agent through its
 // waiter, which wakes it; without one, the note waits for its next step or the handover button.
 function answerControls(item) {
@@ -2586,23 +2601,36 @@ function answerControls(item) {
   const draftKey = item.question_id ?? `${item.stage}:${item.question}`
   const why = el('textarea', { rows: '2', placeholder: 'What should the agent do instead?', 'aria-label': `What to do instead: ${item.kind}`, oninput: e => { DRAFTS[draftKey] = e.target.value } })
   why.value = DRAFTS[draftKey] ?? ''
-  const send = async (verdict, button) => {
+  const send = async (verdict, button, option) => {
     if (verdict === 'no' && !why.value.trim()) { status.textContent = 'Say what to do instead.'; why.focus(); return }
-    button.disabled = true; status.textContent = 'Sending…'
+    // One answer at a time: every button of this question is off until it is sent or failed.
+    const all = [...button.closest('.answer').querySelectorAll('button')]
+    for (const b of all) b.disabled = true
+    status.textContent = 'Sending…'
     try {
-      const res = await fetch('/api/answer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ stage: item.stage, run: item.run, attempt: item.attempt, question_id: item.question_id, verdict, text: verdict === 'no' ? why.value : undefined }) })
+      const res = await fetch('/api/answer', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ stage: item.stage, run: item.run, attempt: item.attempt, question_id: item.question_id, ...(option ? { option } : { verdict, text: verdict === 'no' ? why.value : undefined }) }) })
       const msg = await res.text()
       if (!res.ok) throw new Error(msg)
       status.textContent = 'Sent. The agent picks it up in a moment.'
-    } catch (e) { status.textContent = `Could not send: ${e.message}`; button.disabled = false }
+    } catch (e) { status.textContent = `Could not send: ${e.message}`; for (const b of all) b.disabled = false }
   }
   const denyBox = el('div', { class: 'answer-deny', hidden: true }, why,
     el('div', { class: 'answer-row' },
       el('button', { type: 'button', class: 'primary', onclick: e => send('no', e.currentTarget) }, 'Send to the agent'),
-      el('button', { type: 'button', onclick: () => { denyBox.hidden = true; row.hidden = false; status.textContent = '' } }, 'Cancel')))
-  const row = el('div', { class: 'answer-row' },
-    el('button', { type: 'button', class: 'primary', onclick: e => send('yes', e.currentTarget) }, 'Yes, go ahead'),
-    el('button', { type: 'button', onclick: () => { row.hidden = true; denyBox.hidden = false; why.focus() } }, 'No…'))
+      el('button', { type: 'button', onclick: () => { why.value = ''; delete DRAFTS[draftKey]; denyBox.hidden = true; row.hidden = false; status.textContent = '' } }, 'Cancel')))
+  const other = label => el('button', { type: 'button', onclick: () => { row.hidden = true; denyBox.hidden = false; why.focus() } }, label)
+  // A question that came as a card: where the work stands, then each option with what happens after it.
+  // The agent's own step is first and marked; "Something else" is always there.
+  const opts = item.card ? [...item.card.options].sort((a, b) => !!b.default - !!a.default) : null
+  const row = opts
+    ? el('div', { class: 'answer-card' }, el('p', { class: 'stands', text: item.card.stands }),
+        el('ul', null, opts.map(o => el('li', null,
+          el('button', { type: 'button', class: o.default ? 'primary' : null, onclick: e => send(null, e.currentTarget, o.label) }, o.label),
+          el('span', null, o.default ? el('b', { text: 'The agent would do this. ' }) : null, o.then)))),
+        el('div', { class: 'answer-row' }, other('Something else…')))
+    : el('div', { class: 'answer-row' },
+        el('button', { type: 'button', class: 'primary', onclick: e => send('yes', e.currentTarget) }, 'Yes, go ahead'),
+        other('No…'))
   // A "No…" being written stays open and keeps its text when the list is drawn again.
   if (why.value) { row.hidden = true; denyBox.hidden = false }
   return el('div', { class: 'answer' }, row, denyBox, status)
@@ -3691,6 +3719,7 @@ function renderSignoff() {
       el('h3', { text: run?.title || run?.story || 'This story' }),
       el('div', { class: 'am-chips' }, el('span', { class: 'chip accent', title: s.lane.why, text: `${s.lane.lane} lane` }), el('span', { class: 'chip', text: s.lane.flag ? `behind flag ${s.lane.flag}` : 'no feature flag' })),
       el('p', { class: 'so-sum num', text: [count(s.goals.length, 'goal'), s.decisions?.length ? `${count(s.decisions.length, 'decision')} to confirm` : 'no hard decisions', s.map ? `${count(s.map.nodes.length, 'component')}, ${fresh} new` : null].filter(Boolean).join(' · ') }),
+      s.risk ? soRisk(s.risk) : null,
       prev ? el('p', { class: 'so-new', role: 'status', text: `Version ${s.revision}, reworked after your note. What differs from the version before is marked “changed”.` }) : null),
     el('section', { class: 'so-sec' }, el('h3', { text: 'What you get' }),
       s.actor ? el('p', { class: 'hint', text: `For ${s.actor}${prev && prev.actor !== s.actor ? ' (changed)' : ''}` }) : null,
@@ -3713,18 +3742,32 @@ function renderSignoff() {
   $('so-main').replaceChildren(el('div', { class: 'so-in' }, sections))
   renderSignoffBar()
 }
+// The risk as seven readings, drawn and in words. No overall level: the shape is the reading.
+const RISK_WORDS = { blast_radius: 'Blast radius', behavior: 'Behavior', undo: 'Undo', evidence: 'Evidence', sensitivity: 'Sensitivity', novelty: 'Novelty', dependencies: 'Dependencies' }
+function soRisk(risk) {
+  const keys = Object.keys(RISK_WORDS), at = (i, r) => { const a = Math.PI * 2 * i / keys.length - Math.PI / 2; return `${(50 + r * Math.cos(a)).toFixed(1)},${(50 + r * Math.sin(a)).toFixed(1)}` }
+  const ring = r => svg('polygon', { class: 'ring', points: keys.map((_, i) => at(i, r)).join(' ') })
+  const level = k => ({ low: 15, medium: 30, high: 45 })[risk[k]] ?? 15
+  return el('div', { class: 'so-risk' },
+    svg('svg', { viewBox: '0 0 100 100', role: 'img', 'aria-label': `Risk: ${keys.map(k => `${RISK_WORDS[k]} ${risk[k]}`).join(', ')}` }, ring(15), ring(30), ring(45), svg('polygon', { class: 'shape', points: keys.map((k, i) => at(i, level(k))).join(' ') })),
+    el('dl', null, keys.flatMap(k => [el('dt', { text: RISK_WORDS[k] }), el('dd', { dataset: { level: risk[k] }, text: risk[k] })])))
+}
 function soDecision(d, i, changedChip) {
+  // Three marks: ok, alt (the alternative the card names) and change (the human's own words).
   const note = el('textarea', { class: 'field', rows: '2', hidden: SO.marks[i] !== 'change', placeholder: 'What should it be instead?', 'aria-label': `Change: ${d.title}`, oninput: e => { SO.notes[i] = e.target.value } })
   note.value = SO.notes[i] ?? ''
   const card = el('div', { class: 'so-dec', dataset: { mark: SO.marks[i] ?? '' } })
   const mark = (to, focus) => { SO.marks[i] = SO.marks[i] === to ? undefined : to; card.replaceWith(soDecision(d, i, changedChip)); renderSignoffBar(); if (focus && SO.marks[i] === 'change') $('so-main').querySelectorAll('.so-dec')[i].querySelector('textarea').focus() }
   card.append(
     el('div', null, el('h4', null, d.title, changedChip?.cloneNode(true)),
-      el('p', null, el('span', { text: 'Chosen: ' }), d.chose), el('p', null, el('span', { text: 'Instead of: ' }), d.over), el('p', null, el('span', { text: 'Because: ' }), d.why),
+      el('p', null, el('span', { text: 'Chosen: ' }), d.chose, d.then ? el('span', { class: 'then', text: ` Then: ${d.then}` }) : null),
+      el('p', null, el('span', { text: 'Instead of: ' }), d.over, d.over_then ? el('span', { class: 'then', text: ` Then: ${d.over_then}` }) : null),
+      el('p', null, el('span', { text: 'Because: ' }), d.why),
       d.advisor ? el('p', { class: 'advisor', text: d.advisor }) : null),
     el('div', { class: 'acts' },
       el('button', { type: 'button', 'aria-pressed': String(SO.marks[i] === 'ok'), onclick: () => mark('ok') }, SO.marks[i] === 'ok' ? '✓ OK' : 'OK'),
-      el('button', { type: 'button', class: 'chg', 'aria-pressed': String(SO.marks[i] === 'change'), onclick: () => mark('change', true) }, 'Change')),
+      el('button', { type: 'button', class: 'chg', title: d.over, 'aria-pressed': String(SO.marks[i] === 'alt'), onclick: () => mark('alt') }, 'Take the alternative'),
+      el('button', { type: 'button', class: 'chg', 'aria-pressed': String(SO.marks[i] === 'change'), onclick: () => mark('change', true) }, 'Something else…')),
     note)
   return card
 }
@@ -3744,10 +3787,10 @@ function renderSignoffBar() {
     sent.status === 'queued' ? 'Waiting for the agent to pick it up.' : sent.verdict === 'yes' ? 'The agent has it and goes on; nothing more is needed from you here.' : 'The agent has it and will show a new version here.')))
   const ds = s.decisions ?? []
   // Read when sending, not when drawn: the notes are typed after this bar was built.
-  const marked = () => ds.flatMap((d, i) => SO.marks[i] === 'change' ? [[d, SO.notes[i]?.trim()]] : [])
+  const marked = () => ds.flatMap((d, i) => SO.marks[i] === 'alt' ? [[d, `take the alternative: ${d.over}`]] : SO.marks[i] === 'change' ? [[d, SO.notes[i]?.trim()]] : [])
   const oks = ds.filter((_, i) => SO.marks[i] === 'ok').length, changes = marked()
   const heavy = s.lane.lane === 'heavy'
-  const blocked = changes.length ? 'A decision is marked Change: send the changes instead.' : heavy && oks < ds.length ? 'In the heavy lane every decision is confirmed before approving.' : null
+  const blocked = changes.length ? 'A decision is not as proposed: send the changes instead.' : heavy && oks < ds.length ? 'In the heavy lane every decision is confirmed before approving.' : null
   const status = el('span', { class: 'answer-status', role: 'status' })
   const send = async (verdict, text, button) => {
     button.disabled = true; status.textContent = 'Sending…'
@@ -3761,7 +3804,7 @@ function renderSignoffBar() {
   say.value = SO.say
   const request = el('button', { type: 'button', onclick: e => {
     if (say.hidden) { SO.asking = true; say.hidden = false; say.focus(); return }
-    if (marked().some(([, t]) => !t)) { status.textContent = 'Say what each decision marked Change should be instead.'; return }
+    if (marked().some(([, t]) => !t)) { status.textContent = 'Say what each decision marked Something else should be instead.'; return }
     const text = [...marked().map(([d, t]) => `Decision "${d.title}": ${t}`), SO.say.trim()].filter(Boolean).join('\n')
     if (!text) { status.textContent = 'Say what should change.'; say.focus(); return }
     send('no', text, e.currentTarget)

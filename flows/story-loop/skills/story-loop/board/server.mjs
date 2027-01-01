@@ -187,7 +187,7 @@ function pauses(events) {
 // Which question a stage waiting on the human asks: an answer must name it back. The contract's
 // question is the sign-off version on the page, so an answer to an earlier version is not this one's.
 const signoffRev = (run, id) => id === 'contract' ? run?.signoff?.revision ?? null : null
-const questionId = (st, rev = null) => createHash('sha256').update(String(st?.reason ?? '') + (rev ? `\nsign-off version ${rev}` : '')).digest('hex')
+const questionId = (st, rev = null) => createHash('sha256').update(String(st?.reason ?? '') + (st?.card ? `\ncard ${JSON.stringify(st.card)}` : '') + (rev ? `\nsign-off version ${rev}` : '')).digest('hex')
 const waitsOnHuman = st => st?.status === 'waiting' && st.waiting_on === 'human'
 // The run as the page sees it: the state file plus which gates do not hold for the code now.
 // How long each stage usually takes here, from the feeds earlier runs left in .start-story/<story>/.
@@ -492,18 +492,23 @@ async function steer(req, res) {
 // one for an older run, attempt or question is refused, and sending it twice is one note.
 async function answer(req, res) {
   if (!isJson(req)) return text(res, 415, 'json only')
-  const { stage, verdict, text: said, run: key, attempt, question_id: qid } = await body(req)
+  const { stage, text: said, run: key, attempt, question_id: qid, option, ...sent } = await body(req)
+  let { verdict } = sent
   const run = readJson(P.active)
   if (!run) return text(res, 409, 'no active run')
   const st = run.stages?.[stage]
   if (!waitsOnHuman(st)) return text(res, 409, 'that stage is not waiting on you any more')
   const signoff = signoffRev(run, stage)
   if (key !== runKey(run) || attempt !== (st.attempt ?? 1) || qid !== questionId(st, signoff)) return text(res, 409, 'that question is no longer the one waiting; reload the board')
+  // An option of the question's card: the default one is the yes, any other a no that names what to do instead.
+  const picked = option === undefined ? null : (st.card?.options ?? []).find(o => o.label === option)
+  if (option !== undefined && !picked) return text(res, 400, 'that is not one of the options')
+  if (picked) verdict = picked.default ? 'yes' : 'no'
   if (!['yes', 'no'].includes(verdict)) return text(res, 400, 'answer yes or no')
-  const why = typeof said === 'string' ? said.trim().slice(0, 2000) : ''
+  const why = picked ? (picked.default ? '' : `take the option "${picked.label}": ${picked.then}`) : typeof said === 'string' ? said.trim().slice(0, 2000) : ''
   if (verdict === 'no' && !why) return text(res, 400, 'say what the agent should do instead')
   // No await between this check and addNote: two submissions cannot both pass it.
-  const same = readInbox(ROOT, run).find(n => n.kind === 'answer' && n.run === key && n.stage === stage && n.attempt === attempt && n.question_id === qid && n.verdict === verdict)
+  const same = readInbox(ROOT, run).find(n => n.kind === 'answer' && n.run === key && n.stage === stage && n.attempt === attempt && n.question_id === qid && n.verdict === verdict && (n.text ?? '') === why)
   const id = same?.id ?? addNote(ROOT, { kind: 'answer', stage, verdict, text: why || undefined, question: st.reason ?? undefined, run: key, attempt, question_id: qid, signoff: signoff ?? undefined })
   res.writeHead(200, { 'content-type': 'application/json' })
   res.end(JSON.stringify({ id }))
@@ -792,10 +797,11 @@ const DEMO_SIGNOFF = {
     { step: 3, text: 'A shelf without flows shows the empty state.', proof: 'browser check' },
   ],
   lane: { lane: 'standard', why: 'A page and its query in existing structure; no schema change.', flag: false },
+  risk: { blast_radius: 'low', behavior: 'medium', undo: 'low', evidence: 'low', sensitivity: 'low', novelty: 'medium', dependencies: 'low' },
   map: demoMap(false),
   decisions: [
-    { title: 'Answer 304 when nothing changed', chose: 'HTTP caching with an ETag over the shelves and the selected shelf.', over: 'Rendering the page on every request.', why: 'The page is opened often and changes rarely.', advisor: 'The advisor would leave caching out of this story: nothing measures the page as slow yet.' },
-    { title: 'Count flows in the query', chose: 'A computed flows_count in the overview query.', over: 'A counter column on shelves.', why: 'No migration and nothing to keep in sync; the count is one join.' },
+    { title: 'Answer 304 when nothing changed', chose: 'HTTP caching with an ETag over the shelves and the selected shelf.', over: 'Rendering the page on every request.', why: 'The page is opened often and changes rarely.', then: 'A repeat visit costs one cheap query; the ETag must cover everything the page shows.', over_then: 'Nothing to keep in step, and every visit pays the full render.', advisor: 'The advisor would leave caching out of this story: nothing measures the page as slow yet.' },
+    { title: 'Count flows in the query', chose: 'A computed flows_count in the overview query.', over: 'A counter column on shelves.', why: 'No migration and nothing to keep in sync; the count is one join.', then: 'The overview query grows by one join; nothing to undo later.', over_then: 'A migration and a backfill now, and every write to flows keeps the counter right.' },
   ],
   out: ['Archived flows stay out of the count and are not shown.', 'No link from the empty state to the catalogue.', 'The sidebar’s layout does not change.'],
   assumptions: ['A reader has at most a few dozen shelves, so the page is not paginated.'],

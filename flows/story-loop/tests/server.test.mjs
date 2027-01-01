@@ -243,6 +243,31 @@ test('the board answers a stage waiting on the human: yes, or no with what to do
   assert.equal(readInbox(dir, load(dir))[1].text, 'split the story instead')
 })
 
+test('an option of a question card is answered by its label: the default is the yes, another a no that says what to do', async t => {
+  const { dir } = repo()
+  withRun(dir)
+  const card = { stands: 'The diff is over the budget.', options: [{ label: 'Accept', then: 'The run goes on at 1058 lines.', default: true }, { label: 'Split', then: 'The sidebar moves to a second story.' }, { label: 'Trim', then: 'The sidebar is cut from this story.' }] }
+  update(dir, r => { r.stages.contract.status = 'passed'; r.stages.build.status = 'passed'; r.stages.quality = { ...r.stages.quality, status: 'waiting', waiting_on: 'human', reason: 'critical: the size', card }; return r })
+  const { base } = await board(t, dir)
+  const { run } = await snapshot(base)
+  assert.deepEqual(run.stages.quality.card, card, 'the page gets the card')
+  const bound = { stage: 'quality', run: run.run_key, attempt: run.stages.quality.attempt, question_id: run.stages.quality.question_id }
+  const send = payload => fetch(`${base}/api/answer`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...bound, ...payload }) })
+  assert.equal((await send({ option: 'Rewrite' })).status, 400, 'not one of the options')
+  assert.equal((await send({ option: 'Split', verdict: 'yes' })).status, 200, 'the option decides, not a verdict sent beside it')
+  assert.deepEqual(readInbox(dir, load(dir)).map(n => [n.verdict, n.text]), [['no', 'take the option "Split": The sidebar moves to a second story.']])
+  assert.equal((await send({ option: 'Split' })).status, 200)
+  assert.equal(readInbox(dir, load(dir)).length, 1, 'the same option twice is one note')
+  assert.equal((await send({ option: 'Trim' })).status, 200)
+  assert.equal((await send({ verdict: 'no', text: 'ask the designer' })).status, 200)
+  assert.deepEqual(readInbox(dir, load(dir)).map(n => n.text), ['take the option "Split": The sidebar moves to a second story.', 'take the option "Trim": The sidebar is cut from this story.', 'ask the designer'], 'another choice is another note, never swallowed as a repeat')
+  assert.equal((await send({ option: 'Accept' })).status, 200)
+  assert.deepEqual(readInbox(dir, load(dir)).at(-1).verdict, 'yes')
+  // Another card under the same words is another question: an answer to the old one is refused.
+  update(dir, r => { r.stages.quality.card = { ...card, stands: 'The diff grew again.' }; return r })
+  assert.equal((await send({ option: 'Accept' })).status, 409)
+})
+
 test('the board steers the active run: pause and hold are queued or in effect, resume wakes the agent, a stale page acts on nothing', async t => {
   const { dir } = repo()
   withRun(dir)
