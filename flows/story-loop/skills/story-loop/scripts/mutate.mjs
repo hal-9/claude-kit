@@ -61,6 +61,9 @@ const RUBY = [
 ]
 // Arithmetic: a price times a quantity had no mutant before.
 const ARITHMETIC = [[/ \+ (?!=)/, ' - '], [/ - (?!=)/, ' + '], [/ \* (?!=)/, ' / '], [/ \/ (?!=)/, ' * ']]
+// Conditional expressions (JS/TS): `||` and `&&` bind tighter than `?`, so the condition's start need
+// not be found; forcing it each way asks for a test of each branch.
+const TERNARY = [[/ \? /, ' || true ? '], [/ \? /, ' && false ? ']]
 // Whole-line operators, the ones that matter most where a comparison is absent: a call whose effect
 // no test checks (an authorization, a save, a send) is deleted, a returned value is replaced, an
 // if condition is negated. Each returns the mutated line or null.
@@ -75,7 +78,7 @@ const RUBY_LINE = [
   line => /^\s*[a-z_@][\w.:@]*[!?]?(?:\(.*\)|\s+[^=\s].*)?\s*$/.test(line) && !RUBY_KEYWORD.test(line) && !/(?:^|[^=!<>])=(?![=~>])|\bdo\b(?:\s*\|.*\|)?\s*$|\{\s*(?:\|.*\|)?\s*$/.test(line) && /[!?(]|\s\S/.test(line.trim()) ? line.replace(/\S.*$/, 'nil') : null,
   line => { const m = line.match(/^(\s*return\s+)(?!nil\b)(\S.*?)\s*$/); return m ? `${m[1]}nil` : null },
 ]
-const OPERATORS = { '.rb': [...COMMON, ...RUBY, ...ARITHMETIC], '.js': [...COMMON, ...ARITHMETIC], '.jsx': [...COMMON, ...ARITHMETIC], '.ts': [...COMMON, ...ARITHMETIC], '.tsx': [...COMMON, ...ARITHMETIC], '.mjs': [...COMMON, ...ARITHMETIC], '.cjs': [...COMMON, ...ARITHMETIC] }
+const OPERATORS = { '.rb': [...COMMON, ...RUBY, ...ARITHMETIC], '.js': [...COMMON, ...ARITHMETIC, ...TERNARY], '.jsx': [...COMMON, ...ARITHMETIC, ...TERNARY], '.ts': [...COMMON, ...ARITHMETIC, ...TERNARY], '.tsx': [...COMMON, ...ARITHMETIC, ...TERNARY], '.mjs': [...COMMON, ...ARITHMETIC, ...TERNARY], '.cjs': [...COMMON, ...ARITHMETIC, ...TERNARY] }
 const LINE_OPERATORS = { '.rb': RUBY_LINE, '.js': JS_LINE, '.jsx': JS_LINE, '.ts': JS_LINE, '.tsx': JS_LINE, '.mjs': JS_LINE, '.cjs': JS_LINE }
 // How a mutant is checked to still be valid code. Types without one are run, and say so.
 const SYNTAX = { '.js': ['node', '--check'], '.mjs': ['node', '--check'], '.cjs': ['node', '--check'], '.rb': ['ruby', '-c'] }

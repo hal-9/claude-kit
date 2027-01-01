@@ -44,6 +44,19 @@ test('a call no test checks is deleted, a returned value replaced, a condition n
   for (const line of ['    items.each do |x|', '    end', '    x = y', '    @user = User.find(id)']) assert.deepEqual(mutantsFor(line, '.rb'), [], line)
 })
 
+const BANNER = "export const banner = flags => flags.new_checkout ? 'Try the new checkout' : ''"
+
+test('a JS/TS conditional expression is forced each way, and nothing else with a question mark is', () => {
+  for (const ext of ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs']) assert.deepEqual(mutantsFor(BANNER, ext), [
+    "export const banner = flags => flags.new_checkout || true ? 'Try the new checkout' : ''",
+    "export const banner = flags => flags.new_checkout && false ? 'Try the new checkout' : ''",
+  ], ext)
+  assert.deepEqual(mutantsFor('  return a > 1 ? x : y', '.js'), ['  return a >= 1 ? x : y', '  return a > 2 ? x : y', '  return a > 1 || true ? x : y', '  return a > 1 && false ? x : y', '  return undefined'])
+  assert.deepEqual(mutantsFor('const v = a || b ? x : y', '.js'), ['const v = a && b ? x : y', 'const v = a || b || true ? x : y', 'const v = a || b && false ? x : y'])
+  assert.deepEqual(mutantsFor('  ? x', '.js'), ['  || true ? x', '  && false ? x'])
+  for (const [line, ext] of [['const v = a?.b', '.js'], ['const v = a ?? b', '.js'], ['const f = (x?: string) => x', '.ts'], ['const v = b // c ? d : e', '.js'], ['v = a ? b : c', '.rb']]) assert.deepEqual(mutantsFor(line, ext), [], line)
+})
+
 test('changedLines reads new-file line numbers from a -U0 diff', () => {
   assert.deepEqual(changedLines('@@ -3 +3,2 @@\n+a\n+b\n@@ -9,2 +10 @@\n+c\n@@ -20,3 +20,0 @@\n'), [3, 4, 10])
 })
@@ -71,6 +84,22 @@ test('a weak test lets a boundary mutant survive; the checkout is untouched and 
   assert.equal(mutants.killed, 1)
   assert.equal(mutants.tree, spawnSync('git', ['rev-parse', 'HEAD^{tree}'], { cwd: dir, encoding: 'utf8' }).stdout.trim())
   assert.equal(readdirSync(tmpdir()).filter(n => n.startsWith(`story-loop-mut-${run.pid}`)).length, 0)
+})
+
+test('a ternary is killed only by a check of both branches', () => {
+  const run = states => {
+    const { dir } = fixture(`${BANNER}\n`, `import { banner } from './calc.mjs'\nif (${states}) process.exit(1)\n`)
+    withRun(dir, { base: 'base' })
+    const r = mutate(dir, '--test', 'node check.mjs', 'calc.mjs')
+    assert.equal(r.status, 0, r.stderr)
+    const { killed, survived, total } = result(r.stdout)
+    return { stdout: r.stdout, counts: [killed, survived, total] }
+  }
+  const on = "banner({ new_checkout: true }) !== 'Try the new checkout'"
+  assert.deepEqual(run(`${on} || banner({ new_checkout: false }) !== ''`).counts, [2, 0, 2])
+  const weak = run(on)
+  assert.deepEqual(weak.counts, [1, 1, 2])
+  assert.match(weak.stdout, /SURVIVED calc\.mjs:1 .*\|\| true \?/)
 })
 
 test('--jobs runs mutants side by side in separate copies and reports exactly what one slot would', () => {
