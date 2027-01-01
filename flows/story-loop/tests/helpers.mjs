@@ -1,6 +1,6 @@
 // Disposable git repos for the tests: a checkout with a story branch and,
 // when asked, a local bare remote standing in for GitHub.
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { createServer } from 'node:net'
@@ -17,6 +17,10 @@ process.env.STORY_LOOP_NO_BOARD = '1'
 export const B = 'feat/sc-1-thing'
 // Where the browser tests in these tests: a local server from this checkout.
 export const ENV = { url: 'http://127.0.0.1:3000', kind: 'local' }
+// The command build.md gives for checks that run side by side, as the conductor would type it.
+export const sideBySide = (loop, ids) => readFileSync(new URL('../skills/story-loop/stages/build.md', import.meta.url), 'utf8')
+  .match(/\*\*Checks that share nothing run side by side\.\*\*[\s\S]*?```bash\n([\s\S]*?)```/)[1]
+  .replaceAll('LOOP', loop).replace('<id> <id>', ids.join(' '))
 // What every result row must say besides its verdict and screenshot.
 export const META = { text: 'A reader sees the page.', url: 'http://127.0.0.1:3000/page', environment: ENV.url }
 

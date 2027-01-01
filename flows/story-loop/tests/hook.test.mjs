@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkCommand, stepsProblem, checkAgent, checkTool, workerProblem, guidanceProblem, partDirs, boardProblem, stateProblem } from '../skills/story-loop/scripts/hook.mjs'
 import { newRun, save, load, move, readInbox, writeInbox, LEASE_MS, REVIEW_SCHEMA } from '../skills/story-loop/scripts/loop.mjs'
-import { B } from './helpers.mjs'
+import { B, sideBySide } from './helpers.mjs'
 
 const HOOK = fileURLToPath(new URL('../skills/story-loop/scripts/hook.mjs', import.meta.url))
 const fire = (cwd, input, env = {}) => spawnSync('node', [HOOK], { input: JSON.stringify({ cwd, session_id: 's1', ...input }), encoding: 'utf8', env: { ...process.env, ...env } })
@@ -61,7 +61,8 @@ test('one lifecycle step per Bash call: auto mode denies a compound command unle
   for (const cmd of ['git commit -m x && node publish.mjs', 'node loop.mjs pass build "ok" && node loop.mjs start quality',
     'node github.mjs ready; node github.mjs copilot-request', 'git add a && git commit -m "x" && node /p/scripts/publish.mjs',
     'node loop.mjs put lane \'{"lane":"light"}\'\nnode loop.mjs pass contract "signed"',
-    'node loop.mjs batch \'[["finding","r1","parked","x"]]\' && git commit -m x'])
+    'node loop.mjs batch \'[["finding","r1","parked","x"]]\' && git commit -m x',
+    'node loop.mjs verification run a & node loop.mjs verification run b', 'node loop.mjs verification run a &\nnode loop.mjs verification run b'])
     assert.match(stepsProblem(cmd), /one lifecycle step per Bash call/, cmd)
   for (const cmd of ['node loop.mjs pass build "a && b; c"', 'cd /repo && node loop.mjs status', 'node loop.mjs start build 2>&1 | tail -5',
     'git add a b && git commit -m "x"', 'node loop.mjs status && node loop.mjs inbox', 'git commit -m "x" <<EOF\nnode publish.mjs\nEOF'])
@@ -70,6 +71,11 @@ test('one lifecycle step per Bash call: auto mode denies a compound command unle
   const denied = fire(root, bash('node loop.mjs pass build "ok" && node loop.mjs start quality'))
   assert.equal(denied.status, 2)
   assert.match(denied.stderr, /one lifecycle step per Bash call/)
+})
+
+test("the hook accepts build.md's one call for side-by-side checks", () => {
+  const run = fire(runDirWith(owned()), bash(sideBySide('node /x/scripts/loop.mjs', ['a', 'b'])))
+  assert.equal(run.status, 0, run.stderr)
 })
 
 test('the hook denies with exit 2, gates Stop, and is silent without a run', () => {

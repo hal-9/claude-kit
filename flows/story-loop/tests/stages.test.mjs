@@ -4,8 +4,8 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GRAPH, stageFile } from '../skills/story-loop/scripts/loop.mjs'
-import { repo, withRun } from './helpers.mjs'
+import { GRAPH, stageFile, load } from '../skills/story-loop/scripts/loop.mjs'
+import { repo, withRun, sideBySide } from './helpers.mjs'
 
 const SKILL = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'story-loop')
 const LOOP = join(SKILL, 'scripts', 'loop.mjs')
@@ -46,13 +46,34 @@ test('build.md tells the conductor to run required checks that share nothing sid
   const text = found[0].replace(/\s+/g, ' ')
   for (const rule of [
     /share no database, no port and no file they write/,
-    /each `LOOP verification run <id>` in a Bash call of its own, in the background/,
+    /start them all from one background Bash call/,
     /LOOP wait build background/,
     /not known → one after another/,
     /fails while another ran .*is run again alone, once/,
     /Edit and commit nothing while they run/,
     /Pass build only after every one has ended/])
     assert.match(text, rule)
+})
+
+test("build.md's one call for side-by-side checks fails when any check failed, and every check has its record", () => {
+  const plan = { pass: 'true', slowpass: 'sleep 0.5', fail: 'false', slowfail: 'sleep 0.5; false' }
+  const shells = spawnSync('zsh', ['-fc', ':']).status === 0 ? [['bash'], ['zsh', '-f']] : [['bash']]
+  for (const [shell, ...flags] of shells) {
+    for (const [name, ids, status, exits] of [
+      ['the failing check ends first', ['fail', 'slowpass'], 1, [1, 0]],
+      ['the failing check ends last', ['slowfail', 'pass'], 1, [1, 0]],
+      ['an id that is not in the plan', ['nope', 'slowpass'], 1, [undefined, 0]],
+      ['all pass', ['pass', 'slowpass'], 0, [0, 0]]]) {
+      const { dir } = repo()
+      withRun(dir)
+      const set = spawnSync('node', [LOOP, 'verification', 'set', JSON.stringify(Object.entries(plan).map(([id, command]) => ({ id, command, version: 1 })))], { cwd: dir, encoding: 'utf8' })
+      assert.equal(set.status, 0, set.stderr)
+      const run = spawnSync(shell, [...flags, '-c', sideBySide(`node "${LOOP}"`, ids)], { cwd: dir, encoding: 'utf8' })
+      const why = `${shell}, ${name}: ${run.stdout}${run.stderr}`
+      assert.equal(run.status, status, why)
+      assert.deepEqual(ids.map(id => load(dir).verification.records?.[id]?.exit), exits, why)
+    }
+  }
 })
 
 test('LOOP start prints the stage file, and status names the file of what is next', () => {

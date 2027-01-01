@@ -140,7 +140,7 @@ when this skill loaded). `LOOP status` prints every stage and which one is next.
    and stops at the first refusal, naming what landed. Every turn re-reads
    the whole conversation, so one call for eight verdicts is cheaper than
    eight. The same holds for looking things up: send independent reads and
-   searches together in one turn, never one per turn. Stage moves stay one call (`LOOP pass … --start …` and `LOOP start <s1> <s2>` are one call). Under auto mode a
+   searches together in one turn, never one per turn. Stage moves stay one call (`LOOP pass … --start …` and `LOOP start <s1> <s2>` are one call); required checks that share nothing go in the one background call build.md section 6 gives, and no other `LOOP` command goes in a loop. Under auto mode a
    compound command runs without asking only when every part of it is
    allowed, and a chain that is denied half way leaves you guessing which step
    landed. When a permission prompt or the auto-mode classifier denies a
