@@ -61,6 +61,9 @@ const RUBY = [
 ]
 // Arithmetic: a price times a quantity had no mutant before.
 const ARITHMETIC = [[/ \+ (?!=)/, ' - '], [/ - (?!=)/, ' + '], [/ \* (?!=)/, ' / '], [/ \/ (?!=)/, ' * ']]
+// Conditional expressions (JS/TS): `||` and `&&` bind tighter than `?`, so the condition's start need
+// not be found; forcing it each way asks for a test of each branch.
+const TERNARY = [[/ \? /, ' || true ? '], [/ \? /, ' && false ? ']]
 // Whole-line operators, the ones that matter most where a comparison is absent: a call whose effect
 // no test checks (an authorization, a save, a send) is deleted, a returned value is replaced, an
 // if condition is negated. Each returns the mutated line or null.
@@ -75,7 +78,8 @@ const RUBY_LINE = [
   line => /^\s*[a-z_@][\w.:@]*[!?]?(?:\(.*\)|\s+[^=\s].*)?\s*$/.test(line) && !RUBY_KEYWORD.test(line) && !/(?:^|[^=!<>])=(?![=~>])|\bdo\b(?:\s*\|.*\|)?\s*$|\{\s*(?:\|.*\|)?\s*$/.test(line) && /[!?(]|\s\S/.test(line.trim()) ? line.replace(/\S.*$/, 'nil') : null,
   line => { const m = line.match(/^(\s*return\s+)(?!nil\b)(\S.*?)\s*$/); return m ? `${m[1]}nil` : null },
 ]
-const OPERATORS = { '.rb': [...COMMON, ...RUBY, ...ARITHMETIC], '.js': [...COMMON, ...ARITHMETIC], '.jsx': [...COMMON, ...ARITHMETIC], '.ts': [...COMMON, ...ARITHMETIC], '.tsx': [...COMMON, ...ARITHMETIC], '.mjs': [...COMMON, ...ARITHMETIC], '.cjs': [...COMMON, ...ARITHMETIC] }
+const JS = [...COMMON, ...ARITHMETIC, ...TERNARY]
+const OPERATORS = { '.rb': [...COMMON, ...RUBY, ...ARITHMETIC], '.js': JS, '.jsx': JS, '.ts': JS, '.tsx': JS, '.mjs': JS, '.cjs': JS }
 const LINE_OPERATORS = { '.rb': RUBY_LINE, '.js': JS_LINE, '.jsx': JS_LINE, '.ts': JS_LINE, '.tsx': JS_LINE, '.mjs': JS_LINE, '.cjs': JS_LINE }
 // How a mutant is checked to still be valid code. Types without one are run, and say so.
 const SYNTAX = { '.js': ['node', '--check'], '.mjs': ['node', '--check'], '.cjs': ['node', '--check'], '.rb': ['ruby', '-c'] }
@@ -233,6 +237,8 @@ function maskCode(line, ext) {
     }
     if (ext === '.rb' && c === '#') return out + ' '.repeat(line.length - i)
     if (ext !== '.rb' && c === '/' && line[i + 1] === '/') return out + ' '.repeat(line.length - i)
+    const close = ext !== '.rb' && c === '/' && line[i + 1] === '*' ? line.indexOf('*/', i + 2) : -1
+    if (close >= 0) { out += ' '.repeat(close + 2 - i); i = close + 1; continue }
     if (c === '"' || c === "'" || (ext !== '.rb' && c === '`')) quote = c
     out += c
   }
@@ -241,7 +247,7 @@ function maskCode(line, ext) {
 
 // Every single-operator variant of one source line.
 export function mutantsFor(line, ext) {
-  if (/^\s*(#|\/\/|\*|$)/.test(line)) return []
+  if (/^\s*(#|\/\/|\/\*(?!.*\*\/)|\*|$)/.test(line)) return []
   const masked = maskCode(line, ext)
   const out = []
   for (const [pattern, replacement] of OPERATORS[ext] ?? []) {
