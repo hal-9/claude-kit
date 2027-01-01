@@ -12,8 +12,14 @@ reviewed, verified change on a pull request. Decide from the words before
 drafting:
 
 - a feature, a fix or a chore in this repository's code: go on;
-- a question, research, a plan or a bug to reproduce only (the result is an
-  answer, not a diff): do not run it through the loop. Say so, answer it
+- research, a plan or a decision record the human wants kept in this
+  repository (an ADR, a design note, a runbook): that file is the change. Go
+  on in the `light` lane: each Test Step names what a reader finds in the
+  document, the sign-off says there is no user journey (the human agrees to
+  that there, `stages/contract.md`), and the quality gate's `new-doc` signal
+  is accepted naming the contract line that asks for the file;
+- a question, or research, a plan or a bug to reproduce whose result is not
+  kept in the repository (the result is an answer, not a diff): do not run it through the loop. Say so, answer it
   outside the run and end the run (`LOOP end`). Building a throwaway
   diff so the gates have something to check is the wrong result;
 - more than one change ("and also…"): one run carries one. Name the split and
