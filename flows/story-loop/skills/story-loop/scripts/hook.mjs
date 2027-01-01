@@ -291,8 +291,9 @@ export function checkAgent({ subagent_type: type = 'general-purpose', model } = 
 
 // Front-end work is briefed with modern-web-guidance in hand: the conductor runs the
 // skill before the first worker brief in build that names an HTML, CSS or client-side JS file.
+// .mjs and .cjs do not count (Node code here), so a browser module named .mjs is not caught.
 // ponytail: file extensions in the brief decide what is front-end work; a brief naming no file is not caught.
-const FRONTEND = /\.(html?|haml|erb|slim|css|scss|sass|[cm]?jsx?|tsx?|vue|svelte)\b/i
+const FRONTEND = /\.(html?|haml|erb|slim|css|scss|sass|js|[cm]?jsx|tsx?|vue|svelte)\b/i
 export function guidanceProblem(ti = {}, run = {}) {
   if (run.web_guidance || !run.stages || current(run) !== 'build') return null
   if (!/^(story-loop[:\-])?worker-/.test(ti.subagent_type ?? '') || !FRONTEND.test(String(ti.prompt ?? ''))) return null
