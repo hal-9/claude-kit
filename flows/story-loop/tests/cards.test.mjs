@@ -140,3 +140,39 @@ test('a decision the human changed at sign-off keeps what the plan first propose
   record('Default off.')
   assert.equal(load(dir).signoff.changed, undefined)
 })
+
+const quality = (flags, dispositions, { hard = [], added = 10 } = {}) => {
+  const report = reportDraft({ run: { story: 'sc-1', lane: { lane: 'light', hard }, evidence: { quality: { commit: 'abc1234', lint: [], flags, dispositions, size: { files: 1, added, removed: 0, tests: 0, budget: 200, lane: 'light' } } } } })
+  const [decide, evidence] = report.split('### Needs your decision')[1].split('### Evidence')
+  return { decide, gate: evidence.slice(evidence.indexOf('**Quality gate**'), evidence.indexOf('**Mutation testing:**')) }
+}
+
+test('an accepted bare comment is listed under the quality gate, not among the decisions; the other accepted signals stay', () => {
+  const { decide, gate } = quality({ c1: { kind: 'bare-comment' }, s1: { kind: 'skipped-test' }, size: { kind: 'size' } },
+    { c1: 'names the vendor quirk', s1: 'no browser on CI', size: 'one generated table' }, { hard: ['Keep the old column.'], added: 500 })
+  assert.match(decide, /Size over the lane's budget.*Accepted with: one generated table/)
+  assert.match(decide, /`s1`: no browser on CI/)
+  assert.match(decide, /Keep the old column\./)
+  assert.doesNotMatch(decide, /c1|vendor quirk/)
+  assert.match(gate, /3 signal\(s\), 3 accepted \(2 listed above, 1 below\)\.\n\nNew code comments without a URL, accepted as they stand:\n- `c1`: names the vendor quirk\n/)
+})
+
+test('a report whose only accepted signals are bare comments needs no decision and points below', () => {
+  const { decide, gate } = quality({ c1: { kind: 'bare-comment' } }, { c1: 'why' })
+  assert.match(decide, /Nothing recorded needs a decision\./)
+  assert.match(gate, /1 signal\(s\), 1 accepted \(listed below\)\./)
+})
+
+test('without a bare comment the decision line and the count read as before, with no comment block', () => {
+  const one = quality({ s1: { kind: 'skipped-test' } }, { s1: 'no browser on CI' })
+  assert.match(one.decide, /^- \*\*Accepted quality signal\*\* `s1`: no browser on CI$/m)
+  assert.match(one.gate, /1 signal\(s\), 1 accepted \(listed above\)\./)
+  const none = quality({ s1: { kind: 'skipped-test' } }, {})
+  assert.match(none.gate, /1 signal\(s\), 0 accepted \(listed above\)\./)
+  assert.doesNotMatch(one.gate + none.gate, /New code comments/)
+})
+
+test('a signal is a bare comment by its flag kind, never by its id', () => {
+  const { decide } = quality({ 'a.rb:bare-comment': {} }, { 'a.rb:bare-comment': 'kind missing' })
+  assert.match(decide, /`a\.rb:bare-comment`: kind missing/)
+})
