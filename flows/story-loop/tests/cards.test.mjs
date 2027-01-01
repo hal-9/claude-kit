@@ -166,8 +166,8 @@ test('a report whose only accepted signals are bare comments needs no decision a
 })
 
 test('without a bare comment the decision line and the count read as before, with no comment block', () => {
-  const one = quality({ s1: { kind: 'skipped-test' } }, { s1: 'no browser on CI' })
-  assert.match(one.decide, /^- \*\*Accepted quality signal\*\* `s1`: no browser on CI$/m)
+  const one = quality({ s1: { kind: 'skipped-test' } }, { s1: 'x'.repeat(301) })
+  assert.match(one.decide, /^- \*\*Accepted quality signal\*\* `s1`: x{299}…$/m)
   assert.match(one.gate, /1 signal\(s\), 1 accepted \(listed above\)\./)
   const none = quality({ s1: { kind: 'skipped-test' } }, {})
   assert.match(none.gate, /1 signal\(s\), 0 accepted \(listed above\)\./)
