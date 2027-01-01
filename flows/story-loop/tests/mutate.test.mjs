@@ -54,7 +54,9 @@ test('a JS/TS conditional expression is forced each way, and nothing else with a
   assert.deepEqual(mutantsFor('  return a > 1 ? x : y', '.js'), ['  return a >= 1 ? x : y', '  return a > 2 ? x : y', '  return a > 1 || true ? x : y', '  return a > 1 && false ? x : y', '  return undefined'])
   assert.deepEqual(mutantsFor('const v = a || b ? x : y', '.js'), ['const v = a && b ? x : y', 'const v = a || b || true ? x : y', 'const v = a || b && false ? x : y'])
   assert.deepEqual(mutantsFor('  ? x', '.js'), ['  || true ? x', '  && false ? x'])
-  for (const [line, ext] of [['const v = a?.b', '.js'], ['const v = a ?? b', '.js'], ['const f = (x?: string) => x', '.ts'], ['const v = b // c ? d : e', '.js'], ['v = a ? b : c', '.rb']]) assert.deepEqual(mutantsFor(line, ext), [], line)
+  for (const [line, ext] of [['const v = a?.b', '.js'], ['const v = a ?? b', '.js'], ['const f = (x?: string) => x', '.ts'], ['const v = b // c ? d : e', '.js'], ['const v = b /* c ? d : e */', '.js'], ['  /* c ? d : e', '.js'], ['v = a ? b : c', '.rb']]) assert.deepEqual(mutantsFor(line, ext), [], line)
+  assert.deepEqual(mutantsFor('const v = /* c ? d : e */ a ? x : y', '.js'), ['const v = /* c ? d : e */ a || true ? x : y', 'const v = /* c ? d : e */ a && false ? x : y'])
+  assert.deepEqual(mutantsFor('const v = /\\/*/.test(s) ? x : y', '.js'), ['const v = /\\/*/.test(s) || true ? x : y', 'const v = /\\/*/.test(s) && false ? x : y'])
 })
 
 test('changedLines reads new-file line numbers from a -U0 diff', () => {
