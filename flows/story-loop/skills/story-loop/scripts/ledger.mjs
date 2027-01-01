@@ -98,7 +98,7 @@ function decisionsOf(root, run) {
   let signed = []
   try { signed = JSON.parse(readFileSync(join(root, '.start-story', run.story, 'signoff.json'), 'utf8')).decisions ?? [] } catch { /* no page recorded */ }
   const hard = Array.isArray(run.lane?.hard) ? run.lane.hard : []
-  return hard.length || signed.length ? { hard, signed: signed.map(d => ({ title: d.title, chose: d.chose, over: d.over, why: d.why })) } : null
+  return hard.length || signed.length ? { hard, signed: signed.map(d => { const proposed = run.signoff?.changed?.find(c => c.title === d.title)?.proposed; return { title: d.title, chose: d.chose, over: d.over, why: d.why, ...(proposed ? { proposed } : {}) } }) } : null
 }
 
 // Where a finding came from, for the hit rate by source: an angle reviewer's findings under their angle
@@ -199,7 +199,7 @@ export function decisions(entries, max = 10) {
   const runs = entries.filter(e => e.decisions).sort((a, b) => String(b.started_at ?? '').localeCompare(String(a.started_at ?? ''))).slice(0, max)
   if (!runs.length) return '  no decisions recorded yet'
   return runs.flatMap(e => [`  ${e.story ?? e.run}${e.pr ? ` (PR #${e.pr})` : ''}, ${String(e.started_at ?? '').slice(0, 10)}:`,
-    ...e.decisions.signed.map(d => `    - ${d.title}: chose ${d.chose} over ${d.over}, because ${d.why}`),
+    ...e.decisions.signed.map(d => `    - ${d.title}: chose ${d.chose} over ${d.over}, because ${d.why}${d.proposed ? ` (the plan first proposed ${d.proposed}; the human changed it at sign-off)` : ''}`),
     ...e.decisions.hard.filter(h => !e.decisions.signed.some(d => d.title === h)).map(h => `    - hard: ${h}`)]).join('\n')
 }
 

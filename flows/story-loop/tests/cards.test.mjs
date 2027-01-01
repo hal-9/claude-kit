@@ -7,6 +7,8 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { repo } from './helpers.mjs'
 import { storyId, taskId, fetchStory, signoffProblem, cardProblem, load, RISK } from '../skills/story-loop/scripts/loop.mjs'
+import { ledgerEntry, decisions } from '../skills/story-loop/scripts/ledger.mjs'
+import { reportDraft } from '../skills/story-loop/scripts/report-draft.mjs'
 
 const LOOP = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'story-loop', 'scripts', 'loop.mjs')
 const cli = (cwd, ...args) => spawnSync('node', [LOOP, ...args], { cwd, encoding: 'utf8' })
@@ -112,4 +114,29 @@ test('wait … human --card keeps the card with the question; starting the stage
   assert.equal(refused.status, 1)
   assert.match(refused.stderr, /an answer there approves it/)
   assert.notEqual(load(dir).stages.contract.status, 'waiting')
+})
+
+test('a decision the human changed at sign-off keeps what the plan first proposed, for the ledger and the report', () => {
+  const { dir } = repo()
+  assert.equal(cli(dir, 'init', 'sc-1').status, 0)
+  const page = join(dir, 'signoff.json')
+  const record = chose => { writeFileSync(page, JSON.stringify(signoff({ decisions: [{ title: 'Opt-in', chose, over: 'Something else.', why: 'Nobody gets mail unasked.' }] }))); const r = cli(dir, 'signoff', page); assert.equal(r.status, 0, r.stderr) }
+  record('Default false.')
+  // Reworked before the human saw it: the agent's own second thought is not the human's change.
+  record('Default off.')
+  assert.equal(load(dir).signoff.changed, undefined)
+  cli(dir, 'wait', 'contract', 'human', 'sign-off, version 2')
+  record('Default true.')
+  assert.deepEqual(load(dir).signoff.changed, [{ title: 'Opt-in', proposed: 'Default off.', chose: 'Default true.' }])
+  // A later version keeps the first proposal, and going back to it clears the mark.
+  cli(dir, 'wait', 'contract', 'human', 'sign-off, version 3')
+  record('Ask on first visit.')
+  assert.deepEqual(load(dir).signoff.changed, [{ title: 'Opt-in', proposed: 'Default off.', chose: 'Ask on first visit.' }])
+  const run = load(dir)
+  assert.equal(ledgerEntry(dir, run).decisions.signed[0].proposed, 'Default off.')
+  assert.match(decisions([{ ...ledgerEntry(dir, run), started_at: '2027-01-01' }]), /chose Ask on first visit\. over Something else\., because Nobody gets mail unasked\. \(the plan first proposed Default off\.; the human changed it at sign-off\)/)
+  assert.match(reportDraft({ run }), /\*\*Changed by you at sign-off, as built:\*\* Opt-in: Ask on first visit\. \(the plan first proposed: Default off\.\)/)
+  cli(dir, 'wait', 'contract', 'human', 'sign-off, version 4')
+  record('Default off.')
+  assert.equal(load(dir).signoff.changed, undefined)
 })
