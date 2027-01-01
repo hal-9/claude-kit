@@ -68,10 +68,15 @@ const TERNARY = [[/ \? /, ' || true ? '], [/ \? /, ' && false ? ']]
 // no test checks (an authorization, a save, a send) is deleted, a returned value is replaced, an
 // if condition is negated. Each returns the mutated line or null.
 const balanced = text => { let depth = 0; for (const c of text) { depth += c === '(' ? 1 : c === ')' ? -1 : 0; if (depth < 0) return false } return depth === 0 }
+// A declaration whose whole value is one regex literal has no operator to flip: the pattern itself is
+// replaced, so a test needs a string it must match and one it must refuse.
+const REGEX_CONSTANT = /^(\s*(?:export\s+)?(?:const|let|var)\s+[\w$]+\s*=\s*)\/(?!\*)(?:\\.|\[(?:\\.|[^\]\\])*\]|[^/\\[])+(\/[a-z]*\s*;?\s*)$/
 const JS_LINE = [
   line => /^\s*(?:await\s+)?(?:this\.)?[\w$]+(?:\??\.[\w$]+)*\(.*\);?\s*$/.test(line) && !/^\s*(?:return|if|for|while|switch|catch|function|super)\b/.test(line) ? line.replace(/\S.*$/, '') : null,
   line => { const m = line.match(/^(\s*return\s+)(?!undefined\b|null\b)(.+?)(;?\s*)$/); return m && m[2] !== ';' ? `${m[1]}undefined${m[3]}` : null },
   line => { const m = line.match(/^(\s*(?:\}\s*else\s+)?if\s*)\((.+)\)(\s*\{?\s*)$/); return m && balanced(m[2]) ? `${m[1]}(!(${m[2]}))${m[3]}` : null },
+  line => { const m = line.match(REGEX_CONSTANT); return m ? `${m[1]}/(?!)${m[2]}` : null },
+  line => { const m = line.match(REGEX_CONSTANT); return m ? `${m[1]}/(?:)${m[2]}` : null },
 ]
 const RUBY_KEYWORD = /^\s*(?:end|else|elsif|when|in|begin|rescue|ensure|return|def|class|module|if|unless|while|until|case|do|yield|super|private|protected|public|require\w*|include|extend|attr_\w+|then|raise|next|break)\b/
 const RUBY_LINE = [
