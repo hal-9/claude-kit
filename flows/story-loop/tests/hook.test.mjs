@@ -6,7 +6,7 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkCommand, stepsProblem, checkAgent, checkTool, workerProblem, guidanceProblem, partDirs, boardProblem, stateProblem } from '../skills/story-loop/scripts/hook.mjs'
-import { newRun, save, load, move, readInbox, writeInbox, LEASE_MS } from '../skills/story-loop/scripts/loop.mjs'
+import { newRun, save, load, move, readInbox, writeInbox, LEASE_MS, REVIEW_SCHEMA } from '../skills/story-loop/scripts/loop.mjs'
 import { B } from './helpers.mjs'
 
 const HOOK = fileURLToPath(new URL('../skills/story-loop/scripts/hook.mjs', import.meta.url))
@@ -617,4 +617,51 @@ test('after a compaction the conductor gets the run back from the state', () => 
   assert.match(context, /compacted in the middle of run sc-1/)
   assert.match(context, /contract/)
   assert.equal(fire(root, { hook_event_name: 'SessionStart', source: 'resume' }).stdout, '')
+})
+
+// Spacing, non-ASCII text and the trailing newline: a re-serialised copy would differ.
+const ANSWER = `{ "schema":"${REVIEW_SCHEMA}",\n    "note" : "naïve — ünïcode ✓",  "angles":[ ] }\n`
+const handback = (agent_type, agent_id, message = ANSWER) => ({ hook_event_name: 'PreToolUse', tool_name: 'SubagentHandback', agent_type, agent_id, tool_input: { message } })
+
+test('a review agent\'s structured answer is kept on disk exactly as sent', () => {
+  const root = runDirWith(owned())
+  const saved = id => readFileSync(join(root, '.start-story', 'sc-1', 'answers', `${id}.json`))
+  for (const [type, id] of [['advisor-fable', 'a1'], ['story-loop:angle-sonnet', 'a2-b_3']]) {
+    assert.equal(fire(root, handback(type, id)).status, 0)
+    assert.deepEqual(saved(id), Buffer.from(ANSWER), type)
+  }
+  const again = JSON.stringify({ schema: REVIEW_SCHEMA })
+  fire(root, handback('advisor-fable', 'a1', again))
+  assert.equal(String(saved('a1')), again)
+})
+
+test('only a review agent\'s schema answer, from this run\'s session, under a plain id, is kept', () => {
+  const rows = {
+    prose: handback('advisor-fable', 'a1', 'Looks good.'),
+    'another schema': handback('advisor-fable', 'a1', '{"schema":"other/1"}'),
+    null: handback('advisor-fable', 'a1', 'null'),
+    'a bare string': handback('advisor-fable', 'a1', JSON.stringify(REVIEW_SCHEMA)),
+    'an array': handback('advisor-fable', 'a1', `[${ANSWER}]`),
+    'a message that is no string': handback('advisor-fable', 'a1', [ANSWER]),
+    'another tool': { ...handback('advisor-fable', 'a1'), tool_name: 'SendMessage' },
+    'a worker': handback('story-loop:worker-opus', 'a1'),
+    'the verifier': handback('story-loop:verifier-opus', 'a1'),
+    'another plugin\'s advisor': handback('other:advisor-fable', 'a1'),
+    'another session': { ...handback('advisor-fable', 'a1'), session_id: 'other' },
+    'a path for an id': handback('advisor-fable', '../x'),
+  }
+  for (const [name, input] of Object.entries(rows)) {
+    const root = runDirWith(owned())
+    assert.equal(fire(root, input).status, 0, name)
+    const nested = readdirSync(join(root, '.start-story'), { recursive: true }).filter(f => f.includes('/'))
+    assert.deepEqual(nested, [], name)
+  }
+})
+
+test('an answer that cannot be saved neither blocks the agent nor loses the feed line', () => {
+  const root = runDirWith(owned())
+  mkdirSync(join(root, '.start-story', 'sc-1'))
+  writeFileSync(join(root, '.start-story', 'sc-1', 'answers'), '')
+  assert.equal(fire(root, handback('advisor-fable', 'a1')).status, 0)
+  assert.match(readFileSync(join(root, '.start-story', 'events.jsonl'), 'utf8'), /"tool":"SubagentHandback"/)
 })

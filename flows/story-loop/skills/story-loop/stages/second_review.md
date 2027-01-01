@@ -144,6 +144,11 @@ JSON object, and the angle agents and the advisor are told to give exactly that:
 `status` is `complete`, `no_op` (with the reason in `note`: the angle's own
 condition does not apply), `failed` or `incomplete`.
 Record each answer as it comes: `LOOP review <reviewer> <file> --request <the id>`.
+An advisor's or angle agent's answer is usually on disk already, exactly as it
+was sent: `.start-story/<story>/answers/<agent id>.json`, named by the id the
+Agent tool returned. Record that file, and write the answer out yourself only
+when it is missing (a session not in auto mode, another harness, an older Claude
+Code, or JSON wrapped in other text).
 Recording an answer ends the background wait; wait again if another reviewer is still running.
 The name an answer is recorded under says who it is from: the independent
 reviewer under its own name (`codex`, `claude`, `gemini`, the one named at

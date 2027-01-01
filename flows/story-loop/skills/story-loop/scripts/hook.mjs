@@ -7,11 +7,11 @@
 //   Stop           hand over notes; keep the conductor going until a stage waits, blocks or all pass
 //   SessionStart   / PostModelSwitch: remember the session's model; tell a new session about the run
 //   PreModelSwitch warn when the conductor moves to a model story-loop was not tested with
-import { readFileSync, writeFileSync, appendFileSync, existsSync, openSync, fstatSync, readSync, closeSync } from 'node:fs'
+import { readFileSync, writeFileSync, appendFileSync, mkdirSync, existsSync, openSync, fstatSync, readSync, closeSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GRAPH, LEASE_MS, findRoot, load, update, emit as emitRaw, stopReason, liveWorkers, liveHelpers, deliver, current, ownerState, gitIn, boardUrl, boardLine, status, frictionEvent } from './loop.mjs'
+import { GRAPH, LEASE_MS, findRoot, load, update, emit as emitRaw, stopReason, liveWorkers, liveHelpers, deliver, current, ownerState, gitIn, boardUrl, boardLine, status, frictionEvent, runDir, REVIEW_SCHEMA } from './loop.mjs'
 import { bind, record, redact, scrub, commandSummary } from './diag.mjs'
 
 // The board feed is written whether or not diagnostics are on: everything it keeps is scrubbed first.
@@ -183,6 +183,18 @@ export function stateProblem(tool, ti = {}) {
   // A redirect into a state file can follow a pipe: `jq … active.json | sponge active.json`, `… > .start-story/active.json`.
   if (/(?:>>?|\bsponge\b|\btee\b)\s*['"]?[^\s'"]*\.start-story\/(?:active|[^/\s'"]+\/inbox)/.test(command)) return why
   return null
+}
+
+// A read-only review agent cannot write its answer: it is kept here, so the conductor does not retype it.
+function keepAnswer(root, run, { agent_type, agent_id, tool_input }) {
+  const message = tool_input?.message
+  if (!/^(story-loop[:\-])?(advisor|angle)-/.test(agent_type ?? '') || !/^[\w-]+$/.test(agent_id ?? '') || typeof message !== 'string') return
+  try {
+    if (JSON.parse(message)?.schema !== REVIEW_SCHEMA) return
+    const dir = join(runDir(root, run), 'answers')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, `${agent_id}.json`), message)
+  } catch { /* not JSON, or not writable: the conductor writes the answer out itself */ }
 }
 
 function claimTitle(root, agentType) {
@@ -528,6 +540,7 @@ function main() {
           JSON.stringify({ agent: ti.subagent_type ?? 'general-purpose', title: ti.description }) + '\n')
         return
       }
+      if (tool === 'SubagentHandback') keepAnswer(root, run, input)
       const file = ti.file_path ? relative(root, resolve(root, ti.file_path)) : undefined
       emit(root, { kind: 'tool', agent, agent_id, tool, file, ...(tool === 'Bash' ? commandSummary(command) : {}) })
       return
