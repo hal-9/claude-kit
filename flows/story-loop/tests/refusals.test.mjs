@@ -2,7 +2,7 @@
 // what to do next costs another round, and one that names one problem of five costs five.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync, readFileSync } from 'node:fs'
+import { writeFileSync, readFileSync, rmSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -252,6 +252,75 @@ test('report-draft renders the facts from the run and leaves marked slots; a fil
   writeFileSync(file, draft.replace(/<!-- story-loop:fill[^>]*-->/g, 'written'))
   assert.match(cli(r.dir, 'report-draft').stderr, /is a finished report \(no open slot\); --force/)
   ok(cli(r.dir, 'report-draft', '--force'))
+})
+
+// ---- a severity triage lowered ----------------------------------------------------
+const draftOf = r => readFileSync(ok(cli(r.dir, 'report-draft')).stdout.match(/report draft: (\S+)/)[1], 'utf8')
+const one = (id, severity) => [{ angle: 'standards', status: 'complete', findings: [f(id, id, severity)] }]
+const triage = (r, id, verdict, ...more) => ok(cli(r.dir, 'finding', id, verdict, 'why', ...more))
+
+test('report-draft prints the reviewer\'s rating beside a lowered severity, and an unchanged one as before', () => {
+  const r = atReview()
+  ok(r.answer('codex', [{ angle: 'standards', status: 'complete', findings: [f('st1', 'lowered'), f('st2', 'kept')] }]))
+  triage(r, 'r1', 'parked', '--severity', 'minor')
+  triage(r, 'r2', 'parked')
+  const draft = draftOf(r)
+  assert.match(draft, /\n\| r1 \| minor \(reviewer: major\) \| lowered \| why \|\n\| r2 \| major \| kept \| why \|\n/)
+  assert.match(draft, /\n  - r1 \(codex, minor \(reviewer: major\)\) lowered: why\n  - r2 \(codex, major\) kept: why\n/)
+})
+
+test('report-draft prints both on rejected, fixed and open findings, and a raised severity alone', () => {
+  const r = atReview()
+  ok(r.answer('codex', [{ angle: 'standards', status: 'complete', findings: [f('st1', 'a'), f('st2', 'b'), f('st3', 'c'), f('st4', 'd'), f('st5', 'e', 'minor')] }]))
+  triage(r, 'r1', 'rejected', '--severity', 'minor')
+  triage(r, 'r2', 'fixed', '--severity', 'minor', '--commit', 'HEAD')
+  triage(r, 'r3', 'open', '--severity', 'nit')
+  triage(r, 'r4', 'fixed', '--commit', 'HEAD')
+  triage(r, 'r5', 'parked', '--severity', 'major')
+  const draft = draftOf(r)
+  assert.match(draft, /\n  - r1 \(codex, minor \(reviewer: major\)\) a: why\n/)
+  assert.match(draft, /\n- 2 fixed: r2 minor \(reviewer: major\), r4\n/)
+  assert.match(draft, /\n\| r3 \| nit \(reviewer: major\) \| c \| why \|\n/)
+  assert.match(draft, /\n\| r5 \| major \| e \| why \|\n/)
+})
+
+test('report-draft gives each round\'s finding its own rating when the reviewer reused an id', () => {
+  const r = atReview()
+  ok(r.answer('codex', one('st1', 'major')))
+  triage(r, 'r1', 'parked', '--severity', 'minor')
+  r.nextRound()
+  ok(r.answer('codex', one('st1', 'blocker')))
+  triage(r, 'r2', 'parked', '--severity', 'nit')
+  assert.match(draftOf(r), /\n\| r1 \| minor \(reviewer: major\) \|.*\n\| r2 \| nit \(reviewer: blocker\) \|/)
+})
+
+test('report-draft counts a duplicate\'s rating for the finding it repeats', () => {
+  const r = atReview()
+  ok(r.answer('codex', one('st1', 'minor')))
+  ok(r.answer('claude', one('s1', 'major')))
+  ok(r.answer('angle-security', one('se1', 'minor')))
+  ok(cli(r.dir, 'finding', 'r2', 'duplicate', '--of', 'r1'))
+  triage(r, 'r1', 'parked', '--severity', 'minor')
+  triage(r, 'r3', 'parked')
+  const draft = draftOf(r)
+  assert.match(draft, /\n\| r1 \| minor \(reviewer: major\) \|/)
+  assert.match(draft, /\n\| r3 \| minor \|/)
+})
+
+test('report-draft takes no rating from an answer it cannot read or that changed since, and is still written', () => {
+  const r = atReview()
+  for (const who of ['codex', 'claude', 'angle-standards', 'angle-security']) ok(r.answer(who, one(`${who}-1`, 'major')))
+  const text = join(r.dir, '.start-story', 'notes.txt')
+  writeFileSync(text, 'looks fine to me')
+  ok(cli(r.dir, 'review', 'other', text, '--request', r.id))
+  for (const id of ['r1', 'r2', 'r3', 'r4']) triage(r, id, 'parked', '--severity', 'minor')
+  const [gone, shapeless, edited] = load(r.dir).reviews.map(v => v.output)
+  rmSync(gone)
+  writeFileSync(shapeless, '{}')
+  writeFileSync(edited, readFileSync(edited, 'utf8').replace('"severity":"major"', '"severity":"blocker"'))
+  const draft = draftOf(r)
+  for (const id of ['r1', 'r2', 'r3']) assert.match(draft, new RegExp(`\\n\\| ${id} \\| minor \\|`))
+  assert.match(draft, /\n\| r4 \| minor \(reviewer: major\) \|/)
 })
 
 test('the ledger counts an angle\'s findings under its angle, whatever name the answers were recorded under', () => {
