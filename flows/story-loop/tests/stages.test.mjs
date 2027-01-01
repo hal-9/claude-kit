@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { GRAPH, stageFile, load } from '../skills/story-loop/scripts/loop.mjs'
@@ -51,29 +51,37 @@ test('build.md tells the conductor to run required checks that share nothing sid
     /not known → one after another/,
     /fails while another ran .*is run again alone, once/,
     /Edit and commit nothing while they run/,
+    /Keep the loop: the hook refuses the same commands written out one after another in one call/,
+    /denies this call, rule 10 holds: .*only the human may choose it/,
     /Pass build only after every one has ended/])
     assert.match(text, rule)
 })
 
-test("build.md's one call for side-by-side checks fails when any check failed, and every check has its record", () => {
+test("build.md's one call for side-by-side checks fails when any check failed, and every check has its record", async () => {
   const plan = { pass: 'true', slowpass: 'sleep 0.5', fail: 'false', slowfail: 'sleep 0.5; false' }
   const shells = spawnSync('zsh', ['-fc', ':']).status === 0 ? [['bash'], ['zsh', '-f']] : [['bash']]
-  for (const [shell, ...flags] of shells) {
-    for (const [name, ids, status, exits] of [
-      ['the failing check ends first', ['fail', 'slowpass'], 1, [1, 0]],
-      ['the failing check ends last', ['slowfail', 'pass'], 1, [1, 0]],
-      ['an id that is not in the plan', ['nope', 'slowpass'], 1, [undefined, 0]],
-      ['all pass', ['pass', 'slowpass'], 0, [0, 0]]]) {
-      const { dir } = repo()
-      withRun(dir)
-      const set = spawnSync('node', [LOOP, 'verification', 'set', JSON.stringify(Object.entries(plan).map(([id, command]) => ({ id, command, version: 1 })))], { cwd: dir, encoding: 'utf8' })
-      assert.equal(set.status, 0, set.stderr)
-      const run = spawnSync(shell, [...flags, '-c', sideBySide(`node "${LOOP}"`, ids)], { cwd: dir, encoding: 'utf8' })
-      const why = `${shell}, ${name}: ${run.stdout}${run.stderr}`
-      assert.equal(run.status, status, why)
-      assert.deepEqual(ids.map(id => load(dir).verification.records?.[id]?.exit), exits, why)
-    }
-  }
+  await Promise.all(shells.flatMap(([shell, ...flags]) => [
+    ['the failing check ends first and is waited for first', ['fail', 'slowpass'], 1, [1, 0]],
+    ['the failing check ends last and is waited for first', ['slowfail', 'pass'], 1, [1, 0]],
+    ['the failing check ends first and is waited for last', ['slowpass', 'fail'], 1, [0, 1]],
+    ['the failing check ends last and is waited for last', ['pass', 'slowfail'], 1, [0, 1]],
+    ['an id that is not in the plan', ['nope', 'slowpass'], 1, [undefined, 0]],
+    ['all pass', ['pass', 'slowpass'], 0, [0, 0]]].map(async ([name, ids, status, exits]) => {
+    const { dir } = repo()
+    withRun(dir)
+    const set = spawnSync('node', [LOOP, 'verification', 'set', JSON.stringify(Object.entries(plan).map(([id, command]) => ({ id, command, version: 1 })))], { cwd: dir, encoding: 'utf8' })
+    assert.equal(set.status, 0, set.stderr)
+    const run = await new Promise(done => {
+      const child = spawn(shell, [...flags, '-c', sideBySide(`node "${LOOP}"`, ids)], { cwd: dir })
+      let out = ''
+      child.stdout.on('data', d => { out += d })
+      child.stderr.on('data', d => { out += d })
+      child.on('close', status => done({ status, out }))
+    })
+    const why = `${shell}, ${name}: ${run.out}`
+    assert.equal(run.status, status, why)
+    assert.deepEqual(ids.map(id => load(dir).verification.records?.[id]?.exit), exits, why)
+  })))
 })
 
 test('LOOP start prints the stage file, and status names the file of what is next', () => {

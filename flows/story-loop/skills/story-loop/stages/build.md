@@ -256,11 +256,16 @@ set --; for c in <id> <id>; do LOOP verification run $c & set -- "$@" $!; done
 s=0; for i; do wait $i || s=1; done; exit $s
 ```
 It waits for each process id, as a bare `wait` returns 0 and hides a failure.
-The exit status says only that one failed: read each check's own line in the
-output. After starting it, `LOOP wait build background "<the checks>"`, and
-`LOOP start build` only once the call has ended. Shared, or not known →
-one after another; Rails specs on one database stay serial. Edit and commit
-nothing while they run. A check that fails while another ran (also with
-`code moved while it ran`, or refused with `commit first`) is run again alone,
-once, before any work goes back; a second failure goes back to the tier that
-owns the code. Pass build only after every one has ended, reruns included.
+Keep the loop: the hook refuses the same commands written out one after another
+in one call. If a permission prompt or the classifier denies this call, rule 10
+holds: the allow rules `doctor.mjs` prints may not cover it, and one call per
+check is another way to the same effect, so only the human may choose it. The
+exit status says only that one failed: read each check's own line in the
+output. A check with no line of its own was refused and has no record. After
+starting it, `LOOP wait build background "<the checks>"`, and `LOOP start build`
+only once the call has ended. Shared, or not known → one after another; Rails
+specs on one database stay serial. Edit and commit nothing while they run. A
+check that fails while another ran (also with `code moved while it ran`, or
+refused with `commit first`) is run again alone, once, before any work goes
+back; a second failure goes back to the tier that owns the code. Pass build
+only after every one has ended, reruns included.
