@@ -4,11 +4,12 @@
 // every source finding is accounted for.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { load, update, passProblem, reviewProblem, REVIEW_SCHEMA } from '../skills/story-loop/scripts/loop.mjs'
+import { diagDir, readEvents } from '../skills/story-loop/scripts/diag.mjs'
 import { repo, withRun } from './helpers.mjs'
 
 const LOOP = fileURLToPath(new URL('../skills/story-loop/scripts/loop.mjs', import.meta.url))
@@ -167,4 +168,64 @@ test('start second_review stays within its git budget, first round and delta rou
   // 0.37.0 spent 26 and 24 here: the subject, the changed files and the baseline are each computed once now.
   assert.ok(first.n <= 19, `first round: ${first.n} git processes`)
   assert.ok(delta.n <= 21, `delta round: ${delta.n} git processes`)
+})
+
+const waiting = () => {
+  const t = atReview()
+  ok(cli(t.dir, 'wait', 'second_review', 'background', 'codex is running'))
+  return t
+}
+const ANSWER = [{ angle: 'security', status: 'complete', findings: [] }]
+
+test('an answer during a background wait is recorded and sets second_review running again', () => {
+  const t = atReview()
+  ok(cli(t.dir, 'diagnostics', 'on'))
+  ok(cli(t.dir, 'wait', 'second_review', 'background', 'codex is running'))
+  ok(t.answer('codex', ANSWER))
+  const run = load(t.dir), st = run.stages.second_review
+  assert.equal(run.reviews.length, 1)
+  assert.deepEqual([st.status, st.request.id, st.waiting_on, st.reason, st.card], ['running', t.id, undefined, undefined, undefined])
+  const feed = readFileSync(join(t.dir, '.start-story', 'events.jsonl'), 'utf8').trim().split('\n').map(JSON.parse)
+    .filter(e => e.kind === 'stage' && e.stage === 'second_review').map(e => e.verb)
+  assert.deepEqual(feed.slice(-2), ['wait', 'start'])
+  const moved = readEvents(diagDir(t.dir, run.story, run.id)).events.filter(e => e.kind === 'transition').at(-1)
+  assert.deepEqual([moved.details.verb, moved.outcome, moved.attempt, moved.request, moved.details.from_status, moved.details.to_status],
+    ['start', 'accepted', 1, t.id, 'waiting', 'running'])
+})
+
+test('any other wait, a block or steering on second_review still refuses an answer', () => {
+  const background = ['wait', 'second_review', 'background', 'codex is running']
+  const sibling = t => update(t.dir, r => { r.stages.verify.status = 'running'; return r })
+  for (const [name, ...steps] of [
+    ['waiting on the human', ['wait', 'second_review', 'human', 'critical: x']],
+    ['blocked', ['block', 'second_review', 'no reviewer']],
+    ['pause in effect', background, ['steer', 'pause']],
+    ['hold in effect', background, ['steer', 'hold', 'second_review']],
+    ['pause queued', background, sibling, ['steer', 'pause']],
+  ]) {
+    const t = atReview()
+    for (const step of steps) typeof step === 'function' ? step(t) : ok(cli(t.dir, ...step))
+    const before = load(t.dir)
+    assert.match(t.answer('codex', ANSWER).stderr, /recorded while second_review is running/, name)
+    const after = load(t.dir)
+    assert.deepEqual([after.stages.second_review, after.reviews], [before.stages.second_review, before.reviews], name)
+  }
+})
+
+test('a hold on another stage, or a pause queued while the review runs, does not refuse an answer', () => {
+  const held = waiting()
+  ok(cli(held.dir, 'steer', 'hold', 'push'))
+  ok(held.answer('codex', ANSWER))
+  const paused = atReview()
+  ok(cli(paused.dir, 'steer', 'pause'))
+  ok(paused.answer('codex', ANSWER))
+})
+
+test('an answer for code changed during a background wait is refused and the wait stands', () => {
+  const t = waiting()
+  writeFileSync(join(t.dir, 'orders.js'), 'export const edit = () => false\n')
+  spawnSync('git', ['commit', '-qam', 'change'], { cwd: t.dir })
+  assert.match(t.answer('codex', ANSWER).stderr, /the code changed since request/)
+  const st = load(t.dir).stages.second_review
+  assert.deepEqual([st.status, st.waiting_on], ['waiting', 'background'])
 })

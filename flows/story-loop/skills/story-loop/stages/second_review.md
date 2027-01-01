@@ -144,6 +144,7 @@ JSON object, and the angle agents and the advisor are told to give exactly that:
 `status` is `complete`, `no_op` (with the reason in `note`: the angle's own
 condition does not apply), `failed` or `incomplete`.
 Record each answer as it comes: `LOOP review <reviewer> <file> --request <the id>`.
+Recording an answer ends the background wait; wait again if another reviewer is still running.
 The name an answer is recorded under says who it is from: the independent
 reviewer under its own name (`codex`, `claude`, `gemini`, the one named at
 sign-off); every angle agent as `angle-<name>` (`angle-standards`,
