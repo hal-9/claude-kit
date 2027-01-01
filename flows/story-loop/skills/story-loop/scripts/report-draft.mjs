@@ -2,7 +2,7 @@
 // quality gate, mutants, reviews, findings, CI, rounds and cleanup. The conductor used to copy
 // these out of `loop.mjs json` by hand, which cost output tokens, put the whole state into its
 // conversation and let a number be copied wrong. What needs judgement stays a marked slot.
-// Pure: reportDraft({ run, results, flow }) returns markdown.
+// Pure: reportDraft({ run, results, flow, rated }) returns markdown.
 
 // A slot the conductor fills. github.mjs report refuses a body that still has one.
 export const SLOT = 'story-loop:fill'
@@ -12,8 +12,10 @@ const cell = (s, max = 160) => { const t = String(s ?? '').replace(/\s+/g, ' ').
 const day = iso => String(iso ?? '').slice(0, 10)
 const table = (head, rows) => [`| ${head.join(' | ')} |`, `| ${head.map(() => '---').join(' | ')} |`, ...rows.map(r => `| ${r.join(' | ')} |`)].join('\n')
 const code = s => (s?.added ?? 0) + (s?.removed ?? 0) - (s?.tests ?? 0)
+// rated: the reviewer's rating, by finding id, where triage lowered it.
+const severity = (f, rated, none) => rated[f.id] ? `${f.severity} (reviewer: ${rated[f.id]})` : f.severity ?? none
 
-function decide(run) {
+function decide(run, rated) {
   const out = []
   const q = run.evidence?.quality
   if (q?.size?.budget != null && code(q.size) > q.size.budget)
@@ -24,7 +26,7 @@ function decide(run) {
   if (run.copilot?.state && run.copilot.state !== 'reviewed') out.push(`- **Copilot review:** ${run.copilot.state}`)
   const parked = (run.findings ?? []).filter(f => f.verdict === 'parked')
   const open = (run.findings ?? []).filter(f => ['open', 'fix_requested'].includes(f.verdict))
-  const rows = f => [f.id, f.severity ?? '', cell(f.title), cell(f.note, 240)]
+  const rows = f => [f.id, severity(f, rated, ''), cell(f.title), cell(f.note, 240)]
   return [
     out.length ? out.join('\n') : null,
     parked.length ? `**Parked findings**\n\n${table(['id', 'severity', 'what', 'why parked, and a first step'], parked.map(rows))}` : null,
@@ -78,7 +80,7 @@ function mutants(run) {
   ].filter(Boolean).join('\n\n')
 }
 
-function reviews(run) {
+function reviews(run, rated) {
   const answered = {}
   for (const v of run.reviews ?? []) for (const [angle, status] of Object.entries(v.angles ?? {})) answered[angle] = status
   const by = {}
@@ -86,8 +88,8 @@ function reviews(run) {
   const order = ['fixed', 'duplicate', 'parked', 'rejected', 'fix_requested', 'open']
   const named = new Set(['rejected', 'parked'])
   const lines = order.filter(v => by[v]?.length).map(v => named.has(v)
-    ? `- ${by[v].length} ${v}:\n${by[v].map(f => `  - ${f.id} (${f.source ?? '?'}, ${f.severity ?? '?'}) ${cell(f.title, 110)}: ${cell(f.note, 200)}`).join('\n')}`
-    : `- ${by[v].length} ${v}: ${by[v].map(f => f.id).join(', ')}`)
+    ? `- ${by[v].length} ${v}:\n${by[v].map(f => `  - ${f.id} (${f.source ?? '?'}, ${severity(f, rated, '?')}) ${cell(f.title, 110)}: ${cell(f.note, 200)}`).join('\n')}`
+    : `- ${by[v].length} ${v}: ${by[v].map(f => v === 'fixed' && rated[f.id] ? `${f.id} ${severity(f, rated)}` : f.id).join(', ')}`)
   const rounds = run.stages?.second_review?.attempt ?? 1
   // The second reviewer is the last answer that is not an angle's or the loop's own "does not apply".
   const reviewer = (run.reviews ?? []).findLast(v => !/^(?:angles?(?:[-_].*)?|loop)$/.test(v.reviewer))?.reviewer ?? run.reviewer ?? 'unknown'
@@ -119,7 +121,7 @@ function cleanup(run) {
   return [slot('what this change removed, one line each, or "Nothing removed."'), ...later].join('\n')
 }
 
-export function reportDraft({ run, results = null, flow = null }) {
+export function reportDraft({ run, results = null, flow = null, rated = {} }) {
   const head = run.pushed?.sha ?? run.ci?.sha ?? run.stages?.second_review?.commit
   const approval = run.signoff?.approval
   const mermaid = flow && (flow.match(/```mermaid\n([\s\S]*?)```/)?.[1] ?? flow).trim()
@@ -128,7 +130,7 @@ export function reportDraft({ run, results = null, flow = null }) {
     slot('one paragraph: what this change does, in the words of the story'),
     "> The ticks below come from an agent's run, not a human review. Another developer approves; a human merges.",
     '### Needs your decision',
-    decide(run),
+    decide(run, rated),
     slot('which files to read first, in order, and why'),
     mermaid ? `### Flow\n\n\`\`\`mermaid\n${mermaid}\n\`\`\`\n\n${slot('what changed in the flow chart, one or two lines')}` : null,
     '### Evidence',
@@ -136,7 +138,7 @@ export function reportDraft({ run, results = null, flow = null }) {
     browser(run, results),
     quality(run),
     mutants(run),
-    reviews(run),
+    reviews(run, rated),
     ci(run),
     rounds(run),
     '### Tests this story added',

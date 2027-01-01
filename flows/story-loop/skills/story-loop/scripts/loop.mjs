@@ -1299,6 +1299,26 @@ export const sourceFindings = (reviewer, data) => data.angles.flatMap(a => a.fin
   // What a standards finding rests on (angles.mjs anchorProblem checks it; it is not kept on the finding).
   ...(f.rule && typeof f.rule === 'object' ? { rule: f.rule } : {}), ...(typeof f.smell === 'string' ? { smell: f.smell } : {}),
 })))
+// Triage may lower a severity: the report also says how the reviewer rated it, or its duplicates, read
+// from the answers as recorded. Display only, so an answer that cannot be read just adds nothing.
+export function reviewerRatings(run) {
+  const gave = new Map(), rated = {}
+  for (const v of run.reviews ?? []) {
+    if (!v.structured) continue
+    try {
+      for (const s of sourceFindings(v.reviewer, JSON.parse(readFileSync(v.output, 'utf8')))) {
+        const id = v.sources.find(x => x === s.id || x === `${s.id}@${v.request}`)
+        if (id && SEVERITY.includes(s.severity)) gave.set(id, SEVERITY.indexOf(s.severity))
+      }
+    } catch {}
+  }
+  for (const f of run.findings ?? []) {
+    const same = run.findings.filter(d => d === f || (d.verdict === 'duplicate' && d.duplicate_of === f.id))
+    const top = Math.min(...same.flatMap(d => d.sources ?? []).map(src => gave.get(src) ?? Infinity))
+    if (top < SEVERITY.indexOf(f.severity)) rated[f.id] = SEVERITY[top]
+  }
+  return rated
+}
 // What every angle is told besides its prompt and the diff (sc-159631: 18 of 22 angle findings were
 // rejected, most for re-raising a finding an earlier round had rejected or for arguing with a decision
 // the human signed). The signed decisions, what was left out on purpose, and the earlier verdicts with
@@ -2523,7 +2543,7 @@ function main(argv) {
     if (existsSync(file) && !readFileSync(file, 'utf8').includes(SLOT) && !args.includes('--force')) fail(`${file} is a finished report (no open slot); --force writes the draft over it`)
     let flow = null
     try { flow = readFileSync(join(runDir(root, run), 'flow.md'), 'utf8') } catch {}
-    const draft = reportDraft({ run, results: readResultsFile(root, run), flow })
+    const draft = reportDraft({ run, results: readResultsFile(root, run), flow, rated: reviewerRatings(run) })
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, draft)
     return console.log(`report draft: ${file}  (${draft.split(SLOT).length - 1} slots to fill, each marked "${SLOT}"; the facts are from the run's state: do not retype them)`)
