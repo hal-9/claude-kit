@@ -21,6 +21,7 @@ import { anglePlan, angleTrigger, anchorProblem, anchorDecides, globRegex } from
 export const GRAPH = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'graph.json'), 'utf8'))
 // Each stage's instructions are a file of their own, read when the stage starts (SKILL.md keeps what holds across stages).
 export const stageFile = id => resolve(dirname(fileURLToPath(import.meta.url)), '..', 'stages', `${id}.md`)
+const HOW_TO_READ = 'Open it with your file-reading tool, not cat or sed: long shell output may be cut (shell only: read it in parts)'
 export const SCHEMA = 5
 export const LEASE_MS = 15 * 60_000
 const DONE = new Set(['passed', 'skipped'])
@@ -2163,7 +2164,7 @@ export function status(run, root = null, moved = null) {
   const head = `story-loop ${run.story}${run.branch ? ` · ${run.branch}` : ''}${run.pr ? ` · PR ${run.pr}` : ''} · ${owner}${run.diagnostics?.enabled ? ' · diagnostics on' : ''}`
   const at = moved && GRAPH.stages.findIndex(s => s.id === moved.stage)
   const table = moved ? [`story-loop ${run.story} · ${rows[at].slice(2).replace(/\s+/g, ' ').trim()}`] : [head, ...rows]
-  const pointers = now.filter(id => !(moved?.verb === 'start' && id === moved.stage)).map(id => `  read before working on ${id}: ${stageFile(id)}`)
+  const pointers = now.filter(id => !(moved?.verb === 'start' && id === moved.stage)).map(id => `  read before working on ${id}: ${stageFile(id)} · ${HOW_TO_READ}`)
   return [...table, ...ops, ...held,
     ...(board ? [`board: ${board}`] : []),
     ...(cur ? [`next: ${now.join(' + ')}${now.length > 1 ? ' (side by side)' : ''}`, ...pointers] : ['all stages done'])].join('\n')
@@ -3277,7 +3278,7 @@ function command(root, run, verb, args) {
   if (verb === 'pass' && stage === 'retro') { try { appendLedger(root, next) } catch (error) { console.error(`loop: the ledger line could not be written (${error.message}); the run is unaffected`) } }
   console.log(status(next, root, { verb, stage }))
   // The stage's own text, wherever this runs and after any compaction: the script knows where it lives.
-  if (verb === 'start') console.log(`Read ${stageFile(stage)} before working on ${stage}: it holds this stage's instructions.`)
+  if (verb === 'start') console.log(`Read ${stageFile(stage)} before working on ${stage}: it holds this stage's instructions. ${HOW_TO_READ}.`)
   // A run whose retro passed is over: archived now, so its guards never hold up the next piece of work.
   const ends = verb === 'pass' && stage === 'retro' || !current(next)
   if (ends) {

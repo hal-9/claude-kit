@@ -4,7 +4,7 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { GRAPH, stageFile } from '../skills/story-loop/scripts/loop.mjs'
+import { GRAPH, stageFile, load, save } from '../skills/story-loop/scripts/loop.mjs'
 import { repo, withRun } from './helpers.mjs'
 
 const SKILL = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'story-loop')
@@ -41,13 +41,25 @@ test('rarely needed text sits behind a pointer in SKILL.md, and the universal gu
 })
 
 test('LOOP start prints the stage file, and status names the file of what is next', () => {
+  const how = 'Open it with your file-reading tool, not cat or sed: long shell output may be cut (shell only: read it in parts)'
   const { dir } = repo()
   withRun(dir)
   const start = spawnSync('node', [LOOP, 'start', 'contract'], { cwd: dir, encoding: 'utf8' })
   assert.equal(start.status, 0, start.stderr)
-  assert.ok(start.stdout.includes(`Read ${stageFile('contract')} before working on contract`), start.stdout)
+  assert.ok(start.stdout.includes(`Read ${stageFile('contract')} before working on contract: it holds this stage's instructions. ${how}.\n`), start.stdout)
   const status = spawnSync('node', [LOOP, 'status'], { cwd: dir, encoding: 'utf8' })
-  assert.ok(status.stdout.includes(`read before working on contract: ${stageFile('contract')}`), status.stdout)
+  assert.ok(status.stdout.includes(`read before working on contract: ${stageFile('contract')} · ${how}\n`), status.stdout)
+  const run = load(dir)
+  for (const id of ['contract', 'build', 'quality', 'test_review', 'verify']) run.stages[id].status = 'passed'
+  run.stages.second_review.status = 'running'
+  save(dir, run)
+  const back = spawnSync('node', [LOOP, 'back', 'second_review', 'build', 'defect'], { cwd: dir, encoding: 'utf8' })
+  assert.equal(back.status, 0, back.stderr)
+  assert.ok(back.stdout.includes(`read before working on build: ${stageFile('build')} · ${how}\n`), back.stdout)
+  assert.doesNotMatch(start.stdout + status.stdout + back.stdout, /\bRead tool\b/i)
+  const skill = read('SKILL.md')
+  const section = skill.slice(skill.indexOf('## The ten stages'), skill.indexOf('\n## ', skill.indexOf('## The ten stages') + 3)).replaceAll('`', '').replace(/\s+/g, ' ')
+  assert.ok(section.includes('Open it with your file-reading tool, not cat or sed: long shell output may be cut (with only a shell, read it in parts).'), section)
 })
 
 test('a move answers in a few lines: the stage it changed, what is next and its file once; status keeps the whole table', () => {

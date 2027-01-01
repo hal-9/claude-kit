@@ -276,8 +276,10 @@ node ${CLAUDE_SKILL_DIR}/board/server.mjs --root "$PWD"     # 4317, or ports.jso
 Each stage's instructions are a file of their own under `stages/`, next to
 this one. `LOOP start <stage>` prints the path of that stage's file, and
 `LOOP status` names the file of every stage it marks as next: read it before
-working on the stage, and again after your context was compacted. A stage file
-that relies on another's text names that file and heading.
+working on the stage, and again after your context was compacted. Open it with
+your file-reading tool, not `cat` or `sed`: long shell output may be cut (with
+only a shell, read it in parts). A stage file that relies on another's text
+names that file and heading.
 
 | # | Stage | What it does | File |
 | --- | --- | --- | --- |
