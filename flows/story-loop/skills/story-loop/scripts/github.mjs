@@ -530,6 +530,7 @@ export async function ciWait(root, { minutes = 20, interval = 60 } = {}) {
 // GitHub answers 404 both for "no such rule" and for "you may not see this", so
 // a bare 404 is never taken as "nothing is required"; only GitHub's own
 // "Branch not protected" and a readable branch are.
+// GitHub's message that the repository's plan has no rulesets is an answer too: no ruleset requires a check.
 const PROTECTION_JQ = '(.checks // ((.contexts // []) | map({context: ., app_id: null})))[] | {name: .context, app_id}'
 export function requiredChecks(root, repo, base) {
   const branch = encodeURIComponent(base) // a base like release/1.0 must not become two path segments
@@ -557,7 +558,10 @@ export function requiredChecks(root, repo, base) {
   }
   try {
     add(lines(gh(['api', '--paginate', `repos/${repo}/rules/branches/${branch}`, '--jq', '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | {name: .context, app_id: .integration_id}'], root)), 'rulesets')
-  } catch (error) { unreadable.push(`rulesets (${short(error)})`) }
+  } catch (error) {
+    if (/Upgrade to GitHub .+ or make this repository public to enable this feature.*HTTP 403/i.test(error.message)) sources.push('rulesets (not available on this repository\'s GitHub plan)')
+    else unreadable.push(`rulesets (${short(error)})`)
+  }
   const names = [...new Set(required.map(r => r.name))]
   if (unreadable.length) return { state: 'unknown', names, required, sources, why: `could not read ${unreadable.join(' and ')}` }
   return { state: required.length ? 'known' : 'empty', names, required, sources }

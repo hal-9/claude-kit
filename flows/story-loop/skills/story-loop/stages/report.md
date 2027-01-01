@@ -54,7 +54,9 @@ with an error that says so; start it again. Failing → read the failure; a code
 
 `unknown` means the policy could not be read: GitHub answers 404 or 403 both
 when nothing is required and when your token may not see the rule, so neither
-is taken as "nothing required". Green visible checks prove nothing then:
+is taken as "nothing required". The exception: GitHub's message that the
+repository's plan has no rulesets is an answer (no ruleset requires a check),
+not an unreadable policy. On `unknown`, green visible checks prove nothing:
 `LOOP wait report human "which checks are required on <base>?"`, and record
 their answer with `LOOP put required_checks '["rspec","lint"]'` (`'[]'` when
 they say none). That list is approved for this repository and this base

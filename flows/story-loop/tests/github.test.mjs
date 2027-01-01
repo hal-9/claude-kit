@@ -330,6 +330,49 @@ test('H10: an unreadable required-check policy is unknown, never a pass on the v
   assert.equal(load(root).ci.policy.manual.names[0], 'rspec')
 })
 
+// A private repository on a plan without rulesets. The fake gh takes the first match, so rules/branches goes first.
+const PLAN = 'gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)'
+const refused = (match, stderr = PLAN) => ({ match, stderr, code: 1, times: 9 })
+const noPlanRules = refused('rules/branches')
+const noPlanProtection = refused('protection/required_status_checks')
+const branchRequires = (...names) => ({ match: 'branches/main --jq', stdout: names.length ? jsonl(names.map(name => ({ name }))) : '', times: 9 })
+
+test('GH-13: a plan without rulesets answers that no ruleset requires a check', () => {
+  const root = published()
+  rules([view(), noPlanRules, noPlanProtection, branchRequires(), runs([])])
+  assert.equal(gh.ci(root).state, 'none')
+  assert.ok(load(root).ci.policy.sources.includes('rulesets (not available on this repository\'s GitHub plan)'))
+})
+
+test('GH-13: the plan message says nothing about branch protection that could not be read', () => {
+  const root = published()
+  rules([view(), noPlanRules, noPlanProtection, refused('branches/main --jq', 'gh: Not Found (HTTP 404)'), runs([])])
+  assert.equal(gh.ci(root).state, 'unknown')
+  assert.match(load(root).ci.policy.why, /branch protection/)
+  assert.doesNotMatch(load(root).ci.policy.why, /rulesets/)
+})
+
+test('GH-13: any other 403 on rulesets is still unreadable', () => {
+  for (const words of ['Must have admin rights', 'Resource not accessible']) {
+    const root = published()
+    rules([view(), refused('rules/branches', `HTTP 403: ${words}`), { match: 'protection/required_status_checks', stdout: '', times: 9 }, runs([])])
+    assert.equal(gh.ci(root).state, 'unknown', words)
+  }
+})
+
+test('GH-13: without rulesets, the checks the branch itself requires still count', () => {
+  const root = published()
+  rules([view(), noPlanRules, noPlanProtection, branchRequires('lint'), runs([])])
+  assert.deepEqual([gh.ci(root).state, load(root).ci.missing], ['pending', ['lint']])
+})
+
+test('GH-13: without rulesets, the human\'s list is still required', () => {
+  const root = published()
+  assert.equal(put(root, 'required_checks', '["rspec"]').status, 0)
+  rules([view(), noPlanRules, noPlanProtection, branchRequires(), runs([])])
+  assert.deepEqual([gh.ci(root).state, load(root).ci.missing], ['pending', ['rspec']])
+})
+
 // ---- regressions from the 0.8.0 review -------------------------------------------
 const notFound = match => ({ match, stderr: 'gh: Not Found (HTTP 404)', code: 1, times: 9 })
 const noChecksYet = runs([])
