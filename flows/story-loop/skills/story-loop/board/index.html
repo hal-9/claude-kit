@@ -953,8 +953,8 @@ dialog.so[open] { grid-template-rows: auto minmax(0, 1fr) auto; }
 .so-risk dd { display: flex; gap: 6px; align-items: center; }
 .so-risk dd.means { color: var(--ink-3); }
 .so-risk dd[data-level="high"] { color: var(--warn-ink); font-weight: 620; }
-.so-dec .acts button[aria-pressed="true"] { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
-.so-dec .acts button.chg[aria-pressed="true"] { background: var(--warn-soft); border-color: var(--warn); color: var(--warn-ink); }
+.so-dec .acts button[aria-pressed="true"], .so-ask .acts button[aria-pressed="true"] { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
+.so-dec .acts button.chg[aria-pressed="true"], .so-ask .acts button.chg[aria-pressed="true"] { background: var(--warn-soft); border-color: var(--warn); color: var(--warn-ink); }
 .so-dec textarea { grid-column: 1 / -1; }
 .so-fold { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .so-fold summary { cursor: pointer; list-style: none; display: flex; gap: 12px; align-items: baseline; padding: 12px 16px; font-size: 15.5px; font-weight: 560; color: var(--ink-2); border-radius: 14px; }
@@ -969,7 +969,9 @@ dialog.so[open] { grid-template-rows: auto minmax(0, 1fr) auto; }
 .so-setup { display: grid; grid-template-columns: minmax(120px, 180px) minmax(0, 1fr) auto; gap: 6px 14px; align-items: baseline; }
 .so-setup dt { color: var(--ink-3); }
 .so-setup dd { color: var(--ink); overflow-wrap: anywhere; }
-.so-setup .q { grid-column: 2 / -1; color: var(--warn-ink); }
+.so-setup .so-ask { grid-column: 2 / -1; display: grid; gap: 8px; }
+.so-ask .q { color: var(--warn-ink); }
+.so-ask .acts { display: flex; gap: 8px; flex-wrap: wrap; }
 .so-bar { display: grid; gap: 10px; padding: 12px 20px; border-top: 1px solid var(--line); background: var(--surface); }
 .so-bar .row { display: flex; gap: 10px 16px; align-items: center; flex-wrap: wrap; }
 .so-bar .say { flex: 1 1 320px; font-size: 14px; color: var(--ink-3); min-width: 0; }
@@ -978,7 +980,8 @@ dialog.so[open] { grid-template-rows: auto minmax(0, 1fr) auto; }
 .so-bar .sent { font-size: 15px; color: var(--ink-2); }
 .so-bar .sent b { color: var(--ink); }
 .so-bar a { color: var(--ink-2); text-underline-offset: 3px; }
-@media (max-width: 700px) { .so-main { padding: 18px 16px 28px; } .so-dec { grid-template-columns: minmax(0, 1fr); } .so-goals li { grid-template-columns: 22px minmax(0, 1fr); } .so-goals li .chip { grid-column: 2; justify-self: start; } .so-setup { grid-template-columns: minmax(0, 1fr); } .so-setup .q { grid-column: 1; } }
+.so-bar .why { font-size: 14px; color: var(--warn-ink); }
+@media (max-width: 700px) { .so-main { padding: 18px 16px 28px; } .so-dec { grid-template-columns: minmax(0, 1fr); } .so-goals li { grid-template-columns: 22px minmax(0, 1fr); } .so-goals li .chip { grid-column: 2; justify-self: start; } .so-setup { grid-template-columns: minmax(0, 1fr); } .so-setup .so-ask { grid-column: 1; } }
 
 /* level 2 of the walkthrough: only the code of the component picked on the map */
 .wt-only { position: sticky; top: -24px; z-index: 3; display: flex; gap: 10px 14px; align-items: center; flex-wrap: wrap; padding: 10px 14px; margin: -8px 0 -20px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--surface); box-shadow: var(--shadow); font-size: 15px; }
@@ -3692,15 +3695,30 @@ function mapNotes(map) {
 // The page the human approves at the contract: goals, the planned map and the decisions
 // that are hard to undo stay open; scope, screens and setup are folded. Approve and
 // Request changes answer the question the contract stage waits on (/api/answer).
-const SO = { rev: null, marks: {}, notes: {}, say: '', asking: false, data: null, opened: new Set() }
+const SO = { rev: null, marks: {}, notes: {}, setup: {}, setupNotes: {}, say: '', asking: false, data: null, opened: new Set() }
 const signoffItem = () => needsYou().find(i => i.stage === 'contract' && S.run?.signoff) ?? null
+// <sign-off rules>
+const soChanges = (s, so) => [
+  ...(s.decisions ?? []).flatMap((d, i) => so.marks[i] === 'alt' ? [[`Decision "${d.title}"`, `take the alternative: ${d.over}`]] : so.marks[i] === 'change' ? [[`Decision "${d.title}"`, so.notes[i]?.trim()]] : []),
+  ...(s.setup ?? []).flatMap((x, i) => x.ask && so.setup[i] === 'change' ? [[`Run setup "${x.label}"`, so.setupNotes[i]?.trim()]] : []),
+]
+function soBlocked(s, so) {
+  const ds = s.decisions ?? [], setup = s.setup ?? []
+  if (ds.some((_, i) => so.marks[i] === 'alt' || so.marks[i] === 'change')) return 'A decision is not as proposed: send the changes instead.'
+  const changed = setup.find((x, i) => x.ask && so.setup[i] === 'change')
+  if (changed) return `Run setup "${changed.label}" is not as shown: send the changes instead.`
+  const open = setup.filter((x, i) => x.ask && !so.setup[i])
+  if (open.length) return `Answer the question in Run setup first: "${open[0].label}"${open.length > 1 ? ` (${open.length} open)` : ''}.`
+  return s.lane.lane === 'heavy' && ds.some((_, i) => so.marks[i] !== 'ok') ? 'In the heavy lane every decision is confirmed before approving.' : null
+}
+// </sign-off rules>
 async function openSignoff() {
   if (!$('so').open) { $('so-main').replaceChildren(el('p', { class: 'muted', text: 'Loading the sign-off…' })); $('so-bar').replaceChildren(); $('so').showModal() }
   try {
     const res = await fetch('/api/signoff')
     if (!res.ok) throw new Error((await res.text()) || `the server answered ${res.status}`)
     const data = await res.json()
-    if (SO.rev !== data.signoff.revision) Object.assign(SO, { rev: data.signoff.revision, marks: {}, notes: {}, say: '', asking: false })
+    if (SO.rev !== data.signoff.revision) Object.assign(SO, { rev: data.signoff.revision, marks: {}, notes: {}, setup: {}, setupNotes: {}, say: '', asking: false })
     SO.data = data
     renderSignoff()
   } catch (e) { $('so-main').replaceChildren(errorRow(e, openSignoff)) }
@@ -3715,9 +3733,17 @@ function renderSignoff() {
   const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
   $('so-title').textContent = `Sign-off · ${run?.story ?? ''}`
   $('so-meta').replaceChildren(...[`version ${s.revision ?? 1}`, s.branch, `from ${s.base}`].map(t => el('span', { text: t })))
-  const fold = (title, aside, body, { open = false, ask = false } = {}) => el('details', { class: 'so-fold', open }, el('summary', null, title, el('span', { class: ask ? 'ask' : null, text: aside })), el('div', null, body))
+  const fold = (title, aside, body, open = false) => el('details', { class: 'so-fold', open }, el('summary', null, title, el('span', { text: aside })), el('div', null, body))
   const asks = (s.setup ?? []).filter(x => x.ask)
   const carried = (s.setup ?? []).filter(x => x.same).length
+  let setupFold = null
+  const tally = () => {
+    if (!asks.length) return
+    const n = s.setup.filter((x, i) => x.ask && !SO.setup[i]).length, aside = setupFold.querySelector('summary span')
+    aside.textContent = n ? `${count(n, 'answer')} needed` : 'answered'
+    aside.className = n ? 'ask' : ''
+  }
+  const answered = () => { tally(); renderSignoffBar() }
   const sections = [
     el('div', { class: 'so-top' },
       el('h3', { text: run?.title || run?.story || 'This story' }),
@@ -3739,10 +3765,11 @@ function renderSignoff() {
       s.out?.length ? el('ul', null, s.out.map(x => el('li', null, x, ' ', changed(x)))) : null,
       s.assumptions?.length ? [el('p', { class: 'hint', text: 'Assumed, not asked:' }), el('ul', null, s.assumptions.map(x => el('li', null, x, ' ', changed(x))))] : null]) : null,
     s.screens?.length ? fold('Screens', count(s.screens.length, 'design'), el('ul', null, s.screens.map(x => el('li', null, /^https?:\/\//i.test(String(x.url ?? '')) ? el('a', { class: 'ext', href: x.url, target: '_blank', rel: 'noopener noreferrer', text: x.title }) : el('span', { text: x.title }))))) : null,
-    s.setup?.length ? fold('Run setup', asks.length ? `${count(asks.length, 'answer')} needed` : carried === s.setup.length ? 'as the last run here · nothing needs you' : 'nothing needs you',
-      el('dl', { class: 'so-setup' }, s.setup.flatMap(x => [el('dt', { text: x.label }), el('dd', { text: x.value }), x.same ? el('span', { class: 'chip', text: 'as last run' }) : el('span'),
-        x.ask ? el('p', { class: 'q', text: x.ask }) : null])), { open: asks.length > 0, ask: asks.length > 0 }) : null,
+    s.setup?.length ? setupFold = fold('Run setup', carried === s.setup.length ? 'as the last run here · nothing needs you' : 'nothing needs you',
+      el('dl', { class: 'so-setup' }, s.setup.flatMap((x, i) => [el('dt', { text: x.label }), el('dd', { text: x.value }), x.same ? el('span', { class: 'chip', text: 'as last run' }) : el('span'),
+        x.ask ? soAsk(x, i, answered) : null])), asks.length > 0) : null,
   ]
+  tally()
   $('so-main').replaceChildren(el('div', { class: 'so-in' }, sections))
   renderSignoffBar()
 }
@@ -3776,6 +3803,21 @@ function soDecision(d, i, changedChip) {
     note)
   return card
 }
+function soAsk(x, i, onMark) {
+  const note = el('textarea', { class: 'field', rows: '2', placeholder: 'What should it be instead?', 'aria-label': `Change: ${x.label}`, oninput: e => { SO.setupNotes[i] = e.target.value } })
+  note.value = SO.setupNotes[i] ?? ''
+  const mark = to => { SO.setup[i] = SO.setup[i] === to ? undefined : to; paint(); onMark() }
+  const ok = el('button', { type: 'button', onclick: () => mark('ok') })
+  const other = el('button', { type: 'button', class: 'chg', onclick: () => mark('change') }, 'Something else…')
+  const paint = () => {
+    ok.setAttribute('aria-pressed', String(SO.setup[i] === 'ok'))
+    ok.textContent = SO.setup[i] === 'ok' ? '✓ As shown' : 'As shown'
+    other.setAttribute('aria-pressed', String(SO.setup[i] === 'change'))
+    note.hidden = SO.setup[i] !== 'change'
+  }
+  paint()
+  return el('div', { class: 'so-ask' }, el('p', { class: 'q', text: x.ask }), el('div', { class: 'acts', role: 'group', 'aria-label': x.ask }, ok, other), note)
+}
 // Approve is a plain yes; Request changes sends every "Change" note and the general one as one no.
 const soBarKey = () => { const item = signoffItem(), sent = item && answerFor(item); return JSON.stringify([SO.rev, item?.question_id ?? null, sent?.verdict ?? null, sent?.status ?? null, S.run?.stages?.contract?.status]) }
 function renderSignoffBar() {
@@ -3791,11 +3833,7 @@ function renderSignoffBar() {
   if (sent) return bar.replaceChildren(row(el('p', { class: 'sent', role: 'status' }, el('b', { text: sent.verdict === 'yes' ? 'Approved. ' : 'Changes requested. ' }),
     sent.status === 'queued' ? 'Waiting for the agent to pick it up.' : sent.verdict === 'yes' ? 'The agent has it and goes on; nothing more is needed from you here.' : 'The agent has it and will show a new version here.')))
   const ds = s.decisions ?? []
-  // Read when sending, not when drawn: the notes are typed after this bar was built.
-  const marked = () => ds.flatMap((d, i) => SO.marks[i] === 'alt' ? [[d, `take the alternative: ${d.over}`]] : SO.marks[i] === 'change' ? [[d, SO.notes[i]?.trim()]] : [])
-  const oks = ds.filter((_, i) => SO.marks[i] === 'ok').length, changes = marked()
-  const heavy = s.lane.lane === 'heavy'
-  const blocked = changes.length ? 'A decision is not as proposed: send the changes instead.' : heavy && oks < ds.length ? 'In the heavy lane every decision is confirmed before approving.' : null
+  const oks = ds.filter((_, i) => SO.marks[i] === 'ok').length, changes = soChanges(s, SO), blocked = soBlocked(s, SO)
   const status = el('span', { class: 'answer-status', role: 'status' })
   const send = async (verdict, text, button) => {
     button.disabled = true; status.textContent = 'Sending…'
@@ -3809,20 +3847,22 @@ function renderSignoffBar() {
   say.value = SO.say
   const request = el('button', { type: 'button', onclick: e => {
     if (say.hidden) { SO.asking = true; say.hidden = false; say.focus(); return }
-    if (marked().some(([, t]) => !t)) { status.textContent = 'Say what each decision marked Something else should be instead.'; return }
-    const text = [...marked().map(([d, t]) => `Decision "${d.title}": ${t}`), SO.say.trim()].filter(Boolean).join('\n')
+    // Read when sending, not when drawn: the notes are typed after this bar was built.
+    const now = soChanges(s, SO)
+    if (now.some(([, t]) => !t)) { status.textContent = 'Say what each item marked Something else should be instead.'; return }
+    const text = [...now.map(([p, t]) => `${p}: ${t}`), SO.say.trim()].filter(Boolean).join('\n')
     if (!text) { status.textContent = 'Say what should change.'; say.focus(); return }
     send('no', text, e.currentTarget)
   } }, say.hidden ? 'Request changes' : 'Send changes to the agent')
   // Approving grants pushes to the story branch: one more click says so before it is sent.
   let armed = null
-  const approve = el('button', { type: 'button', class: 'primary', disabled: !!blocked, title: blocked, onclick: e => {
+  const approve = el('button', { type: 'button', class: 'primary', disabled: !!blocked, title: blocked, 'aria-describedby': blocked ? 'so-why' : null, onclick: e => {
     const b = e.currentTarget
     if (!armed) { b.textContent = `Confirm: approve and allow pushes to ${s.branch}`; armed = setTimeout(() => { armed = null; b.textContent = 'Approve' }, 8000); return }
     clearTimeout(armed); armed = null
     send('yes', undefined, b)
   } }, 'Approve')
-  bar.replaceChildren(say, row(
+  bar.replaceChildren(say, ...(blocked ? [el('p', { class: 'why', id: 'so-why', text: blocked })] : []), row(
     el('p', { class: 'say' }, ds.length ? el('b', { text: `${oks} of ${count(ds.length, 'decision')} confirmed. ` }) : null,
       'Approving also lets this run commit and push to ', el('code', { text: s.branch }), S.run?.repo ? ` in ${S.run.repo}` : '', ', and nowhere else.', pr ? [' The rest is in ', pr, '.'] : null),
     status, request, approve))

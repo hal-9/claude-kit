@@ -222,6 +222,9 @@ The push reads it again (`stages/push.md`).
   `pr`, `artifact` or `none`). Run `LOOP last-setup` first: what the last run
   here used is carried over with `"same": true` and not asked again. Give a
   row `"ask"` only when the human must answer it; the page opens those.
+  An `ask` is a question about the value shown in its row (the page answers it
+  with *As shown* or *Something else…*, and Approve waits for it); any other
+  question is a decision.
 - The user flow as a state chart is still saved as
   `.start-story/<story>/flow.md` (required in the `heavy` lane and for any
   story with more than one screen); the report shows it. It is not on the page.
