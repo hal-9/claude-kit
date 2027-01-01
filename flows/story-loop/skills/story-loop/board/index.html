@@ -949,7 +949,9 @@ dialog.so[open] { grid-template-rows: auto minmax(0, 1fr) auto; }
 .so-risk svg { width: 132px; height: 132px; flex: none; }
 .so-risk .ring { fill: none; stroke: var(--line); }
 .so-risk .shape { fill: color-mix(in oklch, var(--warn) 22%, transparent); stroke: var(--warn); stroke-width: 1.5; }
-.so-risk dl { display: grid; grid-template-columns: max-content max-content; gap: 2px 12px; font-size: 13.5px; color: var(--ink-2); }
+.so-risk dl { display: grid; grid-template-columns: max-content max-content minmax(0, 1fr); gap: 2px 12px; font-size: 13.5px; color: var(--ink-2); flex: 1; min-width: 240px; }
+.so-risk dd { display: flex; gap: 6px; align-items: center; }
+.so-risk dd.means { color: var(--ink-3); }
 .so-risk dd[data-level="high"] { color: var(--warn-ink); font-weight: 620; }
 .so-dec .acts button[aria-pressed="true"] { background: var(--ok-soft); border-color: var(--ok); color: var(--ok); }
 .so-dec .acts button.chg[aria-pressed="true"] { background: var(--warn-soft); border-color: var(--warn); color: var(--warn-ink); }
@@ -2595,7 +2597,9 @@ const answerFor = item => (S.inbox ?? []).find(n => n.kind === 'answer' && n.sta
 // waiter, which wakes it; without one, the note waits for its next step or the handover button.
 function answerControls(item) {
   const sent = answerFor(item)
-  if (sent) return el('p', { class: 'answer-sent', role: 'status' }, el('b', { text: sent.verdict === 'yes' ? 'Sent: yes. ' : 'Sent: no. ' }),
+  // With a card the receipt names the option taken, not a bare yes or no.
+  const chose = sent && item.card && item.card.options.find(o => sent.verdict === 'yes' ? o.default : sent.text === `take the option "${o.label}": ${o.then}`)?.label
+  if (sent) return el('p', { class: 'answer-sent', role: 'status' }, el('b', { text: chose ? `Sent: ${chose}. ` : sent.verdict === 'yes' ? 'Sent: yes. ' : item.card ? 'Sent: something else. ' : 'Sent: no. ' }),
     sent.status === 'queued' ? 'Waiting for the agent to pick it up.' : 'The agent has it.')
   const status = el('span', { class: 'answer-status', role: 'status' })
   const draftKey = item.question_id ?? `${item.stage}:${item.question}`
@@ -3719,7 +3723,7 @@ function renderSignoff() {
       el('h3', { text: run?.title || run?.story || 'This story' }),
       el('div', { class: 'am-chips' }, el('span', { class: 'chip accent', title: s.lane.why, text: `${s.lane.lane} lane` }), el('span', { class: 'chip', text: s.lane.flag ? `behind flag ${s.lane.flag}` : 'no feature flag' })),
       el('p', { class: 'so-sum num', text: [count(s.goals.length, 'goal'), s.decisions?.length ? `${count(s.decisions.length, 'decision')} to confirm` : 'no hard decisions', s.map ? `${count(s.map.nodes.length, 'component')}, ${fresh} new` : null].filter(Boolean).join(' · ') }),
-      s.risk ? soRisk(s.risk) : null,
+      s.risk ? soRisk(s.risk, prev ? prev.risk ?? {} : null) : null,
       prev ? el('p', { class: 'so-new', role: 'status', text: `Version ${s.revision}, reworked after your note. What differs from the version before is marked “changed”.` }) : null),
     el('section', { class: 'so-sec' }, el('h3', { text: 'What you get' }),
       s.actor ? el('p', { class: 'hint', text: `For ${s.actor}${prev && prev.actor !== s.actor ? ' (changed)' : ''}` }) : null,
@@ -3744,13 +3748,14 @@ function renderSignoff() {
 }
 // The risk as seven readings, drawn and in words. No overall level: the shape is the reading.
 const RISK_WORDS = { blast_radius: 'Blast radius', behavior: 'Behavior', undo: 'Undo', evidence: 'Evidence', sensitivity: 'Sensitivity', novelty: 'Novelty', dependencies: 'Dependencies' }
-function soRisk(risk) {
+const RISK_MEANS = { blast_radius: 'how much of the product a mistake reaches', behavior: 'how much existing behaviour changes', undo: 'how hard it is to take back once shipped', evidence: 'how hard it is to prove it works', sensitivity: 'money, sign-in, personal data', novelty: 'how new this is to the codebase', dependencies: 'what else has to line up: teams, services, migrations' }
+function soRisk(risk, was) {
   const keys = Object.keys(RISK_WORDS), at = (i, r) => { const a = Math.PI * 2 * i / keys.length - Math.PI / 2; return `${(50 + r * Math.cos(a)).toFixed(1)},${(50 + r * Math.sin(a)).toFixed(1)}` }
   const ring = r => svg('polygon', { class: 'ring', points: keys.map((_, i) => at(i, r)).join(' ') })
   const level = k => ({ low: 15, medium: 30, high: 45 })[risk[k]] ?? 15
   return el('div', { class: 'so-risk' },
     svg('svg', { viewBox: '0 0 100 100', role: 'img', 'aria-label': `Risk: ${keys.map(k => `${RISK_WORDS[k]} ${risk[k]}`).join(', ')}` }, ring(15), ring(30), ring(45), svg('polygon', { class: 'shape', points: keys.map((k, i) => at(i, level(k))).join(' ') })),
-    el('dl', null, keys.flatMap(k => [el('dt', { text: RISK_WORDS[k] }), el('dd', { dataset: { level: risk[k] }, text: risk[k] })])))
+    el('dl', null, keys.flatMap(k => [el('dt', { text: RISK_WORDS[k] }), el('dd', { dataset: { level: risk[k] } }, risk[k], was && was[k] !== risk[k] ? el('span', { class: 'chip warn', text: was[k] ? `was ${was[k]}` : 'new' }) : null), el('dd', { class: 'means', text: RISK_MEANS[k] })])))
 }
 function soDecision(d, i, changedChip) {
   // Three marks: ok, alt (the alternative the card names) and change (the human's own words).
