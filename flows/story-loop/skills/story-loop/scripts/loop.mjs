@@ -2873,8 +2873,15 @@ function command(root, run, verb, args) {
     problem && fail(problem)
     const kept = join(runDir(root, run), 'signoff.json')
     mkdirSync(dirname(kept), { recursive: true })
+    // A decision the human saw and that now reads otherwise was changed at sign-off: the run keeps
+    // what the plan first proposed, for the report and for the next plan (ledger --decisions).
+    const seen = run.signoff?.revision && run.signoff.asked === run.signoff.revision ? readSignoff(root, run)?.decisions ?? [] : []
+    const changed = (s.decisions ?? []).flatMap(d => {
+      const proposed = run.signoff?.changed?.find(c => c.title === d.title)?.proposed ?? seen.find(b => b.title === d.title)?.chose
+      return proposed && proposed !== d.chose ? [{ title: d.title, proposed, chose: d.chose }] : []
+    })
     if (existsSync(kept)) copyFileSync(kept, join(runDir(root, run), 'signoff.prev.json'))
-    const next = update(root, r => ({ ...r, signoff: { revision: (r.signoff?.revision ?? 0) + 1, at: new Date().toISOString() } }))
+    const next = update(root, r => ({ ...r, signoff: { revision: (r.signoff?.revision ?? 0) + 1, at: new Date().toISOString(), ...(changed.length ? { changed } : {}) } }))
     writeFileSync(kept, JSON.stringify({ ...s, ...next.signoff }, null, 2) + '\n')
     emit(root, { kind: 'note', text: `sign-off page written (version ${next.signoff.revision})` })
     return console.log(`sign-off version ${next.signoff.revision} recorded; the board shows it. Now: loop.mjs wait contract human "sign-off, version ${next.signoff.revision}", and give the human the board link, nothing else`)

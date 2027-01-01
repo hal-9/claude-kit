@@ -20,6 +20,7 @@ function decide(run) {
     out.push(`- **Size over the lane's budget:** ${code(q.size)} lines of code against ${q.size.budget} (${q.size.lane} lane), ${q.size.tests} more in tests.${q.dispositions?.size ? ` Accepted with: ${cell(q.dispositions.size, 300)}` : ''}`)
   for (const [id, why] of Object.entries(q?.dispositions ?? {})) if (id !== 'size') out.push(`- **Accepted quality signal** \`${id}\`: ${cell(why, 300)}`)
   for (const h of run.lane?.hard ?? []) out.push(`- **Hard decision, as built:** ${cell(h, 300)}`)
+  for (const c of run.signoff?.changed ?? []) out.push(`- **Changed by you at sign-off, as built:** ${cell(c.title)}: ${cell(c.chose, 200)} (the plan first proposed: ${cell(c.proposed, 200)})`)
   if (run.copilot?.state && run.copilot.state !== 'reviewed') out.push(`- **Copilot review:** ${run.copilot.state}`)
   const parked = (run.findings ?? []).filter(f => f.verdict === 'parked')
   const open = (run.findings ?? []).filter(f => ['open', 'fix_requested'].includes(f.verdict))

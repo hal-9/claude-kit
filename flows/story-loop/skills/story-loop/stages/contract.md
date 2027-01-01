@@ -24,7 +24,9 @@ before it goes to the human, start `story-loop:advisor-fable` with job
 `contract`, the story or issue text, the drafted description and the known
 pitfalls: the output of `LOOP ledger --lessons` (what earlier runs here got
 corrected for, most frequent first) and of `LOOP ledger --decisions` (the hard
-decisions earlier runs were signed off with, newest first: chose, over, why).
+decisions earlier runs were signed off with, newest first: chose, over, why,
+and what the plan first proposed where the human changed it at sign-off: do
+not propose again what they turned down).
 The advisor says where the new plan contradicts an earlier decision; such a
 contradiction is itself a hard decision, named on the sign-off page with the
 earlier one it goes against. Work its
