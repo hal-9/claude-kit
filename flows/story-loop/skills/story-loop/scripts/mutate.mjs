@@ -456,7 +456,7 @@ async function main(argv) {
     const adapter = e.adapter ?? detectAdapter(e.test) ??
       fail(`say how to read this test command's results: --adapter ${ADAPTERS.join('|')}. A structured adapter needs the command to write its report to $STORY_LOOP_REPORT (see adapters.mjs); --adapter exit uses the exit code alone and rechecks every failure against clean code`)
     ADAPTERS.includes(adapter) || fail(`--adapter is one of ${ADAPTERS.join(', ')}`)
-    return { ...e, adapter, fastTest: failFast(adapter, e.test) }
+    return { ...e, adapter, key: `${adapter}\0${e.test}`, fastTest: failFast(adapter, e.test) }
   })
   const allRequestedFiles = [...new Set(entries.flatMap(e => e.files))]
   const primaryAdapter = entries.length === 1 ? entries[0].adapter : [...new Set(entries.map(e => e.adapter))].join('+')
@@ -645,7 +645,7 @@ async function main(argv) {
       const cmdCounts = new Map()
       for (const i of todo) {
         const e = queue[i].entry
-        const key = `${e.adapter}\0${e.test}`
+        const { key } = e
         if (!cmdCounts.has(key)) distinct.push({ key, entry: e })
         cmdCounts.set(key, (cmdCounts.get(key) ?? 0) + 1)
       }
@@ -692,12 +692,12 @@ async function main(argv) {
     await Promise.all(slots.map(async slot => {
       while (true) {
         if (Date.now() > budgetEnds) return
-        const pos = pending.findIndex(idx => slot.allowed.has(`${queue[idx].entry.adapter}\0${queue[idx].entry.test}`))
+        const pos = pending.findIndex(idx => slot.allowed.has(queue[idx].entry.key))
         if (pos < 0) return
         const i = pending.splice(pos, 1)[0]
         const m = queue[i]
         const { test: testCmd, fastTest, adapter: mAdapter, timeout: mTimeout, timeoutGiven } = m.entry
-        const limit = timeoutGiven ? mTimeout : limits.get(`${mAdapter}\0${testCmd}`)
+        const limit = timeoutGiven ? mTimeout : limits.get(m.entry.key)
         const path = join(slot.worktree, m.file)
         const original = m.lines.join('\n')
         progress.running = [...progress.running.filter(x => x.slot !== slot.n), { slot: slot.n, mutant: `${m.file}:${m.line}`, to: m.to.slice(0, 80) }]
@@ -733,8 +733,10 @@ async function main(argv) {
               if (!held) {
                 stats.mutants++
                 const again = await runTests(testCmd, slot, limit, stats)
-                if (mAdapter === 'exit') held = again.code !== 0 && again.code !== null
-                else ({ confirmed: held, why } = confirm(again, false))
+                if (mAdapter === 'exit') {
+                  held = !again.timedOut && again.code !== 0 && again.code !== null
+                  if (again.timedOut) why = `the second run timed out after ${again.seconds} s`
+                } else ({ confirmed: held, why } = confirm(again, false))
               }
               if (!held) judged = { outcome: 'inconclusive', why: `the mutant failed a test once, but a second run did not confirm it${why ? ` (${why})` : ''}: a flaky test, not a kill. Fix or quarantine the flaky test and run again` }
             }
