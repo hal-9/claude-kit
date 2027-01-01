@@ -55,6 +55,28 @@ test('build.md tells the conductor to run required checks that share nothing sid
     assert.match(text, rule)
 })
 
+test('report.md holds no report for Copilot in the light lane, and waits in standard and heavy', () => {
+  const found = read('stages', 'report.md').match(/Start `GH ci --wait` in the background[\s\S]*?(?=\n\s*\n|$)/)
+  assert.ok(found, 'stages/report.md has no paragraph on what starts beside CI')
+  const text = found[0].replace(/\s+/g, ' ')
+  const from = text.indexOf('In the `light` lane')
+  const to = text.indexOf('In `standard` and `heavy`')
+  assert.ok(from >= 0, 'no rule for the light lane')
+  assert.ok(to > from, 'no rule for standard and heavy after the light one')
+  const light = text.slice(from, to)
+  for (const rule of [
+    /which writes no map/,
+    /start the walkthrough worker at the same moment/,
+    /in every round/,
+    /do not hold the report for Copilot/])
+    assert.match(light, rule)
+  assert.doesNotMatch(light, /copilot-wait/)
+  for (const rule of [
+    /In `standard` and `heavy`, on the first report of a run/,
+    /also start `GH copilot-wait --minutes 3` in the background before spawning the Fable map advisor and walkthrough worker/])
+    assert.match(text.slice(to), rule)
+})
+
 test('LOOP start prints the stage file, and status names the file of what is next', () => {
   const { dir } = repo()
   withRun(dir)
