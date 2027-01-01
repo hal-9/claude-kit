@@ -285,9 +285,12 @@ test("the next mutate call removes all of a dead call's leftovers", () => {
   mkdirSync(left[1])
   assert.ok(existsSync(left[2]))
   writeFileSync(join(left[2], 'locked'), 'initializing')
+  const active = withRun(dir, { base: 'base', diagnostics: { enabled: true } })
   const run = mutateIn(dir, tmp, '--test', 'node -e 0', 'calc.mjs')
   assert.equal(run.status, 0, run.stderr)
   assert.deepEqual(left.filter(path => existsSync(path)), [])
+  const { events } = readEvents(diagDir(dir, 'sc-1', active.id))
+  assert.deepEqual(events.filter(e => e.kind === 'mutate.abandoned').map(e => e.details.removed.toSorted()), [[name, `${name}-reports`]])
 })
 
 test("a symlink with a dead call's name is removed without removing the worktree it points at", () => {
