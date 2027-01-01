@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { mutantsFor, changedLines, classify } from '../skills/story-loop/scripts/mutate.mjs'
+import { mutantsFor, changedLines, classify, mutantLimit } from '../skills/story-loop/scripts/mutate.mjs'
 import { load, update, mutantsProblem, passProblem } from '../skills/story-loop/scripts/loop.mjs'
 import { readEvents, diagDir } from '../skills/story-loop/scripts/diag.mjs'
 import { repo, withRun } from './helpers.mjs'
@@ -228,9 +228,49 @@ test('timeouts and a missing test command are inconclusive, never kills', () => 
   assert.equal(run.status, 0, run.stderr)
   assert.ok(result(run.stdout).timeout >= 1)
   assert.equal(result(run.stdout).killed + result(run.stdout).timeout + result(run.stdout).survived, result(run.stdout).total)
+  assert.match(run.stdout, /the test run timed out after 2 s/)
+  writeFileSync(join(dir, 'plan.json'), JSON.stringify([{ test: 'node check.mjs', files: ['calc.mjs'], timeout: 2 }]))
+  assert.match(mutate(dir, '--plan', 'plan.json').stdout, /the test run timed out after 2 s/)
   const missing = mutate(dir, '--test', 'definitely-not-a-command-xyz', 'calc.mjs')
   assert.equal(missing.status, 1)
   assert.match(missing.stderr, /fails on unmutated code.*infra/s)
+})
+
+test('with no --timeout a hanging mutant is limited by the clean baseline, in its confirming run too', () => {
+  // `n >= 10` hangs at once; `n > 11` fails once and hangs when run again. --jobs 2 passes both limits side by side.
+  const marker = JSON.stringify(join(mkdtempSync(join(tmpdir(), 'sl-hang-')), 'failed-once'))
+  const { dir } = fixture('export const big = n => n > 10\n', `import { big } from './calc.mjs'
+import { existsSync, writeFileSync } from 'node:fs'
+if (big(10)) setInterval(() => {}, 1000)
+else if (!big(11)) {
+  if (existsSync(${marker})) setInterval(() => {}, 1000)
+  else { writeFileSync(${marker}, ''); process.exit(1) }
+}
+`)
+  withRun(dir, { base: 'base' })
+  // SIGTERM, not SIGKILL: the script then kills the hanging child and removes its copy.
+  const run = spawnSync('node', [SCRIPT, '--adapter', 'exit', '--base', 'base', '--test', 'node check.mjs', '--jobs', '2', 'calc.mjs'], { cwd: dir, encoding: 'utf8', timeout: 90000 })
+  assert.equal(run.status, 0, `${run.error?.message}\n${run.stderr}`)
+  const { timeout, inconclusive } = result(run.stdout)
+  assert.deepEqual([timeout, inconclusive], [1, 1])
+  assert.match(run.stdout, /^timeout .*the test run timed out after 30 s/m)
+  assert.deepEqual(Object.values(load(dir).evidence.mutants.identity).map(i => i.timeout_s), [300])
+})
+
+test('the derived mutant limit is 3 times the baseline, rounded up to whole seconds, from 30 to 300', () => {
+  assert.deepEqual([1000, 20000, 20001, 200000].map(mutantLimit), [30, 60, 61, 300])
+})
+
+test('a second plan entry on the same command gets the limit from the shared baseline', () => {
+  const r = fixture('export const big = n => n > 10\n', "import { big } from './calc.mjs'\nimport { small } from './other.mjs'\nif (!big(11) || big(10) || !small(2)) process.exit(1)\n")
+  writeFileSync(join(r.dir, 'other.mjs'), 'export const small = n => n < 3\n')
+  r.git('add', '.'); r.git('commit', '-qm', 'other')
+  writeFileSync(join(r.dir, 'plan.json'), JSON.stringify([{ test: 'node check.mjs', files: ['calc.mjs'], timeout: 60 }, { test: 'node check.mjs', files: ['other.mjs'] }]))
+  const run = mutate(r.dir, '--plan', 'plan.json')
+  assert.equal(run.status, 0, run.stderr)
+  const { killed, survived, total, timeout, inconclusive } = result(run.stdout)
+  assert.deepEqual([timeout, inconclusive, killed + survived], [0, 0, total])
+  assert.match(run.stdout, /other\.mjs:1/)
 })
 
 test('over-budget mutants and unsupported files stay visible', () => {
