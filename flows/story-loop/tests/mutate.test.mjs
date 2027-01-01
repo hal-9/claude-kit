@@ -263,6 +263,32 @@ for (const signal of ['SIGTERM', 'SIGKILL']) {
   })
 }
 
+// A temp folder of their own: a mutate call from another test would otherwise clear the dead folder first.
+const mutateIn = (dir, tmp, ...args) => spawnSync('node', [SCRIPT, '--adapter', 'exit', '--base', 'base', ...args], { cwd: dir, encoding: 'utf8', env: { ...process.env, TMPDIR: tmp } })
+
+test('a worktree another call is still adding survives a mutate call', () => {
+  const { dir } = fixture('export const big = n => n > 10\n', "import { big } from './calc.mjs'\nif (!big(11)) process.exit(1)\n")
+  const halfMade = join(dir, '.git', 'worktrees', 'half-made')
+  mkdirSync(halfMade, { recursive: true })
+  const run = mutateIn(dir, mkdtempSync(join(tmpdir(), 'mutate-tmp-')), '--test', 'node check.mjs', 'calc.mjs')
+  assert.equal(run.status, 0, run.stderr)
+  assert.ok(result(run.stdout).total >= 1)
+  assert.ok(existsSync(halfMade))
+})
+
+test("the next mutate call removes all of a dead call's leftovers", () => {
+  const { dir, git } = fixture('export const big = n => n > 10\n', '')
+  const tmp = mkdtempSync(join(tmpdir(), 'mutate-tmp-'))
+  const name = `story-loop-mut-${spawnSync('node', ['-e', '']).pid}-1-1`
+  const left = [join(tmp, name), join(tmp, `${name}-reports`), join(dir, '.git', 'worktrees', name)]
+  git('worktree', 'add', '--detach', left[0], 'HEAD')
+  mkdirSync(left[1])
+  assert.ok(existsSync(left[2]))
+  const run = mutateIn(dir, tmp, '--test', 'node -e 0', 'calc.mjs')
+  assert.equal(run.status, 0, run.stderr)
+  assert.deepEqual(left.filter(path => existsSync(path)), [])
+})
+
 // ---- regressions from the 0.7.0 reliability review ------------------------------
 const LOOP = fileURLToPath(new URL('../skills/story-loop/scripts/loop.mjs', import.meta.url))
 const WEAK = "import { big } from './calc.mjs'\nif (!big(11) || big(5)) process.exit(1)\n"
