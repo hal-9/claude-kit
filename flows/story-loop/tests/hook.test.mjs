@@ -635,7 +635,7 @@ test('a review agent\'s structured answer is kept on disk exactly as sent', () =
   assert.equal(String(saved('a1')), again)
 })
 
-test('only a review agent\'s schema answer, from this run\'s session, under a plain id, is kept', () => {
+test('prose, a foreign answer, tool, agent or session, and a path for an id are not kept', () => {
   const rows = {
     prose: handback('advisor-fable', 'a1', 'Looks good.'),
     'another schema': handback('advisor-fable', 'a1', '{"schema":"other/1"}'),
@@ -649,6 +649,38 @@ test('only a review agent\'s schema answer, from this run\'s session, under a pl
     'another plugin\'s advisor': handback('other:advisor-fable', 'a1'),
     'another session': { ...handback('advisor-fable', 'a1'), session_id: 'other' },
     'a path for an id': handback('advisor-fable', '../x'),
+  }
+  for (const [name, input] of Object.entries(rows)) {
+    const root = runDirWith(owned())
+    assert.equal(fire(root, input).status, 0, name)
+    const nested = readdirSync(join(root, '.start-story'), { recursive: true }).filter(f => f.includes('/'))
+    assert.deepEqual(nested, [], name)
+  }
+})
+
+const MAP = `{ "nodes":[ {"label" : "naïve — ünïcode ✓"} ],\n    "edges":[ ] }\n`
+
+test('an advisor\'s map is kept on disk exactly as sent', () => {
+  const root = runDirWith(owned())
+  const foreign = MAP.replace('{ ', '{ "schema":"other/1", ')
+  for (const [type, id, message] of [['advisor-fable', 'm1', MAP], ['story-loop:advisor-fable', 'm2', MAP], ['advisor-fable', 'm3', foreign]]) {
+    assert.equal(fire(root, handback(type, id, message)).status, 0)
+    assert.deepEqual(readFileSync(join(root, '.start-story', 'sc-1', 'answers', `${id}.json`)), Buffer.from(message), id)
+  }
+})
+
+test('a map is kept from an advisor of this run only, and only with both its lists', () => {
+  const advisor = map => handback('advisor-fable', 'a1', JSON.stringify(map))
+  const rows = {
+    'an angle': handback('story-loop:angle-sonnet', 'a1', MAP),
+    'a worker': handback('story-loop:worker-opus', 'a1', MAP),
+    'another plugin\'s advisor': handback('other:advisor-fable', 'a1', MAP),
+    'another session': { ...handback('advisor-fable', 'a1', MAP), session_id: 'other' },
+    'a path for an id': handback('advisor-fable', '../x', MAP),
+    'only nodes': advisor({ nodes: [] }),
+    'only edges': advisor({ edges: [] }),
+    'nodes that are no list': advisor({ nodes: {}, edges: [] }),
+    'edges that are no list': advisor({ nodes: [], edges: 'none' }),
   }
   for (const [name, input] of Object.entries(rows)) {
     const root = runDirWith(owned())
