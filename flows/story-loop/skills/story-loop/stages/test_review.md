@@ -125,7 +125,7 @@ stage passes only when all of it is accounted for:
 - **timeout / not run (over `--max`)** → decide each: raise `--max` or
   `--timeout` and run again, or `LOOP mutant accept <id> "<reason>"`.
   Not-run mutants are printed as a count per file with the reason
-  (`not run: <file> <n> (over --max 10)`); every row, with its id, is in the
+  (`not run: <file> <n> (over --max 25)`); every row, with its id, is in the
   log the output names (`every row: <path>`, also for `--explore`).
   `LOOP mutant accept <file> "<reason>"` covers the not-run mutants of one file.
   Several accepts go in one call: `LOOP batch '[["mutant","accept","<id>","<why>"],…]'`.
@@ -156,7 +156,7 @@ whole change, the same way on every run:
 
 | Lane | Mutants per call | Files |
 | --- | --- | --- |
-| `light` | 10 | front-end only (JS, TS); Ruby files are listed as not mutated in this lane and do not block |
+| `light` | 25 | front-end only (JS, TS); Ruby files are listed as not mutated in this lane and do not block |
 | `standard` | 25 | all |
 | `heavy` | 60 | all |
 

@@ -181,11 +181,11 @@ test('--jobs: a slot that cannot run green next to the others stops the call bef
     assert.match(mutate(dir, '--test', 'node check.mjs', '--jobs', bad, 'calc.mjs').stderr, /--jobs/)
 })
 
-test('the lane sets the budget: light mutates up to 10 front-end mutants, heavy has no cap, a changed lane needs a new run', async () => {
+test('the lane sets the budget: light mutates up to 25 front-end mutants, heavy has no cap, a changed lane needs a new run', async () => {
   const { passProblem } = await import('../skills/story-loop/scripts/loop.mjs')
   const { LANE } = await import('./helpers.mjs')
-  // 4 lines, each with several operators: more than 10 mutants.
-  const source = 'export const big = n => n > 10 && n < 100\nexport const a = n => n >= 2 || n === 7\nexport const b = n => n <= 3 && n !== 9\nexport const c = n => n < 5 || true\n'
+  // 8 lines, each with several operators: more than 25 mutants.
+  const source = 'export const big = n => n > 10 && n < 100\nexport const a = n => n >= 2 || n === 7\nexport const b = n => n <= 3 && n !== 9\nexport const c = n => n < 5 || true\nexport const d = n => n > 20 && n < 200\nexport const e = n => n >= 4 || n === 8\nexport const f = n => n <= 6 && n !== 11\nexport const g = n => n < 12 || true\n'
   const r = fixture(source, "import { big } from './calc.mjs'\nif (!big(11)) process.exit(1)\n")
   writeFileSync(join(r.dir, 'model.rb'), 'def big(n) = n > 10\n'); r.git('add', '.'); r.git('commit', '-qm', 'ruby too')
   const { dir } = r
@@ -194,7 +194,7 @@ test('the lane sets the budget: light mutates up to 10 front-end mutants, heavy 
   const light = mutate(dir, '--test', 'node check.mjs', 'calc.mjs', 'model.rb')
   assert.equal(light.status, 0, light.stderr)
   const l = result(light.stdout)
-  assert.equal(l.killed + l.survived + l.invalid + l.unverified + l.timeout, 10, 'light runs 10')
+  assert.equal(l.killed + l.survived + l.invalid + l.unverified + l.timeout, 25, 'light runs 25')
   assert.ok(l.skipped > 0, 'the rest is visible as not run')
   assert.match(light.stdout, /skip model\.rb \(the light lane mutates/)
   const m = load(dir).evidence.mutants
@@ -209,8 +209,20 @@ test('the lane sets the budget: light mutates up to 10 front-end mutants, heavy 
   const heavy = mutate(dir, '--test', 'node check.mjs', 'calc.mjs', 'model.rb')
   assert.equal(heavy.status, 0, heavy.stderr)
   assert.equal(result(heavy.stdout).skipped, 0, 'heavy runs every mutant')
-  assert.ok(result(heavy.stdout).total > 10)
+  assert.ok(result(heavy.stdout).total > 25)
   assert.deepEqual(load(dir).evidence.mutants.lane_skipped, [])
+})
+
+test('a light call with more than 10 and fewer than 25 mutants leaves none out', async () => {
+  const { LANE } = await import('./helpers.mjs')
+  const source = 'export const big = n => n > 10 && n < 100\nexport const a = n => n >= 2 || n === 7\nexport const b = n => n <= 3 && n !== 9\nexport const c = n => n < 5 || true\n'
+  const { dir } = fixture(source, "import { big } from './calc.mjs'\nif (!big(11)) process.exit(1)\n")
+  withRun(dir, { base: 'base', lane: { ...LANE, lane: 'light' } })
+  const run = mutate(dir, '--test', 'node check.mjs', 'calc.mjs')
+  assert.equal(run.status, 0, run.stderr)
+  const r = result(run.stdout)
+  assert.equal(r.skipped, 0, 'none left out')
+  assert.ok(r.total > 10 && r.total < 25, `fixture out of range: ${r.total}`)
 })
 
 test('an import-only test gets no kill credit from unparsable mutants', () => {

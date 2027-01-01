@@ -26,7 +26,7 @@
   "copilotRequests": 3,
   "angles": { "probation": { "runs": 3, "findings": 8, "fix_rate": 0.15, "fixed_per_run": 1, "window": 5 } },
   "lanes": {
-    "light": { "diff_lines": 150, "mutants": { "max": 10, "exts": [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"] } },
+    "light": { "diff_lines": 150, "mutants": { "max": 25, "exts": [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"] } },
     "standard": { "diff_lines": 600, "mutants": { "max": 25, "exts": null } },
     "heavy": { "diff_lines": 1500, "mutants": { "max": 60, "exts": null } }
   },

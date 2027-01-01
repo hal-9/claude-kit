@@ -63,7 +63,7 @@ At sign-off the agent proposes a lane by what a mistake would cost: how likely t
 
 | Lane | For | Code budget | Mutants per call, by default | Also |
 | --- | --- | --- | --- | --- |
-| `light` | copy, styling, a contained fix | 150 lines | 10, JavaScript and TypeScript files only | |
+| `light` | copy, styling, a contained fix | 150 lines | 25, JavaScript and TypeScript files only | |
 | `standard` | a feature in existing structure | 600 lines | 25 | a planned map at sign-off, blind acceptance tests |
 | `heavy` | schema, public API, data migration, money, auth, anything hard to undo | 1,500 lines | 60 | you confirm each hard decision one by one, each with what follows from it; the risk chart is required; a feature flag is the default; a flow chart is required |
 
