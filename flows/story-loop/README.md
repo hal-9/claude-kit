@@ -225,7 +225,7 @@ It checks every prerequisite, says what is missing and what it is for, and walks
 /story-loop add a dark mode toggle to the settings page   # no ticket: the words are the story
 ```
 
-- **Without a ticket.** More than one word that is not a story id starts a run from those words. The agent grills harder before the sign-off, and a question, research or a plan is answered outside the loop: a run ends in a PR.
+- **Without a ticket.** More than one word that is not a story id starts a run from those words. The agent grills harder before the sign-off, and a question is answered outside the loop: a run ends in a PR. Research or a plan you want kept in the repository is a change like any other, and its document is the PR.
 - **Model.** Switch the session to Opus 5.5 first (`/model`): the conductor was tested on it. Another model still runs, with a warning when the run starts.
 - **A lean session.** The conductor takes about 400 turns, and each one re-reads everything the session started with. Turn off the chat connectors a run does not use (Slack, Gmail, Drive, Calendar, meeting notes) before you start; the run warns when the session starts above 60k tokens.
 - **First run.** Pick a small story with a page to test.
