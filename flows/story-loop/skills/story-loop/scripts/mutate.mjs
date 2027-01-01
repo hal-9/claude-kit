@@ -346,14 +346,16 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => {
 // Worktrees left by a run that was killed hard (SIGKILL) are removed on the next run.
 function pruneAbandoned(root) {
   const removed = []
-  for (const name of readdirSync(tmpdir()).filter(n => n.startsWith(WORKTREE_PREFIX))) {
+  for (const entry of readdirSync(tmpdir(), { withFileTypes: true }).filter(e => e.name.startsWith(WORKTREE_PREFIX))) {
+    const { name } = entry
     const pid = Number(name.slice(WORKTREE_PREFIX.length).split('-')[0])
     let alive = true
     try { process.kill(pid, 0) } catch (error) { alive = error.code !== 'ESRCH' }
     if (!alive) {
       // No repository-wide prune: another call may be halfway through `git worktree add`. Failure is
-      // ignored because the folder may be a reports folder or belong to another repository.
-      try { execFileSync('git', ['worktree', 'remove', '--force', '--force', join(tmpdir(), name)], { cwd: root, stdio: 'ignore' }) } catch {}
+      // ignored because the folder may be a reports folder or belong to another repository. A symlink is
+      // skipped: git would follow it.
+      if (entry.isDirectory()) try { execFileSync('git', ['worktree', 'remove', '--force', '--force', join(tmpdir(), name)], { cwd: root, stdio: 'ignore' }) } catch {}
       rmSync(join(tmpdir(), name), { recursive: true, force: true })
       removed.push(name)
     }

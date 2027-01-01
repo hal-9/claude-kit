@@ -284,9 +284,23 @@ test("the next mutate call removes all of a dead call's leftovers", () => {
   git('worktree', 'add', '--detach', left[0], 'HEAD')
   mkdirSync(left[1])
   assert.ok(existsSync(left[2]))
+  writeFileSync(join(left[2], 'locked'), 'initializing')
   const run = mutateIn(dir, tmp, '--test', 'node -e 0', 'calc.mjs')
   assert.equal(run.status, 0, run.stderr)
   assert.deepEqual(left.filter(path => existsSync(path)), [])
+})
+
+test("a symlink with a dead call's name is removed without removing the worktree it points at", () => {
+  const { dir, git } = fixture('export const big = n => n > 10\n', '')
+  const tmp = mkdtempSync(join(tmpdir(), 'mutate-tmp-'))
+  const real = join(mkdtempSync(join(tmpdir(), 'mutate-real-')), 'wt')
+  git('worktree', 'add', '--detach', real, 'HEAD')
+  writeFileSync(join(real, 'uncommitted'), 'work\n')
+  symlinkSync(real, join(tmp, `story-loop-mut-${spawnSync('node', ['-e', '']).pid}-x`))
+  const run = mutateIn(dir, tmp, '--test', 'node -e 0', 'calc.mjs')
+  assert.equal(run.status, 0, run.stderr)
+  assert.ok(existsSync(join(real, 'uncommitted')))
+  assert.deepEqual(readdirSync(tmp).filter(n => n.startsWith('story-loop-mut-')), [])
 })
 
 // ---- regressions from the 0.7.0 reliability review ------------------------------
