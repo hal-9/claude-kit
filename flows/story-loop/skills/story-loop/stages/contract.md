@@ -222,6 +222,9 @@ The push reads it again (`stages/push.md`).
   `pr`, `artifact` or `none`). Run `LOOP last-setup` first: what the last run
   here used is carried over with `"same": true` and not asked again. Give a
   row `"ask"` only when the human must answer it; the page opens those.
+  An `ask` is a question about the value shown in its row (the page answers it
+  with *As shown* or *Something else…*, and Approve waits for it); any other
+  question is a decision.
 - The user flow as a state chart is still saved as
   `.start-story/<story>/flow.md` (required in the `heavy` lane and for any
   story with more than one screen); the report shows it. It is not on the page.
@@ -240,9 +243,10 @@ summary of the plan, no list of questions: the page has them. Start
   to this one story branch, as the page says. The board has recorded the click
   for this version of the page; you record nothing.
 - **Request changes** arrives as `human: no — <text>`, one line per decision
-  they marked and whatever else they wrote. `LOOP start contract`, rework the
-  description and `signoff.json`, record it again (`LOOP signoff` keeps the
-  version before, and the page marks what changed) and wait again. Do not
+  or setup row they marked and whatever else they wrote. A `Run setup "<label>": …`
+  line becomes that row's value, and its `ask` goes. `LOOP start contract`,
+  rework the description and `signoff.json`, record it again (`LOOP signoff`
+  keeps the version before, and the page marks what changed) and wait again. Do not
   argue a no in the chat; answer it on the page.
 - A human who answers in the chat instead is answering the same question:
   take it the same way. A yes in the chat is recorded in their words:

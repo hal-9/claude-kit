@@ -621,3 +621,51 @@ test('the board stands on the station that was started, not on the first one of 
   assert.equal(currentStage(run(Object.fromEntries(graph.stages.map(s => [s.id, { status: 'passed' }])))), undefined)
   assert.equal(currentStage(null), undefined)
 })
+
+const signoffRules = () => {
+  const page = readFileSync(join(dirname(SERVER), 'index.html'), 'utf8')
+  const src = page.slice(page.indexOf('// <sign-off rules>'), page.indexOf('// </sign-off rules>'))
+  return new Function(`${src}\nreturn { soFresh, soBlocked, soChanges, soRequest }`)()
+}
+const signoffPlan = (lane = 'standard') => ({ lane: { lane }, decisions: [{ title: 'Store', over: 'Redis' }, { title: 'Queue', over: 'cron' }], setup: [{ label: 'Browser' }, { label: 'Seed', ask: 'Right seed?' }, { label: 'Reviewer', ask: 'Him?' }] })
+
+test('sign-off: Approve is held for a changed decision, then a changed or unanswered setup question, then the heavy lane', () => {
+  const { soBlocked } = signoffRules()
+  const why = (marks, setupMarks, lane) => soBlocked(signoffPlan(lane), { marks, setupMarks, notes: {}, setupNotes: {} })
+  const answered = { 1: 'ok', 2: 'ok' }
+  const decision = 'A decision is not as proposed: send the changes instead.'
+  assert.equal(why({ 0: 'alt' }, { 1: 'change' }, 'heavy'), decision)
+  assert.equal(why({ 1: 'change' }, {}), decision)
+  assert.equal(why({}, { 2: 'change' }, 'heavy'), 'Run setup "Reviewer" is not as shown: send the changes instead.')
+  assert.equal(why({}, {}, 'heavy'), 'Answer the question in Run setup first: "Seed" (2 open).')
+  assert.equal(why({}, { 1: 'ok' }), 'Answer the question in Run setup first: "Reviewer".')
+  assert.equal(why({ 0: 'ok' }, answered, 'heavy'), 'In the heavy lane every decision is confirmed before approving.')
+  assert.equal(why({ 0: 'ok', 1: 'ok' }, answered, 'heavy'), null)
+  assert.equal(why({}, answered), null)
+  assert.equal(why({}, { 0: 'change', ...answered }), null, 'a row without a question never blocks')
+  assert.equal(soBlocked({ lane: { lane: 'heavy' } }, { marks: {}, setupMarks: {} }), null, 'no decisions and no setup')
+})
+
+test('sign-off: the changes sent are the marked decisions, then the setup rows marked Something else', () => {
+  const { soChanges } = signoffRules()
+  const so = { marks: { 0: 'alt', 1: 'change' }, notes: { 1: '  a table  ' }, setupMarks: { 0: 'change', 1: 'change', 2: 'ok' }, setupNotes: { 0: 'no', 1: ' seeds.rb ', 2: 'stale' } }
+  assert.deepEqual(soChanges(signoffPlan(), so), [['Decision "Store"', 'take the alternative: Redis'], ['Decision "Queue"', 'a table'], ['Run setup "Seed"', 'seeds.rb']])
+  assert.deepEqual(soChanges(signoffPlan(), { marks: { 0: 'ok', 1: 'change' }, notes: { 1: '  ' }, setupMarks: { 1: 'change' }, setupNotes: {} }), [['Decision "Queue"', ''], ['Run setup "Seed"', undefined]])
+  assert.deepEqual(soChanges({}, so), [])
+})
+
+test('sign-off: a fresh state holds nothing, and Request changes refuses an empty note or nothing at all', () => {
+  const { soFresh, soBlocked, soRequest } = signoffRules()
+  const a = soFresh(3), b = soFresh(3)
+  assert.deepEqual(a, { rev: 3, marks: {}, notes: {}, setupMarks: {}, setupNotes: {}, say: '', asking: false })
+  for (const k of ['marks', 'notes', 'setupMarks', 'setupNotes']) assert.notEqual(a[k], b[k], k)
+  assert.match(soBlocked(signoffPlan(), a), /^Answer the question/)
+  const ask = over => soRequest(signoffPlan(), { ...soFresh(1), ...over })
+  const empty = { refuse: 'Say what each item marked Something else should be instead.' }
+  assert.deepEqual(ask({ setupMarks: { 1: 'change' } }), empty)
+  assert.deepEqual(ask({ marks: { 1: 'change' }, notes: { 1: '  ' }, say: 'more' }), empty)
+  assert.deepEqual(ask({ say: '  ' }), { refuse: 'Say what should change.' })
+  const row = { setupMarks: { 1: 'change' }, setupNotes: { 1: ' seeds.rb ' } }
+  assert.deepEqual(ask(row), { text: 'Run setup "Seed": seeds.rb' })
+  assert.deepEqual(ask({ ...row, marks: { 0: 'alt' }, say: ' and this ' }), { text: 'Decision "Store": take the alternative: Redis\nRun setup "Seed": seeds.rb\nand this' })
+})
