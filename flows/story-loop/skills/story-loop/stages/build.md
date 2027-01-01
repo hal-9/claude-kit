@@ -197,8 +197,9 @@ tests — catching a missing contract row here avoids an extra full cycle when t
 map runs at the report stage. Then run the affected spec and Jest suites once, on the
 committed code; failures go back to the tier that owns the code. When the
 contract recorded a verification plan, run each required check through the
-trusted runner on the committed code (`LOOP verification run <id>`): a
-worker's "suite passed" is not a record. An affected suite whose command is
+trusted runner on the committed code (`LOOP verification run <id>`), side by
+side where section 6 allows it: a worker's "suite passed" is not a record. An
+affected suite whose command is
 exactly a required check's, on the same commit with nothing uncommitted, is
 run once, through the runner: its passing record is that suite's run too. Run
 only the affected suites no check covers yourself. A worker's earlier red and
@@ -245,3 +246,15 @@ Build then passes only with a passing record of every required check for the
 code as it is, and publication asks again: a later commit means running them
 again. A worker saying the suite passed is not a record. Changing the plan
 makes a new revision; records of the old one do not count for it.
+
+**Checks that share nothing run side by side.** When two or more required
+checks share no database, no port and no file they write, and leave no file
+git sees (untracked and not ignored), even for a moment, start them in one
+turn: each `LOOP verification run <id>` in a Bash call of its own, in the
+background. Then `LOOP wait build background "<the checks>"`, and
+`LOOP start build` only when the last one has ended. Shared, or not known →
+one after another; Rails specs on one database stay serial. Edit and commit
+nothing while they run. A check that fails while another ran (also with
+`code moved while it ran`, or refused with `commit first`) is run again alone,
+once, before any work goes back; a second failure goes back to the tier that
+owns the code. Pass build only after every one has ended, reruns included.
