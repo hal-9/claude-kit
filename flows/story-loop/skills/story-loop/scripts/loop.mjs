@@ -2674,8 +2674,12 @@ function command(root, run, verb, args) {
     if (/^\s*[{[]/.test(output)) {
       try { data = JSON.parse(output) } catch (error) { fail(`${file} looks like JSON but does not parse (${error.message}); nothing was recorded, the review is still open`) }
     }
+    let restarted = false
     const next = update(root, r => {
-      active(r).includes('second_review') && r.stages.second_review.status === 'running' || fail('a review is recorded while second_review is running (loop.mjs start second_review)')
+      const st = r.stages.second_review
+      // The conductor waits on background for the reviewer, so its answer ends that wait; a pause or hold still stands.
+      restarted = st.status === 'waiting' && st.waiting_on === 'background' && !holds(r, 'second_review').length
+      active(r).includes('second_review') && (st.status === 'running' || restarted) || fail('a review is recorded while second_review is running (loop.mjs start second_review)')
       const request = r.stages.second_review.request ?? fail('this attempt has no review request; run loop.mjs start second_review, then start the reviewer')
       id || fail(`name the request this answer is for (it is ${request.id} now): ${usage}`)
       id === request.id || fail(`that answer is for request "${id}"; the review requested now is "${request.id}". An answer to an earlier request is history, not this review: run the reviewer again on this code`)
@@ -2716,7 +2720,8 @@ function command(root, run, verb, args) {
       })
       // The run's reviewer is the independent one: an angle agent's or the loop's answer does not rename it.
       const independent = reviewRole(data?.transcribes ? (r.reviews ?? []).find(v => v.sha256 === data.transcribes)?.reviewer : reviewer) === 'independent'
-      return { ...r, ...(independent ? { reviewer } : {}), review, reviews: [...(r.reviews ?? []), review], findings: [...(r.findings ?? []), ...added] }
+      const recorded = { ...r, ...(independent ? { reviewer } : {}), review, reviews: [...(r.reviews ?? []), review], findings: [...(r.findings ?? []), ...added] }
+      return restarted ? move(recorded, 'start', 'second_review') : recorded
     })
     const v = next.review
     record(root, 'review.recorded', { reviewer, request: v.request, tree: v.tree, commit: v.commit, sha256, stage: 'second_review', attempt: v.attempt, structured: v.structured, angles: v.angles, sources: v.sources?.length ?? null })
@@ -2728,6 +2733,13 @@ function command(root, run, verb, args) {
         console.log(`  ${x.id} ← ${x.sources.map(src => src.replace(/@.*$/, '')).join(', ')}  ${x.title}${x.auto === 'anchor' ? `  [rejected, ${x.note}]` : x.anchor ? `  [check first: ${x.anchor}]` : ''}`)
     }
     if (!v.structured) console.log(`free text is not read as "no findings": record a structured transcription with "transcribes":"${sha256}" for the same request`)
+    if (restarted) {
+      const now = next.stages.second_review
+      record(root, 'transition', { verb: 'start', stage: 'second_review', attempt: now.attempt ?? 1, outcome: 'accepted', revision: next.revision,
+        request: v.request, tree: headTree(root), commit: headCommit(root), base: next.base ?? null, from_status: 'waiting', to_status: 'running', rounds: now.rounds })
+      emit(root, { kind: 'stage', stage: 'second_review', verb: 'start', text: 'a review answer arrived' })
+      console.log('second_review is running again; if another reviewer is still running, wait again: loop.mjs wait second_review background "<what>"')
+    }
     return
   }
   // One task changed by id, without restating the list: loop.mjs task t1 '{"status":"accepted","files":["a.rb"],"steps":[1]}'.
