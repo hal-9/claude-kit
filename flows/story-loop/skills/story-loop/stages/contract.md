@@ -243,9 +243,10 @@ summary of the plan, no list of questions: the page has them. Start
   to this one story branch, as the page says. The board has recorded the click
   for this version of the page; you record nothing.
 - **Request changes** arrives as `human: no — <text>`, one line per decision
-  they marked and whatever else they wrote. `LOOP start contract`, rework the
-  description and `signoff.json`, record it again (`LOOP signoff` keeps the
-  version before, and the page marks what changed) and wait again. Do not
+  or setup row they marked and whatever else they wrote. A `Run setup "<label>": …`
+  line becomes that row's value, and its `ask` goes. `LOOP start contract`,
+  rework the description and `signoff.json`, record it again (`LOOP signoff`
+  keeps the version before, and the page marks what changed) and wait again. Do not
   argue a no in the chat; answer it on the page.
 - A human who answers in the chat instead is answering the same question:
   take it the same way. A yes in the chat is recorded in their words:

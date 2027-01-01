@@ -3695,21 +3695,29 @@ function mapNotes(map) {
 // The page the human approves at the contract: goals, the planned map and the decisions
 // that are hard to undo stay open; scope, screens and setup are folded. Approve and
 // Request changes answer the question the contract stage waits on (/api/answer).
-const SO = { rev: null, marks: {}, notes: {}, setup: {}, setupNotes: {}, say: '', asking: false, data: null, opened: new Set() }
+const SO = { ...soFresh(null), data: null, opened: new Set() }
 const signoffItem = () => needsYou().find(i => i.stage === 'contract' && S.run?.signoff) ?? null
 // <sign-off rules>
+function soFresh(rev) { return { rev, marks: {}, notes: {}, setupMarks: {}, setupNotes: {}, say: '', asking: false } }
 const soChanges = (s, so) => [
   ...(s.decisions ?? []).flatMap((d, i) => so.marks[i] === 'alt' ? [[`Decision "${d.title}"`, `take the alternative: ${d.over}`]] : so.marks[i] === 'change' ? [[`Decision "${d.title}"`, so.notes[i]?.trim()]] : []),
-  ...(s.setup ?? []).flatMap((x, i) => x.ask && so.setup[i] === 'change' ? [[`Run setup "${x.label}"`, so.setupNotes[i]?.trim()]] : []),
+  ...(s.setup ?? []).flatMap((x, i) => x.ask && so.setupMarks[i] === 'change' ? [[`Run setup "${x.label}"`, so.setupNotes[i]?.trim()]] : []),
 ]
+const soOpen = (s, so) => (s.setup ?? []).filter((x, i) => x.ask && !so.setupMarks[i])
 function soBlocked(s, so) {
   const ds = s.decisions ?? [], setup = s.setup ?? []
   if (ds.some((_, i) => so.marks[i] === 'alt' || so.marks[i] === 'change')) return 'A decision is not as proposed: send the changes instead.'
-  const changed = setup.find((x, i) => x.ask && so.setup[i] === 'change')
+  const changed = setup.find((x, i) => x.ask && so.setupMarks[i] === 'change')
   if (changed) return `Run setup "${changed.label}" is not as shown: send the changes instead.`
-  const open = setup.filter((x, i) => x.ask && !so.setup[i])
+  const open = soOpen(s, so)
   if (open.length) return `Answer the question in Run setup first: "${open[0].label}"${open.length > 1 ? ` (${open.length} open)` : ''}.`
   return s.lane.lane === 'heavy' && ds.some((_, i) => so.marks[i] !== 'ok') ? 'In the heavy lane every decision is confirmed before approving.' : null
+}
+function soRequest(s, so) {
+  const now = soChanges(s, so)
+  if (now.some(([, t]) => !t)) return { refuse: 'Say what each item marked Something else should be instead.' }
+  const text = [...now.map(([p, t]) => `${p}: ${t}`), so.say.trim()].filter(Boolean).join('\n')
+  return text ? { text } : { refuse: 'Say what should change.' }
 }
 // </sign-off rules>
 async function openSignoff() {
@@ -3718,7 +3726,7 @@ async function openSignoff() {
     const res = await fetch('/api/signoff')
     if (!res.ok) throw new Error((await res.text()) || `the server answered ${res.status}`)
     const data = await res.json()
-    if (SO.rev !== data.signoff.revision) Object.assign(SO, { rev: data.signoff.revision, marks: {}, notes: {}, setup: {}, setupNotes: {}, say: '', asking: false })
+    if (SO.rev !== data.signoff.revision) Object.assign(SO, soFresh(data.signoff.revision))
     SO.data = data
     renderSignoff()
   } catch (e) { $('so-main').replaceChildren(errorRow(e, openSignoff)) }
@@ -3739,7 +3747,7 @@ function renderSignoff() {
   let setupFold = null
   const tally = () => {
     if (!asks.length) return
-    const n = s.setup.filter((x, i) => x.ask && !SO.setup[i]).length, aside = setupFold.querySelector('summary span')
+    const n = soOpen(s, SO).length, aside = setupFold.querySelector('summary span')
     aside.textContent = n ? `${count(n, 'answer')} needed` : 'answered'
     aside.className = n ? 'ask' : ''
   }
@@ -3806,14 +3814,14 @@ function soDecision(d, i, changedChip) {
 function soAsk(x, i, onMark) {
   const note = el('textarea', { class: 'field', rows: '2', placeholder: 'What should it be instead?', 'aria-label': `Change: ${x.label}`, oninput: e => { SO.setupNotes[i] = e.target.value } })
   note.value = SO.setupNotes[i] ?? ''
-  const mark = to => { SO.setup[i] = SO.setup[i] === to ? undefined : to; paint(); onMark() }
+  const mark = to => { SO.setupMarks[i] = SO.setupMarks[i] === to ? undefined : to; paint(); onMark() }
   const ok = el('button', { type: 'button', onclick: () => mark('ok') })
   const other = el('button', { type: 'button', class: 'chg', onclick: () => mark('change') }, 'Something else…')
   const paint = () => {
-    ok.setAttribute('aria-pressed', String(SO.setup[i] === 'ok'))
-    ok.textContent = SO.setup[i] === 'ok' ? '✓ As shown' : 'As shown'
-    other.setAttribute('aria-pressed', String(SO.setup[i] === 'change'))
-    note.hidden = SO.setup[i] !== 'change'
+    ok.setAttribute('aria-pressed', String(SO.setupMarks[i] === 'ok'))
+    ok.textContent = SO.setupMarks[i] === 'ok' ? '✓ As shown' : 'As shown'
+    other.setAttribute('aria-pressed', String(SO.setupMarks[i] === 'change'))
+    note.hidden = SO.setupMarks[i] !== 'change'
   }
   paint()
   return el('div', { class: 'so-ask' }, el('p', { class: 'q', text: x.ask }), el('div', { class: 'acts', role: 'group', 'aria-label': x.ask }, ok, other), note)
@@ -3848,10 +3856,8 @@ function renderSignoffBar() {
   const request = el('button', { type: 'button', onclick: e => {
     if (say.hidden) { SO.asking = true; say.hidden = false; say.focus(); return }
     // Read when sending, not when drawn: the notes are typed after this bar was built.
-    const now = soChanges(s, SO)
-    if (now.some(([, t]) => !t)) { status.textContent = 'Say what each item marked Something else should be instead.'; return }
-    const text = [...now.map(([p, t]) => `${p}: ${t}`), SO.say.trim()].filter(Boolean).join('\n')
-    if (!text) { status.textContent = 'Say what should change.'; say.focus(); return }
+    const { text, refuse } = soRequest(s, SO)
+    if (refuse) { status.textContent = refuse; if (!soChanges(s, SO).length) say.focus(); return }
     send('no', text, e.currentTarget)
   } }, say.hidden ? 'Request changes' : 'Send changes to the agent')
   // Approving grants pushes to the story branch: one more click says so before it is sent.
@@ -4078,7 +4084,7 @@ function resetRunScoped() {
   if ($('lightbox').open) $('lightbox').close()
   for (const d of ['wt', 'so', 'dlg-findings', 'dlg-checks', 'dlg-learned', 'dlg-usage', 'dlg-log']) if ($(d).open) $(d).close()
   learnedKey = ''; learned = null
-  Object.assign(SO, { rev: null, marks: {}, notes: {}, say: '', asking: false, data: null })
+  Object.assign(SO, soFresh(null), { data: null })
   quizCtrl?.abort(); quizCtrl = null
   $('quiz-body').replaceChildren(); delete $('quiz-body').dataset.head
   $('quiz-go').textContent = 'Start the quiz'; $('quiz-go').disabled = false
