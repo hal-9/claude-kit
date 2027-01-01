@@ -441,7 +441,7 @@ test('R1: a list approved for one base says nothing about another', () => {
   assert.deepEqual([gh.ci(root).state, load(root).ci.policy.manual], ['unknown', null])
 })
 
-test('R2: a Copilot wait that outlives its run changes nothing in the run that replaced it', async () => {
+test('R2: a Copilot wait that outlives its run changes nothing in the run that replaced it', async t => {
   for (const [ending, rule] of [
     ['review', { match: 'reviews', stdout: jsonl([{ id: 99, user: 'Copilot', commit_id: SHA, state: 'COMMENTED', submitted_at: 'y' }]), times: 9 }],
     ['error', { match: 'reviews', stderr: 'HTTP 401: Bad credentials', code: 1, times: 9 }],
@@ -451,11 +451,15 @@ test('R2: a Copilot wait that outlives its run changes nothing in the run that r
     const first = load(root)
     // nothing to see at the first poll; the run is ended and another story started while the wait sleeps
     rules([{ match: 'reviews', stdout: '', times: 1 }, rule])
-    const waiting = gh.copilotWait(root, { minutes: ending === 'timeout' ? 0.03 : 1, interval: 1 })
+    const waiting = gh.copilotWait(root, { minutes: 1, interval: 1 })
     assert.equal(Object.values(load(root).ops)[0].kind, 'copilot-wait', 'the wait is listed in the run while it is out')
     assert.equal(spawnSync('node', [LOOP, 'end'], { cwd: root }).status, 0)
     assert.equal(spawnSync('node', [LOOP, 'init', 'gh-2'], { cwd: root }).status, 0)
+    // the deadline passes only now: a slow first poll must not use it up before the run is replaced
+    const real = Date.now
+    const clock = ending === 'timeout' && t.mock.method(Date, 'now', () => real() + 60_000)
     await assert.rejects(waiting, e => e.kind === 'stale' && /is no longer the active run/.test(e.message), ending)
+    if (clock) clock.mock.restore()
     const now = load(root)
     assert.deepEqual([now.story, now.copilot, now.ops], ['gh-2', undefined, undefined], `${ending}: the new run is untouched`)
     const kept = readdirSync(join(root, '.start-story', 'sc-1', 'stale')).map(f => JSON.parse(readFileSync(join(root, '.start-story', 'sc-1', 'stale', f), 'utf8')))
