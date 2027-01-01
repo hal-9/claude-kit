@@ -394,7 +394,8 @@ test('a brief naming only .mjs or .cjs files is Node work; every other front-end
   const inBuild = () => { const run = newRun('sc-1'); run.stages.contract.status = 'passed'; return run }
   const brief = prompt => ({ subagent_type: 'story-loop:worker-sonnet', prompt })
   for (const p of ['Edit orders.mjs', 'Edit orders.test.mjs', 'Edit x.cjs']) assert.equal(guidanceProblem(brief(p), inBuild()), null, p)
-  for (const p of ['a.js', 'a.jsx', 'a.ts', 'a.tsx', 'a.css', 'a.html', 'x.mjs and x.css'])
+  const exts = 'js jsx mjsx cjsx ts tsx css scss sass html htm haml erb slim vue svelte'.split(' ')
+  for (const p of [...exts.map(e => `a.${e}`), 'x.mjs and x.css'])
     assert.match(String(guidanceProblem(brief(`Edit ${p}`), inBuild())), /modern-web-guidance/, p)
 
   const root = runDirWith(owned())
