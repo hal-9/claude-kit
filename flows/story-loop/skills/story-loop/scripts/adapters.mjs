@@ -178,7 +178,7 @@ export function failFast(adapter, command) {
 export function judge(exec, adapter, report) {
   const { code, signal, timedOut, error } = exec
   if (error) return { outcome: 'infra', why: `the command could not run (${error.message ?? error})` }
-  if (timedOut) return { outcome: 'timeout', why: 'the test run timed out' }
+  if (timedOut) return { outcome: 'timeout', why: `the test run timed out after ${exec.seconds} s` }
   if (code === 126 || code === 127) return { outcome: 'infra', why: 'the command itself could not run' }
   if (code === null || code > 128 || signal) return { outcome: 'inconclusive', why: `killed by a signal we did not send (${signal ?? code})` }
   if (adapter === 'exit') return code === 0 ? { outcome: 'survived' } : { outcome: 'killed', recheck: true, kill_kind: 'exit-code', why: 'nonzero exit; no structured report to attribute it' }

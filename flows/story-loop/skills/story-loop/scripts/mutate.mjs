@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Mutation testing on the lines a story changed, with nothing to install.
 //   node mutate.mjs --test '<command>' [--adapter node|jest|vitest|rspec|exit] [--base <the run's base>]
-//                   [--max 25] [--timeout 300] [--jobs 1] [--weight 1] [--budget <seconds>] [--link <path>]... [--explore] <file>...
+//                   [--max 25] [--timeout <s>] [--jobs 1] [--weight 1] [--budget <seconds>] [--link <path>]... [--explore] <file>...
 // Runs in throwaway git worktrees of HEAD, so the checkout is never touched. For every
 // changed line it applies one small break at a time (flip a comparison, move a boundary,
 // swap and/or, ...), checks the mutant still parses, runs the test command and reads what
-// the runner reported (adapters.mjs).
+// the runner reported (adapters.mjs). Without --timeout (or a plan entry's "timeout"), a mutant
+// run gets 3 times that command's slowest clean baseline, 30 to 300 s; baselines get 300 s.
 //
 // What counts as a kill. A failing run is a behavioural kill only when the runner's report
 // attributes it to the code under test: an assertion failed, or a test body threw and the
@@ -290,6 +291,9 @@ export function classify({ code, signal, timedOut, error }) {
 }
 
 
+// A mutant that hangs should cost a few suite runs, not the whole ceiling.
+export const mutantLimit = baselineMs => Math.min(300, Math.max(30, Math.ceil(3 * baselineMs / 1000)))
+
 // The shared mutation budget, in units, across every mutate call in every checkout of the repository.
 export const capacity = () => {
   const n = Number(process.env.STORY_LOOP_MUTATION_CAPACITY ?? GRAPH.mutation?.capacity ?? 4)
@@ -373,7 +377,7 @@ function runTests(command, slot, seconds, stats, extraEnv = {}) {
     const keep = chunk => { out = (out + chunk).slice(-RAW_LIMIT) }
     child.stdout.on('data', keep); child.stderr.on('data', keep)
     const timer = setTimeout(() => { timedOut = true; try { process.kill(-child.pid, 'SIGKILL') } catch {} }, seconds * 1000)
-    const finish = result => { stats.running--; slot.child = null; done({ ...result, out: sanitizeOutput(out, 4000), report }) }
+    const finish = result => { stats.running--; slot.child = null; done({ ...result, seconds, out: sanitizeOutput(out, 4000), report }) }
     child.on('error', error => { clearTimeout(timer); finish({ error }) })
     child.on('close', (code, signal) => {
       clearTimeout(timer)
@@ -413,7 +417,7 @@ function leaseSlot(root, weight) {
 const pause = ms => new Promise(r => setTimeout(r, ms))
 
 async function main(argv) {
-  const opt = { timeout: 300, jobs: 1, weight: 1, files: [], link: [] }
+  const opt = { jobs: 1, weight: 1, files: [], link: [] }
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--link') opt.link.push(argv[++i])
     else if (argv[i] === '--explore') opt.explore = true
@@ -426,6 +430,8 @@ async function main(argv) {
   for (const name of ['max', 'timeout', 'jobs', 'weight', 'budget'])
     if (opt[name] !== undefined && !(Number.isFinite(Number(opt[name])) && Number(opt[name]) > 0)) throw new Error(`--${name} needs a positive number, got "${opt[name]}"`)
   if (!Number.isInteger(Number(opt.jobs)) || Number(opt.jobs) > MAX_JOBS) throw new Error(`--jobs takes a whole number from 1 to ${MAX_JOBS}, got "${opt.jobs}"`)
+  const timeoutGiven = opt.timeout !== undefined
+  opt.timeout ??= 300
   const weight = Number(opt.weight)
   if (!Number.isInteger(weight) || weight > capacity()) throw new Error(`--weight takes a whole number from 1 to the shared capacity ${capacity()}, got "${opt.weight}"`)
   // Build normalized plan entries: one entry for plain CLI mode, or N entries from --plan <json>.
@@ -441,16 +447,16 @@ async function main(argv) {
         fail(`--plan entry ${idx + 1} needs "test" (string) and non-empty "files" (array)`)
       for (const n of ['max', 'timeout'])
         if (e[n] !== undefined && !(Number.isFinite(Number(e[n])) && Number(e[n]) > 0)) fail(`--plan entry ${idx + 1}: ${n} needs a positive number`)
-      return { test: e.test, files: e.files.map(String), adapter: e.adapter ?? opt.adapter, max: e.max ?? opt.max, timeout: Number(e.timeout ?? opt.timeout) }
+      return { test: e.test, files: e.files.map(String), adapter: e.adapter ?? opt.adapter, max: e.max ?? opt.max, timeout: Number(e.timeout ?? opt.timeout), timeoutGiven: timeoutGiven || e.timeout !== undefined }
     })
   } else {
-    rawEntries = [{ test: opt.test, files: opt.files, adapter: opt.adapter, max: opt.max, timeout: Number(opt.timeout) }]
+    rawEntries = [{ test: opt.test, files: opt.files, adapter: opt.adapter, max: opt.max, timeout: Number(opt.timeout), timeoutGiven }]
   }
   const entries = rawEntries.map(e => {
     const adapter = e.adapter ?? detectAdapter(e.test) ??
       fail(`say how to read this test command's results: --adapter ${ADAPTERS.join('|')}. A structured adapter needs the command to write its report to $STORY_LOOP_REPORT (see adapters.mjs); --adapter exit uses the exit code alone and rechecks every failure against clean code`)
     ADAPTERS.includes(adapter) || fail(`--adapter is one of ${ADAPTERS.join(', ')}`)
-    return { ...e, adapter, fastTest: failFast(adapter, e.test) }
+    return { ...e, adapter, key: `${adapter}\0${e.test}`, fastTest: failFast(adapter, e.test) }
   })
   const allRequestedFiles = [...new Set(entries.flatMap(e => e.files))]
   const primaryAdapter = entries.length === 1 ? entries[0].adapter : [...new Set(entries.map(e => e.adapter))].join('+')
@@ -628,6 +634,7 @@ async function main(argv) {
       queue.forEach((m, i) => { if (m.file === file) outcomes[i] = { ...row(m), outcome: 'skipped', why: 'resolves outside the disposable copy' } })
     }
     const todo = runnable.filter(i => !outcomes[i])
+    const limits = new Map() // mutant run limit per command, not per entry: entries share a baseline
 
     if (slots.length) {
       // Every slot that will run a test command proves on unmutated code that it runs green on its own
@@ -638,7 +645,7 @@ async function main(argv) {
       const cmdCounts = new Map()
       for (const i of todo) {
         const e = queue[i].entry
-        const key = `${e.adapter}\0${e.test}`
+        const { key } = e
         if (!cmdCounts.has(key)) distinct.push({ key, entry: e })
         cmdCounts.set(key, (cmdCounts.get(key) ?? 0) + 1)
       }
@@ -648,11 +655,13 @@ async function main(argv) {
         note('mutate.baseline', { outcome: 'started', jobs: activeSlots.length, command: e.test })
         const began = Date.now()
         const baselines = await Promise.all(activeSlots.map(slot => { stats.baselines++; return runTests(e.test, slot, e.timeout, stats) }))
+        const elapsed = Date.now() - began
+        limits.set(key, mutantLimit(elapsed))
         const bad = baselines.findIndex(b => !healthy(e.adapter, b))
         const baseline = baselines[bad] ?? baselines[0]
         const how = bad < 0 ? 'ok' : baseline.error || [126, 127].includes(baseline.code) ? 'infra' : baseline.timedOut ? 'timeout'
           : baseline.code === 0 ? 'no readable report or no tests' : 'failed'
-        note('mutate.baseline', { outcome: how, jobs: activeSlots.length, slot: bad < 0 ? null : bad + 1, code: baseline.code ?? null, signal: baseline.signal ?? null, timed_out: Boolean(baseline.timedOut), elapsed_ms: Date.now() - began })
+        note('mutate.baseline', { outcome: how, jobs: activeSlots.length, slot: bad < 0 ? null : bad + 1, code: baseline.code ?? null, signal: baseline.signal ?? null, timed_out: Boolean(baseline.timedOut), elapsed_ms: elapsed })
         if (bad >= 0) {
           const failures = (readReport(e.adapter, baseline.report)?.failures ?? []).map(({ name, kind }) => ({ name, kind }))
           const log = keepLog('baseline_failed', { outcome: how, jobs: activeSlots.length, slot: bad + 1, code: baseline.code ?? null, signal: baseline.signal ?? null, failures, missing: [...missing], output: baseline.out })
@@ -683,11 +692,12 @@ async function main(argv) {
     await Promise.all(slots.map(async slot => {
       while (true) {
         if (Date.now() > budgetEnds) return
-        const pos = pending.findIndex(idx => slot.allowed.has(`${queue[idx].entry.adapter}\0${queue[idx].entry.test}`))
+        const pos = pending.findIndex(idx => slot.allowed.has(queue[idx].entry.key))
         if (pos < 0) return
         const i = pending.splice(pos, 1)[0]
         const m = queue[i]
-        const { test: testCmd, fastTest, adapter: mAdapter, timeout: mTimeout } = m.entry
+        const { test: testCmd, fastTest, adapter: mAdapter, timeout: mTimeout, timeoutGiven } = m.entry
+        const limit = timeoutGiven ? mTimeout : limits.get(m.entry.key)
         const path = join(slot.worktree, m.file)
         const original = m.lines.join('\n')
         progress.running = [...progress.running.filter(x => x.slot !== slot.n), { slot: slot.n, mutant: `${m.file}:${m.line}`, to: m.to.slice(0, 80) }]
@@ -700,7 +710,7 @@ async function main(argv) {
           const began = Date.now()
           {
             stats.mutants++
-            const exec = await runTests(fastTest, slot, mTimeout, stats)
+            const exec = await runTests(fastTest, slot, limit, stats)
             const first = readReport(mAdapter, exec.report)
             let judged = judge(exec, mAdapter, first)
             // One failing run can be a flaky test. A kill counts when the mutant fails again: the second run is a
@@ -716,15 +726,17 @@ async function main(argv) {
               let held = false, why = null
               if (narrow) {
                 stats.mutants++; stats.narrowed++
-                const c = confirm(await runTests(narrow.command, slot, mTimeout, stats, narrow.env), true)
+                const c = confirm(await runTests(narrow.command, slot, limit, stats, narrow.env), true)
                 held = c.confirmed
                 stats.narrow_misses = held ? 0 : stats.narrow_misses + 1
               }
               if (!held) {
                 stats.mutants++
-                const again = await runTests(testCmd, slot, mTimeout, stats)
-                if (mAdapter === 'exit') held = again.code !== 0 && again.code !== null
-                else ({ confirmed: held, why } = confirm(again, false))
+                const again = await runTests(testCmd, slot, limit, stats)
+                if (mAdapter === 'exit') {
+                  held = !again.timedOut && again.code !== 0 && again.code !== null
+                  if (again.timedOut) why = `the second run timed out after ${again.seconds} s`
+                } else ({ confirmed: held, why } = confirm(again, false))
               }
               if (!held) judged = { outcome: 'inconclusive', why: `the mutant failed a test once, but a second run did not confirm it${why ? ` (${why})` : ''}: a flaky test, not a kill. Fix or quarantine the flaky test and run again` }
             }
