@@ -40,6 +40,21 @@ test('rarely needed text sits behind a pointer in SKILL.md, and the universal gu
     assert.match(skill, guard)
 })
 
+test('build.md tells the conductor to run required checks that share nothing side by side', () => {
+  const found = read('stages', 'build.md').match(/\*\*Checks that share nothing run side by side\.\*\*[\s\S]*?(?=\n\s*\n|$)/)
+  assert.ok(found, 'stages/build.md has no paragraph on checks that run side by side')
+  const text = found[0].replace(/\s+/g, ' ')
+  for (const rule of [
+    /share no database, no port and no file they write/,
+    /each `LOOP verification run <id>` in a Bash call of its own, in the background/,
+    /LOOP wait build background/,
+    /not known → one after another/,
+    /fails while another ran .*is run again alone, once/,
+    /Edit and commit nothing while they run/,
+    /Pass build only after every one has ended/])
+    assert.match(text, rule)
+})
+
 test('LOOP start prints the stage file, and status names the file of what is next', () => {
   const { dir } = repo()
   withRun(dir)

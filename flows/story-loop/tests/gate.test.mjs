@@ -3,7 +3,8 @@
 // and helper scripts against a disposable repository and a local bare remote.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { writeFileSync, readFileSync, mkdirSync } from 'node:fs'
+import { writeFileSync, readFileSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { spawn, spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -193,6 +194,28 @@ test('a verification plan is enforced by the trusted runner, on this tree', () =
   ok(cli(dir, 'verification', 'set', '[{"id":"unit","command":"false","version":2}]', 'human: run the stricter suite'))
   assert.equal(cli(dir, 'verification', 'run', 'unit').status, 1)
   assert.match(gateProblems(dir, load(dir)).build, /failed on this code/)
+})
+
+test('two required checks run at the same time both record, and build can pass', async t => {
+  const { dir } = repo({ remote: false })
+  withRun(dir)
+  const marks = mkdtempSync(join(tmpdir(), 'side-by-side-'))
+  t.after(() => rmSync(marks, { recursive: true, force: true }))
+  // Each check passes only if the other one is running: it waits about 10 s for the other's marker.
+  const meets = (id, other) => ({ id, version: 1, command: `touch "${marks}/${id}"; for i in $(seq 100); do test -f "${marks}/${other}" && exit 0; sleep 0.1; done; exit 1` })
+  ok(cli(dir, 'verification', 'set', JSON.stringify([meets('a', 'b'), meets('b', 'a')])))
+  update(dir, r => { r.tasks = [{ id: 't', status: 'accepted' }]; r.stages.contract.status = 'passed'; r.stages.build.status = 'running'; return r })
+  const start = id => new Promise(done => {
+    const child = spawn('node', [script('loop.mjs'), 'verification', 'run', id], { cwd: dir })
+    let out = ''
+    child.stdout.on('data', d => { out += d })
+    child.stderr.on('data', d => { out += d })
+    child.on('close', status => done({ status, out }))
+  })
+  for (const r of await Promise.all([start('a'), start('b')])) assert.equal(r.status, 0, r.out)
+  const records = load(dir).verification.records
+  assert.deepEqual([records.a?.exit, records.b?.exit], [0, 0])
+  assert.equal(passProblem(dir, load(dir), 'build'), null)
 })
 
 test('the board shows the same gate decision as the publisher and the CLI', async t => {
