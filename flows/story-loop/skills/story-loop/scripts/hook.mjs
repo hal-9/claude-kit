@@ -185,12 +185,15 @@ export function stateProblem(tool, ti = {}) {
   return null
 }
 
-// A read-only review agent cannot write its answer: it is kept here, so the conductor does not retype it.
+// A read-only agent cannot write its answer: a review, or an advisor's map, is kept here, so the conductor does not retype it.
 function keepAnswer(root, run, { agent_type, agent_id, tool_input }) {
   const message = tool_input?.message
-  if (!/^(story-loop[:\-])?(advisor|angle)-/.test(agent_type ?? '') || !/^[\w-]+$/.test(agent_id ?? '') || typeof message !== 'string') return
+  const role = /^(story-loop[:\-])?(advisor|angle)-/.exec(agent_type ?? '')?.[2]
+  if (!role || !/^[\w-]+$/.test(agent_id ?? '') || typeof message !== 'string') return
   try {
-    if (JSON.parse(message)?.schema !== REVIEW_SCHEMA) return
+    const answer = JSON.parse(message)
+    const map = role === 'advisor' && Array.isArray(answer?.nodes) && Array.isArray(answer?.edges)
+    if (answer?.schema !== REVIEW_SCHEMA && !map) return
     const dir = join(runDir(root, run), 'answers')
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, `${agent_id}.json`), message)

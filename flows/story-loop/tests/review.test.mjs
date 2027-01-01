@@ -80,6 +80,12 @@ test('partial, failed, malformed and missing angle results never read as success
   assert.ok(id)
 })
 
+test('an advisor\'s map, kept beside the review answers, is not recorded as a review', () => {
+  const { dir, answer } = atReview()
+  assert.match(answer('claude', '{"nodes":[],"edges":[]}').stderr, /schema must be/)
+  assert.equal(load(dir).reviews, undefined)
+})
+
 test('several reviewers naming one defect stay fully accounted for after deduplication, in any order', () => {
   const orders = [['codex', 'claude'], ['claude', 'codex']]
   const outcomes = orders.map(order => {
