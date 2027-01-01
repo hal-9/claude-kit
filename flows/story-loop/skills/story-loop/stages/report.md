@@ -78,9 +78,10 @@ The report is what the human reviewer reads instead of re-deriving the change:
 their time is the scarce part, so it costs them less to read than it cost you
 to write. Lead with what they should look at, in this order: what needs their
 decision (a size over the lane's budget, a lane signal, parked findings, findings left open
-at the round cap, accepted quality signals, a skipped Copilot review, hard
+at the round cap, accepted quality signals except `bare-comment`, a skipped Copilot review, hard
 decisions as built), the flow chart from `.start-story/<story>/flow.md` in a `mermaid`
 block (GitHub renders it) with what changed in it marked, then the evidence.
+Accepted `bare-comment` signals are listed under the quality gate.
 Say how large the diff is against the lane's budget (lines of code, and the
 lines in tests beside them), which files to read first, and for the tests
 this story added: the behaviour each one protects, and what was deliberately

@@ -15,12 +15,14 @@ const code = s => (s?.added ?? 0) + (s?.removed ?? 0) - (s?.tests ?? 0)
 // rated: the reviewer's rating, by finding id, where triage lowered it.
 const severity = (f, rated, none) => rated[f.id] ? `${f.severity} (reviewer: ${rated[f.id]})` : f.severity ?? none
 
+const bare = (q, id) => q.flags?.[id]?.kind === 'bare-comment'
+
 function decide(run, rated) {
   const out = []
   const q = run.evidence?.quality
   if (q?.size?.budget != null && code(q.size) > q.size.budget)
     out.push(`- **Size over the lane's budget:** ${code(q.size)} lines of code against ${q.size.budget} (${q.size.lane} lane), ${q.size.tests} more in tests.${q.dispositions?.size ? ` Accepted with: ${cell(q.dispositions.size, 300)}` : ''}`)
-  for (const [id, why] of Object.entries(q?.dispositions ?? {})) if (id !== 'size') out.push(`- **Accepted quality signal** \`${id}\`: ${cell(why, 300)}`)
+  for (const [id, why] of Object.entries(q?.dispositions ?? {})) if (id !== 'size' && !bare(q, id)) out.push(`- **Accepted quality signal** \`${id}\`: ${cell(why, 300)}`)
   for (const h of run.lane?.hard ?? []) out.push(`- **Hard decision, as built:** ${cell(h, 300)}`)
   for (const c of run.signoff?.changed ?? []) out.push(`- **Changed by you at sign-off, as built:** ${cell(c.title)}: ${cell(c.chose, 200)} (the plan first proposed: ${cell(c.proposed, 200)})`)
   if (run.copilot?.state && run.copilot.state !== 'reviewed') out.push(`- **Copilot review:** ${run.copilot.state}`)
@@ -54,9 +56,14 @@ function quality(run) {
   if (!q) return '**Quality gate:** no results recorded.'
   const lint = (q.lint ?? []).map(l => `\`${cell(l.command, 120)}\`${l.code === 0 || l.code === undefined ? '' : ` (exit ${l.code})`}`)
   const flags = Object.keys(q.flags ?? {})
+  const accepted = Object.entries(q.dispositions ?? {})
+  const comments = accepted.filter(([id]) => bare(q, id)).map(([id, why]) => `- \`${id}\`: ${cell(why, 300)}`)
+  const above = accepted.length - comments.length
+  const where = !comments.length ? 'listed above' : above ? `${above} listed above, ${comments.length} below` : 'listed below'
   return `**Quality gate** (on \`${sha(q.commit)}\`): ${lint.length ? lint.join('; ') : q.no_lint ? `no lint (${cell(q.no_lint)})` : 'no lint command'}. ` +
     `${q.size ? `${q.size.files} files, ${code(q.size)} lines of code${q.size.budget == null ? '' : ` against a budget of ${q.size.budget}`}, ${q.size.tests} in tests. ` : ''}` +
-    `${flags.length ? `${flags.length} signal(s), ${Object.keys(q.dispositions ?? {}).length} accepted (listed above).` : 'No signals.'}`
+    `${flags.length ? `${flags.length} signal(s), ${accepted.length} accepted (${where}).` : 'No signals.'}` +
+    (comments.length ? `\n\nNew code comments without a URL, accepted as they stand:\n${comments.join('\n')}` : '')
 }
 
 function mutants(run) {

@@ -9,6 +9,7 @@ import { repo } from './helpers.mjs'
 import { storyId, taskId, fetchStory, signoffProblem, cardProblem, load, RISK } from '../skills/story-loop/scripts/loop.mjs'
 import { ledgerEntry, decisions } from '../skills/story-loop/scripts/ledger.mjs'
 import { reportDraft } from '../skills/story-loop/scripts/report-draft.mjs'
+import { bareComments } from '../skills/story-loop/scripts/quality.mjs'
 
 const LOOP = join(dirname(fileURLToPath(import.meta.url)), '..', 'skills', 'story-loop', 'scripts', 'loop.mjs')
 const cli = (cwd, ...args) => spawnSync('node', [LOOP, ...args], { cwd, encoding: 'utf8' })
@@ -139,4 +140,42 @@ test('a decision the human changed at sign-off keeps what the plan first propose
   cli(dir, 'wait', 'contract', 'human', 'sign-off, version 4')
   record('Default off.')
   assert.equal(load(dir).signoff.changed, undefined)
+})
+
+const quality = (flags, dispositions, { hard = [], added = 10 } = {}) => {
+  const report = reportDraft({ run: { story: 'sc-1', lane: { lane: 'light', hard }, evidence: { quality: { commit: 'abc1234', lint: [], flags, dispositions, size: { files: 1, added, removed: 0, tests: 0, budget: 200, lane: 'light' } } } } })
+  const [decide, evidence] = report.split('### Needs your decision')[1].split('### Evidence')
+  return { decide, gate: evidence.slice(evidence.indexOf('**Quality gate**'), evidence.indexOf('**Mutation testing:**')) }
+}
+
+test('an accepted bare comment is listed under the quality gate, not among the decisions; the other accepted signals stay', () => {
+  const { decide, gate } = quality({ ...bareComments('app/a.rb', [[3, '# Loads the user']]), s1: { kind: 'skipped-test' }, size: { kind: 'size' } },
+    { 'app/a.rb:bare-comment': 'names the vendor quirk', s1: 'no browser on CI', size: 'one generated table' }, { hard: ['Keep the old column.'], added: 500 })
+  assert.match(decide, /Size over the lane's budget.*Accepted with: one generated table/)
+  assert.match(decide, /`s1`: no browser on CI/)
+  assert.match(decide, /Keep the old column\./)
+  assert.doesNotMatch(decide, /bare-comment|vendor quirk/)
+  assert.match(gate, /3 signal\(s\), 3 accepted \(2 listed above, 1 below\)\.\n\nNew code comments without a URL, accepted as they stand:\n- `app\/a\.rb:bare-comment`: names the vendor quirk\n/)
+})
+
+test('a report whose only accepted signals are bare comments needs no decision and points below', () => {
+  const { decide, gate } = quality({ c1: { kind: 'bare-comment' } }, { c1: 'x'.repeat(301) })
+  assert.match(decide, /Nothing recorded needs a decision\./)
+  assert.match(gate, /1 signal\(s\), 1 accepted \(listed below\)\./)
+  assert.match(gate, /^- `c1`: x{299}…$/m)
+})
+
+test('without a bare comment the decision line and the count read as before, with no comment block', () => {
+  const one = quality({ s1: { kind: 'skipped-test' } }, { s1: 'x'.repeat(301) })
+  assert.match(one.decide, /^- \*\*Accepted quality signal\*\* `s1`: x{299}…$/m)
+  assert.match(one.gate, /1 signal\(s\), 1 accepted \(listed above\)\./)
+  const none = quality({ s1: { kind: 'skipped-test' } }, {})
+  assert.match(none.gate, /1 signal\(s\), 0 accepted \(listed above\)\./)
+  assert.doesNotMatch(one.gate + none.gate, /New code comments/)
+  assert.match(quality({}, {}).gate, /No signals\.$/m)
+})
+
+test('a signal is a bare comment by its flag kind, never by its id', () => {
+  const { decide } = quality({ 'a.rb:bare-comment': {} }, { 'a.rb:bare-comment': 'kind missing' })
+  assert.match(decide, /`a\.rb:bare-comment`: kind missing/)
 })
