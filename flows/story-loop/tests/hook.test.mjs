@@ -390,6 +390,18 @@ test('a front-end brief in build waits for modern-web-guidance; running the skil
   assert.equal(fire(root, agent).status, 0)
 })
 
+test('a brief naming only .mjs or .cjs files is Node work; every other front-end extension still waits', () => {
+  const inBuild = () => { const run = newRun('sc-1'); run.stages.contract.status = 'passed'; return run }
+  const brief = prompt => ({ subagent_type: 'story-loop:worker-sonnet', prompt })
+  for (const p of ['Edit orders.mjs', 'Edit orders.test.mjs', 'Edit x.cjs']) assert.equal(guidanceProblem(brief(p), inBuild()), null, p)
+  for (const p of ['a.js', 'a.jsx', 'a.ts', 'a.tsx', 'a.css', 'a.html', 'x.mjs and x.css'])
+    assert.match(String(guidanceProblem(brief(`Edit ${p}`), inBuild())), /modern-web-guidance/, p)
+
+  const root = runDirWith(owned())
+  const run = load(root); run.stages.contract.status = 'passed'; save(root, run)
+  assert.equal(fire(root, { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { ...brief('Build orders.mjs'), description: 't1' } }).status, 0)
+})
+
 test('another session on another branch, or any session after the run is over, works without the run\'s guards', async () => {
   const { repo } = await import('./helpers.mjs')
   const { dir, git } = repo()
