@@ -1300,15 +1300,16 @@ export const sourceFindings = (reviewer, data) => data.angles.flatMap(a => a.fin
   ...(f.rule && typeof f.rule === 'object' ? { rule: f.rule } : {}), ...(typeof f.smell === 'string' ? { smell: f.smell } : {}),
 })))
 // Triage may lower a severity: the report also says how the reviewer rated it, or its duplicates, read
-// from the answers as recorded. Display only, so an answer that cannot be read just adds nothing.
+// from the answers as recorded. Display only, so an answer unreadable or since changed adds nothing.
 export function reviewerRatings(run) {
   const gave = new Map(), rated = {}
   for (const v of run.reviews ?? []) {
     if (!v.structured) continue
     try {
-      for (const s of sourceFindings(v.reviewer, JSON.parse(readFileSync(v.output, 'utf8')))) {
-        const id = v.sources.find(x => x === s.id || x === `${s.id}@${v.request}`)
-        if (id && SEVERITY.includes(s.severity)) gave.set(id, SEVERITY.indexOf(s.severity))
+      const data = readFileSync(v.output, 'utf8')
+      if (createHash('sha256').update(data).digest('hex') !== v.sha256) continue
+      for (const s of sourceFindings(v.reviewer, JSON.parse(data))) {
+        gave.set(v.sources.find(x => x === s.id || x === `${s.id}@${v.request}`), SEVERITY.indexOf(s.severity))
       }
     } catch {}
   }
