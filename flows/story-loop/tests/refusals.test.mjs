@@ -146,11 +146,12 @@ test('a component names its long what, why and practice how at once', () => {
 
 test('a component names every field it got wrong, and every bad practice', () => {
   const map = MAP()
-  Object.assign(map.nodes[0], { name: '', layer: 9, precedent: { file: 'a.rb' }, pattern: { id: 'service-object' },
+  Object.assign(map.nodes[0], { name: '', layer: 2, precedent: { file: 'x'.repeat(301), text: 't' }, pattern: { id: 'service-object' },
     practices: [null, { id: 'bounded-lists', state: 'maybe' }] })
+  delete map.nodes[1].layer
   const problem = mapProblem(map)
-  assert.match(problem, /^7 problems: /)
-  for (const p of [/node a needs a name/, /node a: layer is/, /node a: precedent names/, /the pattern needs "why"/, /the pattern needs "cost"/,
+  assert.match(problem, /^8 problems: /)
+  for (const p of [/node a needs a name/, /node a: layer is the index of its column, 0 to 1 /, /node b: layer is the index/, /node a: precedent names/, /the pattern needs "why"/, /the pattern needs "cost"/,
     /the practice "undefined" is not in the catalog/, /practice bounded-lists: state is follows or breaks/]) assert.match(problem, p)
 })
 
