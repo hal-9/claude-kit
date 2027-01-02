@@ -430,10 +430,29 @@ function readValid(file, problem) {
   return data
 }
 
+// What the record of an ended run says, so a conductor whose run was ended from outside tells the human
+// instead of investigating it: about `run`, or else the newest record in this checkout. Null when there is
+// nothing to say: no record, one that cannot be read, or a parked run (the field; parkedRuns also counts ended ones).
+function endedRun(root, run = null) {
+  const dir = join(root, '.start-story')
+  const names = d => { try { return readdirSync(d) } catch { return [] } }
+  const read = file => { try { return migrate(readValid(file, data => runProblem(migrate(data)))) } catch { return null } }
+  const files = (run ? [run.story] : names(dir)).flatMap(story => names(join(dir, story)).filter(n => /^run-\d+\.json$/.test(n))
+    .map(n => ({ at: Number(n.slice(4, -5)), file: join(dir, story, n) }))).sort((a, b) => b.at - a.at)
+  const found = (run ? files : files.slice(0, 1)).map(f => ({ ...f, was: read(f.file) })).find(f => f.was && (!run || runKey(f.was) === runKey(run)))
+  if (!found || found.was.parked) return null
+  const { at, file, was } = found
+  return `Run ${was.story} ended at ${new Date(at).toISOString().slice(0, 16)} UTC, ${current(was) ? `at stage ${current(was)}` : 'with every stage done'}, ${was.pr ? `PR ${was.pr}` : 'no PR yet'}; its record is ${file}. ` +
+    `This is not lost state. If you were driving ${was.story}, do not investigate, recover or restart it: tell the human in one message that the run ended and what was still open, then end the turn.`
+}
+
 export function load(root) {
   const file = paths(root).active
   let text
-  try { text = readFileSync(file, 'utf8') } catch (error) { fail(`no run state at ${file} (${error.code})`) }
+  try { text = readFileSync(file, 'utf8') } catch (error) {
+    const facts = error.code === 'ENOENT' && endedRun(root)
+    fail(`no run state at ${file} (${error.code})${facts ? `. ${facts}` : ''}`)
+  }
   try {
     const run = migrate(JSON.parse(text))
     const why = runProblem(run)
@@ -2531,7 +2550,11 @@ function main(argv) {
     if (!areas && at) { try { const files = Object.keys(changedRanges(at, findRoot() ? load(at).base : undefined)); if (files.length) areas = areasOf(files) } catch {} }
     return console.log(patternIndex(list, { stack: at ? detectStack(at) : STACKS, areas: areas ?? AREAS }))
   }
-  const root = findRoot() ?? fail('no active story-loop run here (loop.mjs init SC-12345)')
+  const root = findRoot()
+  if (!root) {
+    const facts = endedRun(repoRoot())
+    fail(facts ? `no active story-loop run here. ${facts} To start another story: loop.mjs init SC-12345` : 'no active story-loop run here (loop.mjs init SC-12345)')
+  }
   if (verb === 'recover') return recover(root)
   const run = load(root)
   if (!verb || verb === 'status') return console.log(status(run, root))
@@ -2630,7 +2653,9 @@ function command(root, run, verb, args) {
     const { outcome, text } = awaitHuman(root, run, { minutes })
     if (outcome === 'answered') return console.log(text)
     if (outcome === 'timeout') { console.log('no answer from the board in time; the stage still waits on the human'); process.exitCode = 3; return }
-    return console.log(outcome === 'replaced' ? 'a newer waiter took over; nothing to do' : 'the run ended; nothing to wait for')
+    if (outcome === 'replaced') return console.log('a newer waiter took over; nothing to do')
+    const facts = endedRun(root, run)
+    return console.log(`the run ended; nothing to wait for${facts ? `. ${facts}` : ''}`)
   }
   if (verb === 'note') {
     const [sub, id, ...what] = args

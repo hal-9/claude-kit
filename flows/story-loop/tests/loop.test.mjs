@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, existsSync, readdirSync, rmSync, appendFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, symlinkSync, readFileSync, existsSync, readdirSync, rmSync, appendFileSync, realpathSync, renameSync } from 'node:fs'
 import { spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
@@ -998,6 +998,53 @@ test('with two runs parked, continue asks which; a run archived before 0.30 at i
   assert.equal(current(load(dir)), 'review')
 })
 
+// A run that reached `stage` (null: every stage done), and the record an ended run leaves behind at `at`.
+const ranTo = (stage, patch = {}) => {
+  const ids = GRAPH.stages.map(s => s.id)
+  return { ...done(newRun('sc-1'), ...ids.slice(0, stage ? ids.indexOf(stage) : ids.length)), ...patch }
+}
+const recordOf = (dir, run, at, text = JSON.stringify(run)) => {
+  const file = join(dir, '.start-story', run.story, `run-${at}.json`)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, text)
+  return file
+}
+
+test('after a run has ended, every command says which run, where it stood and where its record is, from a subdirectory too', () => {
+  const dir = realpathSync(repo().dir)
+  withRun(dir, { stages: ranTo('review').stages })
+  assert.equal(cli(dir, 'end').status, 0)
+  const name = readdirSync(join(dir, '.start-story', 'sc-1')).find(n => /^run-\d+\.json$/.test(n))
+  const at = new Date(Number(name.slice(4, -5))).toISOString().slice(0, 16)
+  const said = `loop: no active story-loop run here. Run sc-1 ended at ${at} UTC, at stage review, PR 7; its record is ${join(dir, '.start-story', 'sc-1', name)}. ` +
+    'This is not lost state. If you were driving sc-1, do not investigate, recover or restart it: tell the human in one message that the run ended and what was still open, then end the turn. ' +
+    'To start another story: loop.mjs init SC-12345\n'
+  mkdirSync(join(dir, 'app', 'models'), { recursive: true })
+  for (const [cwd, ...args] of [[dir, 'status'], [dir, 'start', 'review'], [dir, 'await-human'], [join(dir, 'app', 'models'), 'status']]) {
+    const r = cli(cwd, ...args)
+    assert.deepEqual([r.status, r.stdout, r.stderr], [1, '', said], args.join(' '))
+  }
+})
+
+test('the ended run named is the newest record of any story; without a PR or an open stage it says so', () => {
+  const dir = realpathSync(repo().dir)
+  const at = Date.UTC(2027, 0, 2, 10, 11, 12)
+  recordOf(dir, ranTo('build', { story: 'sc-1' }), at - 1)
+  const file = recordOf(dir, ranTo(null, { story: 'sc-2' }), at)
+  recordOf(dir, ranTo('build', { story: 'sc-3' }), at - 2)
+  assert.ok(cli(dir, 'status').stderr.includes(`Run sc-2 ended at 2027-01-02T10:11 UTC, with every stage done, no PR yet; its record is ${file}.`))
+})
+
+test('no run to name keeps the bare message: never a run, or the newest record is parked or unreadable, whatever older ones say', () => {
+  const newest = { 'never a run': null, parked: d => recordOf(d, ranTo('review', { story: 'sc-2', parked: { at: 'x', why: 'Anna' } }), 2), unreadable: d => recordOf(d, { story: 'sc-2' }, 2, '{"story"') }
+  for (const [what, write] of Object.entries(newest)) {
+    const { dir } = repo()
+    if (write) { recordOf(dir, ranTo('review'), 1); write(dir) }
+    assert.equal(cli(dir, 'status').stderr, 'loop: no active story-loop run here (loop.mjs init SC-12345)\n', what)
+    assert.throws(() => load(dir), { message: `no run state at ${join(dir, '.start-story', 'active.json')} (ENOENT)` }, what)
+  }
+})
+
 test('the retro names a lesson for every correction, and each run leaves one line in the ledger', () => {
   const { dir } = repo()
   withRun(dir, {
@@ -1103,6 +1150,44 @@ test('await-human: a waiter in the background ends with the board\'s answer, and
   assert.match(answered.out, /answer to your question · stage contract\n {2}You asked: "accept the new size\?"\n {2}human: no — split the story/)
   assert.equal(readInbox(dir, load(dir))[0].status, 'delivered', 'handed over once; the hook does not hand it again')
   assert.match(cli(dir, 'await-human', '--minutes', '0').stderr, /--minutes needs a positive number/)
+})
+
+test('await-human: a waiter whose run ends says so about its own run, also when another run took the checkout; a parked one is not called ended', async () => {
+  const waiting = async () => {
+    const dir = realpathSync(repo().dir)
+    const run = withRun(dir, { stages: ranTo('review').stages })
+    const child = spawn('node', [LOOP, 'await-human'], { cwd: dir })
+    let out = '', err = ''
+    child.stdout.on('data', d => { out += d })
+    child.stderr.on('data', d => { err += d })
+    const ended = new Promise(ok => child.on('close', code => ok([code, out, err])))
+    // The pid file is written after the waiter has read its run, so whatever happens next happens to that run.
+    while (child.exitCode === null && !existsSync(join(dir, '.start-story', 'sc-1', 'waiter.pid'))) await new Promise(ok => setTimeout(ok, 20))
+    return { dir, run, ended }
+  }
+  // Another run takes the checkout in one rename: the waiter never sees it without an active run.
+  const replace = (dir, run, at) => {
+    const file = recordOf(dir, run, at)
+    writeFileSync(join(dir, 'next.json'), JSON.stringify(newRun('sc-2')))
+    renameSync(join(dir, 'next.json'), join(dir, '.start-story', 'active.json'))
+    return file
+  }
+  const [gone, taken, parked] = await Promise.all([waiting(), waiting(), waiting()])
+  const at = Date.UTC(2027, 0, 2, 10, 11)
+  assert.equal(cli(gone.dir, 'end').status, 0)
+  // A later run of the same story is newer and is not the one waited for.
+  recordOf(taken.dir, ranTo('build', { pr: 99 }), at + 1)
+  const file = replace(taken.dir, taken.run, at)
+  replace(parked.dir, { ...parked.run, parked: { at: 'x', why: 'Anna' } }, at)
+
+  const [code, out, err] = await gone.ended
+  assert.deepEqual([code, out], [1, ''])
+  assert.ok(err.startsWith(`loop: no run state at ${join(gone.dir, '.start-story', 'active.json')} (ENOENT). Run sc-1 ended at `), err)
+  assert.match(err, /UTC, at stage review, PR 7; its record is .*then end the turn\.\n$/)
+  const own = await taken.ended
+  assert.deepEqual([own[0], own[2]], [0, ''])
+  assert.ok(own[1].startsWith(`the run ended; nothing to wait for. Run sc-1 ended at 2027-01-02T10:11 UTC, at stage review, PR 7; its record is ${file}. This is not lost state.`), own[1])
+  assert.deepEqual(await parked.ended, [0, 'the run ended; nothing to wait for\n', ''])
 })
 
 test('a later attempt keeps its browser passes only when nothing but tests changed', () => {
