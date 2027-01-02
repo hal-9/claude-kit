@@ -74,6 +74,31 @@ test('same', () => { assert.equal(same(4), 4) })
   assert.equal(r.killed + r.survived, r.valid)
 })
 
+test('a failed deepEqual whose actual holds a function is a reported failure, not a reporter crash', () => {
+  const tests = `import { test } from 'node:test'
+import assert from 'node:assert'
+import { shape } from './calc.mjs'
+const fn = () => 1
+test('shape', () => { assert.deepEqual(shape(11, fn), { fn, big: true }); assert.deepEqual(shape(10, fn), { fn, big: false }) })
+`
+  const { dir } = project({ 'calc.mjs': 'export const shape = (n, fn) => ({ fn, big: false })\n', 'calc.test.mjs': tests }, { 'calc.mjs': 'export const shape = (n, fn) => ({ fn, big: n > 10 })\n' })
+  const out = mutate(dir, '--test', `${NODE} calc.test.mjs`, 'calc.mjs')
+  assert.equal(out.status, 0, out.stderr)
+  const r = result(out.stdout)
+  assert.ok(r.killed > 0, out.stdout)
+  assert.equal(load(dir).evidence.mutants.inconclusive, 0, out.stdout)
+  assert.ok(Object.values(load(dir).evidence.mutants.kill_kinds).every(k => k === 'runtime'), out.stdout)
+  assert.ok(r.stats.rechecks > 0, 'a runtime kill is rechecked against clean code')
+
+  writeFileSync(join(dir, 'calc.mjs'), 'export const shape = (n, fn) => ({ fn, big: n > 100 })\n')
+  const report = join(dir, 'report.jsonl')
+  const { NODE_TEST_CONTEXT: _child, ...env } = process.env
+  spawnSync('sh', ['-c', `${NODE} calc.test.mjs`], { cwd: dir, env: { ...env, STORY_LOOP_REPORT: report, STORY_LOOP_NODE_REPORTER: fileURLToPath(new URL('../skills/story-loop/scripts/reporters/node-json.mjs', import.meta.url)) } })
+  const { failures } = parseReport('node', readFileSync(report, 'utf8'))
+  assert.deepEqual(failures.map(f => f.name), ['shape'])
+  assert.match(failures[0].message, /^[\s\S]{0,100}loosely deep-equal/)
+})
+
 test('a mutant that breaks loading is a collection failure and never enters the score; no tests selected blocks', () => {
   const boot = "export const ready = true\nif (!true) throw new Error('boot failed')\n"
   const tests = "import { test } from 'node:test'\nimport assert from 'node:assert'\nimport { ready } from './boot.mjs'\ntest('ready', () => assert.equal(ready, true))\n"
