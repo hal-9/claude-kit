@@ -1660,28 +1660,31 @@ export function mapProblems(map, { ranges = null, exists = () => true, planned =
     if (!MAP_ID.test(n?.id ?? '')) return `${at}: id is a short lowercase slug (digest-job)`
     if (ids.has(n.id)) return `${at}: the id is used twice`
     ids.add(n.id)
-    if (!short(n.name, 40) || !short(n.kind, 32)) return `${at} needs a name as the code calls it and a kind (Controller, Service object, Table)`
-    if (!Number.isInteger(n.layer) || n.layer < 0 || n.layer >= width) return `${at}: layer is the index of its column, 0 to ${width - 1}`
+    // A problem nothing below reads is pushed and the check goes on; one that later lines depend on returns.
+    if (!short(n.name, 40) || !short(n.kind, 32)) out.push(`${at} needs a name as the code calls it and a kind (Controller, Service object, Table)`)
+    if (!Number.isInteger(n.layer) || n.layer < 0 || n.layer >= width) out.push(`${at}: layer is the index of its column, 0 to ${width - 1}`)
     if (!NODE_STATES.includes(n.state)) return `${at}: state is one of ${NODE_STATES.join(', ')}`
-    if (!short(n.what, 160)) return `${at} needs "what": what it does for this feature, in one sentence (at most 160 characters)`
-    if (!short(n.why, 200)) return `${at} needs "why": why this sits here and not elsewhere (at most 200 characters)`
+    if (!short(n.what, 160)) out.push(`${at} needs "what": what it does for this feature, in one sentence (at most 160 characters)`)
+    if (!short(n.why, 200)) out.push(`${at} needs "why": why this sits here and not elsewhere (at most 200 characters)`)
     const files = n.files ?? []
     if (!Array.isArray(files) || !files.every(f => short(f, 300))) return `${at}: files is a list of paths`
     if (n.precedent !== undefined) {
-      if (!short(n.precedent?.file, 300) || !short(n.precedent?.text, 200)) return `${at}: precedent names a file that already does it this way and says how ({"file":…,"text":…})`
-      if (!exists(n.precedent.file)) return `${at}: the precedent ${n.precedent.file} is not a file in this checkout`
+      if (!short(n.precedent?.file, 300) || !short(n.precedent?.text, 200)) out.push(`${at}: precedent names a file that already does it this way and says how ({"file":…,"text":…})`)
+      else if (!exists(n.precedent.file)) out.push(`${at}: the precedent ${n.precedent.file} is not a file in this checkout`)
     }
     if (n.pattern !== undefined) {
-      if (!known(n.pattern?.id, 'pattern')) return `${at}: the pattern "${n.pattern?.id}" is not in the catalog (loop.mjs patterns lists it); leave the pattern out when none fits, and report what is missing under "gaps"`
-      if (!short(n.pattern.why, 200)) return `${at}: the pattern needs "why": why it fits here`
-      if (!short(n.pattern.cost, 200)) return `${at}: the pattern needs "cost": what it costs here. A pattern with no cost you can name is a label, not a decision`
+      if (!known(n.pattern?.id, 'pattern')) out.push(`${at}: the pattern "${n.pattern?.id}" is not in the catalog (loop.mjs patterns lists it); leave the pattern out when none fits, and report what is missing under "gaps"`)
+      if (n.pattern && typeof n.pattern === 'object') {
+        if (!short(n.pattern.why, 200)) out.push(`${at}: the pattern needs "why": why it fits here`)
+        if (!short(n.pattern.cost, 200)) out.push(`${at}: the pattern needs "cost": what it costs here. A pattern with no cost you can name is a label, not a decision`)
+      }
     }
     const practices = n.practices ?? []
     if (!Array.isArray(practices) || practices.length > 4) return `${at}: practices is a list of at most 4, the ones that matter most for this component`
     for (const p of practices) {
-      if (!known(p?.id, 'practice')) return `${at}: the practice "${p?.id}" is not in the catalog (loop.mjs patterns lists it)`
-      if (!['follows', 'breaks'].includes(p.state)) return `${at}, practice ${p.id}: state is follows or breaks`
-      if (!short(p.how, 200)) return `${at}, practice ${p.id} needs "how": where the code ${p.state} it, in one sentence`
+      if (!known(p?.id, 'practice')) out.push(`${at}: the practice "${p?.id}" is not in the catalog (loop.mjs patterns lists it)`)
+      else if (!['follows', 'breaks'].includes(p.state)) out.push(`${at}, practice ${p.id}: state is follows or breaks`)
+      else if (!short(p.how, 200)) out.push(`${at}, practice ${p.id} needs "how": where the code ${p.state} it, in one sentence`)
     }
     if (!ranges) return null
     const changed = files.filter(f => f in ranges)
