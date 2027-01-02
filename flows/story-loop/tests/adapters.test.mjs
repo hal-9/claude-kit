@@ -9,13 +9,19 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { load, mutantsProblem } from '../skills/story-loop/scripts/loop.mjs'
-import { parseReport, judge, settle, detectAdapter, confirmKill, failFast } from '../skills/story-loop/scripts/adapters.mjs'
+import { parseReport, judge, settle, detectAdapter, confirmKill, failFast, NODE_REPORTER } from '../skills/story-loop/scripts/adapters.mjs'
 import { repo, withRun } from './helpers.mjs'
 
 const SCRIPT = fileURLToPath(new URL('../skills/story-loop/scripts/mutate.mjs', import.meta.url))
 const NODE = 'node --test --test-reporter=$STORY_LOOP_NODE_REPORTER --test-reporter-destination=$STORY_LOOP_REPORT'
 const mutate = (dir, ...args) => spawnSync('node', [SCRIPT, '--base', 'base', ...args], { cwd: dir, encoding: 'utf8' })
 const result = out => JSON.parse(out.match(/RESULT (.*)/)[1])
+function nodeReport(dir) {
+  const report = join(dir, 'report.jsonl')
+  const { NODE_TEST_CONTEXT: _child, ...env } = process.env
+  spawnSync('sh', ['-c', `${NODE} calc.test.mjs`], { cwd: dir, env: { ...env, STORY_LOOP_REPORT: report, STORY_LOOP_NODE_REPORTER: NODE_REPORTER } })
+  return parseReport('node', readFileSync(report, 'utf8'))
+}
 
 // base: `before` files; the story's commit: `after` files.
 function project(before, after, { run = true } = {}) {
@@ -91,10 +97,7 @@ test('shape', () => { assert.deepEqual(shape(11, fn), { fn, big: true }); assert
   assert.ok(r.stats.rechecks > 0, 'a runtime kill is rechecked against clean code')
 
   writeFileSync(join(dir, 'calc.mjs'), 'export const shape = (n, fn) => ({ fn, big: n > 100 })\n')
-  const report = join(dir, 'report.jsonl')
-  const { NODE_TEST_CONTEXT: _child, ...env } = process.env
-  spawnSync('sh', ['-c', `${NODE} calc.test.mjs`], { cwd: dir, env: { ...env, STORY_LOOP_REPORT: report, STORY_LOOP_NODE_REPORTER: fileURLToPath(new URL('../skills/story-loop/scripts/reporters/node-json.mjs', import.meta.url)) } })
-  const { failures } = parseReport('node', readFileSync(report, 'utf8'))
+  const { failures } = nodeReport(dir)
   assert.deepEqual(failures.map(f => f.name), ['shape'])
   assert.match(failures[0].message, /^[\s\S]{0,100}loosely deep-equal/)
 })
@@ -313,10 +316,9 @@ test('every report keeps the file a failed test is in, where the runner says', (
   const bun = parseReport('bun', '<testsuites><testsuite name="a.test.ts"><testcase name="checks" line="3"><failure type="AssertionError" message="x"/></testcase></testsuite></testsuites>')
   assert.equal(bun.failures[0].file, 'a.test.ts')
   const { dir } = project({ 'calc.mjs': 'export const big = n => false\n' }, { 'calc.mjs': 'export const big = n => n > 10\n', 'calc.test.mjs': "import { test } from 'node:test'\nimport assert from 'node:assert'\ntest('checks', () => assert.equal(1, 2))\n" }, { run: false })
-  const report = join(dir, 'report.jsonl')
-  const { NODE_TEST_CONTEXT: _child, ...env } = process.env
-  spawnSync('sh', ['-c', `${NODE} calc.test.mjs`], { cwd: dir, env: { ...env, STORY_LOOP_REPORT: report, STORY_LOOP_NODE_REPORTER: fileURLToPath(new URL('../skills/story-loop/scripts/reporters/node-json.mjs', import.meta.url)) } })
-  assert.match(parseReport('node', readFileSync(report, 'utf8')).failures[0].file, /calc\.test\.mjs$/)
+  const [failure] = nodeReport(dir).failures
+  assert.match(failure.file, /calc\.test\.mjs$/)
+  assert.equal(failure.message, '1 == 2')
 })
 
 test('failFast appends fail-fast flags for structured adapters without touching piped, exit or already-flagged commands', () => {
