@@ -87,6 +87,12 @@ entry of the same id.
 - **Edges** carry the call as the code makes it (`PATCH /settings`,
   `deliver_later`), at most 24 characters. As built, a `new` or `changed` edge
   names the line where the call happens (`"at": "<file>:<line>"`).
+- **Limits** in characters: `lead` 280; a layer 24; a node's `name` 40,
+  `kind` 32, `what` 160, `why` 200; precedent `text`, pattern `why` and
+  `cost`, practice `how` and a hop's `text` 200; a flow's `title` 60; a
+  decision's `title` 80, `chose` and `over` 200 each, `why` 240, `evidence`
+  300; drift `why` 240; a gap's `name` 60 and `why` 200. Also at most 8
+  decisions and 6 gaps.
 - **Flows**: one per Test Step, each a path over the edges with a sentence per
   hop. This is how the reader sees a request travel.
 - **`decisions`** (built map): what was chosen and what it was chosen over.

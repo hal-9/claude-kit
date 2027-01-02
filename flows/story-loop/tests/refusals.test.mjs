@@ -136,6 +136,84 @@ test('the map names every problem in one refusal', () => {
   assert.match(mapProblem(one), /^node a needs a name/)
 })
 
+test('a component names its long what, why and practice how at once', () => {
+  const map = MAP()
+  Object.assign(map.nodes[0], { what: 'x'.repeat(161), why: 'x'.repeat(201), practices: [{ id: 'eager-loading', state: 'follows', how: 'x'.repeat(201) }] })
+  const problem = mapProblem(map)
+  assert.match(problem, /^3 problems: /)
+  for (const p of [/node a needs "what"/, /node a needs "why"/, /node a, practice eager-loading needs "how"/]) assert.match(problem, p)
+})
+
+test('a component names every field it got wrong, and every bad practice', () => {
+  const map = MAP()
+  Object.assign(map.nodes[0], { name: '', layer: 2, precedent: { file: 'x'.repeat(301), text: 't' }, pattern: { id: 'service-object' },
+    practices: [null, { id: 'bounded-lists', state: 'maybe' }] })
+  delete map.nodes[1].layer
+  const problem = mapProblem(map)
+  assert.match(problem, /^8 problems: /)
+  for (const p of [/node a needs a name/, /node a: layer is the index of its column, 0 to 1 /, /node b: layer is the index/, /node a: precedent names/, /the pattern needs "why"/, /the pattern needs "cost"/,
+    /the practice "undefined" is not in the catalog/, /practice bounded-lists: state is follows or breaks/]) assert.match(problem, p)
+})
+
+test('a null pattern keeps its one message, and a list that is too long keeps what came before', () => {
+  const none = MAP(); none.nodes[0].pattern = null
+  assert.equal(mapProblem(none), 'node a: the pattern "undefined" is not in the catalog (loop.mjs patterns lists it); leave the pattern out when none fits, and report what is missing under "gaps"')
+  const map = MAP()
+  Object.assign(map.nodes[0], { what: 'x'.repeat(161), practices: Array(5).fill({ id: 'eager-loading', state: 'follows', how: 'h' }) })
+  const problem = mapProblem(map)
+  assert.match(problem, /^2 problems: /)
+  for (const p of [/node a needs "what"/, /node a: practices is a list of at most 4/]) assert.match(problem, p)
+})
+
+test('as built, a component with a long text still owns its changed files', () => {
+  const ranges = { 'a.rb': [[1, 5]] }
+  const map = MAP()
+  delete map.edges; delete map.flows
+  Object.assign(map.nodes[0], { what: 'x'.repeat(161), files: ['a.rb'] })
+  map.nodes[1].state = 'existing'
+  assert.match(mapProblem(map, { ranges }), /^node a needs "what"[^]*\(at most 160 characters\)$/)
+  map.nodes[0].state = 'existing'
+  const both = mapProblem(map, { ranges })
+  for (const p of [/node a needs "what"/, /node a is marked existing, but a\.rb changed/]) assert.match(both, p)
+})
+
+test('the text limits map.md states are the ones the check holds', () => {
+  const doc = readFileSync(new URL('../skills/story-loop/stages/map.md', import.meta.url), 'utf8')
+  const bullet = doc.match(/^- \*\*Limits\*\*[^]*?(?=\n- |\n\n)/m)[0].replace(/\s+/g, ' ')
+  const pattern = o => ({ id: 'service-object', why: 'w', cost: 'c', ...o })
+  const decision = o => ({ title: 't', chose: 'c', over: 'o', why: 'w', ...o })
+  const rows = [
+    [/`lead` (\d+)/, (m, t) => { m.lead = t }],
+    [/a layer (\d+)/, (m, t) => { m.layers[0] = t }],
+    [/node's `name` (\d+)/, (m, t) => { m.nodes[0].name = t }],
+    [/`kind` (\d+)/, (m, t) => { m.nodes[0].kind = t }],
+    [/`what` (\d+)/, (m, t) => { m.nodes[0].what = t }],
+    [/`what` \d+, `why` (\d+)/, (m, t) => { m.nodes[0].why = t }],
+    [/precedent `text`[^;]*? (\d+);/, (m, t) => { m.nodes[0].precedent = { file: 'a.rb', text: t } }],
+    [/pattern `why`[^;]*? (\d+);/, (m, t) => { m.nodes[0].pattern = pattern({ why: t }) }],
+    [/`cost`[^;]*? (\d+);/, (m, t) => { m.nodes[0].pattern = pattern({ cost: t }) }],
+    [/practice `how`[^;]*? (\d+);/, (m, t) => { m.nodes[0].practices = [{ id: 'eager-loading', state: 'follows', how: t }] }],
+    [/hop's `text` (\d+)/, (m, t) => { m.flows[0].path[0].text = t }],
+    [/flow's `title` (\d+)/, (m, t) => { m.flows[0].title = t }],
+    [/decision's `title` (\d+)/, (m, t) => { m.decisions = [decision({ title: t })] }],
+    [/`chose` and `over` (\d+)/, (m, t) => { m.decisions = [decision({ chose: t })] }],
+    [/`chose` and `over` (\d+)/, (m, t) => { m.decisions = [decision({ over: t })] }],
+    [/`over` \d+ each, `why` (\d+)/, (m, t) => { m.decisions = [decision({ why: t })] }],
+    [/`evidence` (\d+)/, (m, t) => { m.decisions = [decision({ basis: 'proven', evidence: t })] }],
+    [/drift `why` (\d+)/, (m, t) => { m.drift = [{ what: 'a', why: t }] }],
+    [/gap's `name` (\d+)/, (m, t) => { m.gaps = [{ node: 'a', name: t, why: 'w' }] }],
+    [/`name` \d+ and `why` (\d+)/, (m, t) => { m.gaps = [{ node: 'a', name: 'n', why: t }] }],
+    [/at most (\d+) decisions/, (m, t) => { m.decisions = Array.from(t, () => decision()) }],
+    [/(\d+) gaps/, (m, t) => { m.gaps = Array.from(t, () => ({ node: 'a', name: 'n', why: 'w' })) }],
+  ]
+  for (const [stated, set] of rows) {
+    const max = Number(bullet.match(stated)?.[1])
+    const at = n => { const map = MAP(); set(map, 'x'.repeat(n)); return mapProblem(map) }
+    assert.equal(at(max), null, `${stated} at ${max}`)
+    assert.notEqual(at(max + 1), null, `${stated} at ${max + 1}`)
+  }
+})
+
 test('the walkthrough names every problem in one refusal, its map\'s included', () => {
   const ranges = { 'a.rb': [[1, 5]], 'b.rb': [[10, 12]] }
   const note = (lines) => ({ lines, text: 't', basis: 'claim' })
